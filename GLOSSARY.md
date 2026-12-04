@@ -1,0 +1,47 @@
+# Travel Tabby
+
+Tracks what each person on a group trip owes the organizer for pre-trip bookings, and what they've paid back. No money moves through the app.
+
+## Language
+
+### Trips and people
+
+**Trip**:
+A named, reusable space for one group journey, with its own people, Expenses and Repayments. Each Trip has a single Trip Currency.
+
+**Traveler**:
+A person on a Trip, the Conductor included. The same person can be a Traveler on many Trips. A Traveler with any Shares or Repayments is never removed, only deactivated.
+_Avoid_: Member, TripMember, friend, user
+
+**Conductor**:
+The one Traveler who organizes a Trip, fronts every Expense, and receives every Repayment. A Trip has exactly one Conductor.
+_Avoid_: Admin, organizer, cardholder
+
+### Money
+
+**Trip Currency**:
+The single currency every amount on a Trip is recorded in. Anything paid in another currency is converted at what the card actually charged before it is logged.
+_Avoid_: Settlement currency, base currency
+
+**Expense**:
+A pre-trip booking the Conductor paid for, on behalf of some or all Travelers (for example lodging, flights or trains). Its date is the day the card was charged.
+_Avoid_: Booking, charge, cost
+
+**Category**:
+One of a fixed set of Expense kinds: Lodging, Flights, Trains, Activities, Other.
+
+**Share**:
+The portion of one Expense owed by one Traveler. An Expense's Shares always add up exactly to its total. The Conductor has Shares too, and absorbs any leftover cents from an even split.
+_Avoid_: Split, portion, per-person cost
+
+**Repayment**:
+Money a Traveler sent the Conductor outside the app (Venmo, Zelle, cash), recorded by the Conductor.
+_Avoid_: Payment (ambiguous: the Conductor also pays vendors), reimbursement
+
+**Balance**:
+What a Traveler still owes the Conductor on a Trip: the sum of their Shares minus the sum of their Repayments. Repayments count against the whole Balance, never against a particular Expense. A negative Balance is a **Credit**. The Conductor has no Balance.
+_Avoid_: Remaining, outstanding
+
+**Repayment Status**:
+A label derived from a Traveler's Balance and Repayments: Unpaid, Partially paid, Paid, or Credit. Never set by hand.
+_Avoid_: Payment status

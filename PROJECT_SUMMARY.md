@@ -1,72 +1,95 @@
 # Travel Tabby: Project Summary
 
-> Draft for discussion. Decisions marked **Decided** are settled; everything under *Open Questions* is up for grilling.
+> Agreed design for v1. Vocabulary lives in [GLOSSARY.md](GLOSSARY.md); significant decisions are recorded in [docs/adr/](docs/adr/).
 
 ## What it is
 
-Travel Tabby is a small web app for tracking shared group-trip expenses. One person (the **Conductor**) pays for things up front, logs each expense with how it's split, and records repayments as members pay them back. Each member logs in and sees their own tally: what they owe, what they've paid, and what's left.
+Travel Tabby is a small web app for tracking pre-trip expenses on a group trip. The **Conductor** books things up front, logs each **Expense** and how it's split into **Shares**, and records **Repayments** as **Travelers** pay them back. Each Traveler signs in and sees their own **Balance**: what they owe, what they've repaid, and what's left.
 
-It replaces two linked Google Sheets: a private one the Conductor maintains and a group-facing one showing each expense and each person's share.
+It replaces two linked Google Sheets: a private one the Conductor maintains and a group-facing one showing each booking and the per-person cost.
 
-The app **does not** move money. Payments happen outside the app (Venmo, Zelle, cash, etc.). The Conductor records them.
+The app **does not** move money. Repayments happen outside the app (Venmo, Zelle, cash). The Conductor records them.
 
 ## Why
 
 1. **Real use:** a cleaner, private experience for the group than a shared spreadsheet.
 2. **Portfolio:** a public GitHub project showing a full-stack, serverless AWS app built and deployed with infrastructure as code and CI/CD.
 
-## Reusable across trips
+## Scope
 
-The app is generic. Each **trip** is its own named space (e.g. the group-chat nickname for the 2027 Ibiza / Amsterdam / South of France trip), with its own members and expenses. The same app is reused for future trips.
+v1 covers **pre-trip expenses only** (lodging, flights, trains booked ahead of time). The Conductor fronts every Expense, and every debt is owed to the Conductor. See [ADR 0002](docs/adr/0002-pre-trip-scope-conductor-fronts-everything.md).
 
-## Users & roles
-
-| Role | Who | Can do |
-|---|---|---|
-| **Conductor** | The trip organizer (admin) | Create trips, invite members, add/edit expenses and splits, record payments, see everyone's balances |
-| **Member** | Everyone else on a trip | See the trip's expense list and their own share of each, and see their own payments and remaining balance |
-
-**Decided:** members see **only their own** paid vs. remaining figures. They never see another member's payments or balance.
+The app is generic and reusable: each **Trip** is its own named space with its own Travelers, Expenses and Repayments. One Traveler can be on many Trips; each Trip has exactly one Conductor.
 
 ## First trip at a glance
 
-- 6 people total (Conductor included)
-- **Uneven splits:** e.g. the Conductor and their partner split their flights between them, while everyone else pays for their own flights. Most other expenses are split evenly.
+- 6 Travelers, Conductor included
+- All amounts in USD
+- Most Expenses are split evenly 6 ways. Some belong to a subset: e.g. the cash portion of two award flights is one Expense with two Shares (one Traveler and the Conductor).
+
+## Roles
+
+| Role | Can do |
+|---|---|
+| **Conductor** | Create Trips, add Travelers, add/edit/delete Expenses and Repayments, see every Traveler's Balance, preview the app as any Traveler |
+| **Traveler** | See the Trip roster (names only), the Expenses they have a Share in, and their own Balance, Repayments and Repayment Status |
+
+A Traveler **never** sees another Traveler's Shares, Repayments or Balance, or an Expense they have no Share in. This is enforced in the API based on the signed-in identity, not just hidden in the UI.
+
+## Money rules
+
+- **One currency per Trip.** Anything priced in another currency is logged at what the card actually charged. No exchange rates are stored. See [ADR 0001](docs/adr/0001-one-currency-per-trip.md).
+- **Amounts are integer cents.**
+- **Splitting:** tick which Travelers are included (default: everyone) and the total splits evenly; custom per-Traveler amounts are the fallback. No percentages.
+- **Shares always sum exactly to the Expense total.** On an even split, everyone else gets the rounded-down amount and the Conductor's Share absorbs the leftover cents.
+- **The Conductor has Shares** (so the dashboard shows the Conductor's true trip cost) but **no Balance**. Expenses whose only Share is the Conductor's are allowed.
+- **Balance** = sum of Shares − sum of Repayments. Repayments count against the whole Balance, never a specific Expense. A negative Balance is shown as a **Credit**.
+- **Repayment Status** is derived, never set by hand: Unpaid, Partially paid, Paid, Credit.
+- **Shares are fixed when an Expense is saved.** Adding or deactivating a Traveler never re-splits existing Expenses; the Conductor edits them by hand.
+- **Edits:** the Conductor can edit or delete any Expense or Repayment at any time; each shows a "last updated" date. Deleting an Expense deletes its Shares.
 
 ## Core features (v1)
 
 **Conductor**
-- Create a trip and invite members by email
-- Add an expense: description, date, total, category (optional), and per-member shares (default even split, can be overridden)
-- Record a payment from a member: amount, date, method/note
-- Dashboard: every member's owed / paid / remaining at a glance
-- One-time import of existing data from the Google Sheets (CSV)
+- Create a Trip with a name, dates and a free-text "How to pay me" field
+- Add Travelers by name and email; deactivate (never remove) a Traveler with money history
+- Add an Expense: description, date charged, total, Category, booking link/reference (visible to included Travelers), private note (Conductor only), and Shares
+- Record a Repayment: Traveler, amount, date, method, note
+- Dashboard: total charged, the Conductor's own Shares, total owed by others, Repayments received, outstanding; plus a row per Traveler with Shares, repaid, Balance and Repayment Status
+- **Preview as Traveler:** read-only view of exactly what a given Traveler sees, through the same API rules
 
-**Member**
+**Traveler**
 - Sign in (invite-only)
-- **My Balance:** total owed, total paid, remaining, payment history
-- **Expenses:** the trip's expense list showing the total and *their* share of each
+- **My Balance:** total Shares, total repaid, Balance, Repayment Status, Repayment history, and the Conductor's "How to pay me" text
+- **Expenses:** each Expense they have a Share in, with its total and their Share; a by-Category breakdown of their own Shares
+- **Roster:** names of the Trip's Travelers
+- Lands on their most recent Trip; a small Trip switcher appears only when they're on more than one
 
-## Domain model (first pass)
+Deactivated Travelers can still sign in to see their own Balance and Repayments.
 
-- **Trip**: name, dates, Conductor
-- **Member**: a person, with an email/login. Can belong to many trips.
-- **TripMember**: a member's participation in a specific trip
-- **Expense**: belongs to a trip; description, date, total, paid by the Conductor
-- **Share**: what one member owes for one expense
-- **Payment**: a member's repayment to the Conductor on a trip
+**Categories** (fixed): Lodging, Flights, Trains, Activities, Other.
 
-**Balance** for a member on a trip = sum of their Shares − sum of their Payments.
+## Domain model
 
-Money is stored as integer cents (minor units) to avoid floating-point rounding errors.
+- **Trip**: name, dates, Trip Currency, "How to pay me" text
+- **Traveler**: a person on a Trip (name, email, active/deactivated); one is the Conductor
+- **Expense**: belongs to a Trip; description, date charged, total, Category, booking reference, private note, last updated
+- **Share**: what one Traveler owes for one Expense
+- **Repayment**: money one Traveler sent the Conductor on a Trip; amount, date, method, note, last updated
 
-## Architecture (Route B: hand-built AWS serverless)
+## Sign-in
+
+- Invite-only: the Conductor adds a Traveler's email; there is no self-signup.
+- Cognito's own invite email is suppressed. The Conductor shares the app link in the group chat. The only emails the app sends are sign-in codes.
+- Sign-in is a one-time code by email (Cognito passwordless). Sessions last 1 year per device.
+
+## Architecture (hand-built AWS serverless)
 
 | Layer | Choice |
 |---|---|
-| Frontend | React (Vite) + Tailwind, responsive / phone-first, installable as a PWA ("Add to Home Screen") |
-| Hosting | S3 + CloudFront |
-| Auth | Amazon Cognito, invite-only (Conductor adds emails; no self-signup) |
+| Frontend | React (Vite) + Tailwind, phone-first, installable as a PWA (online only, no offline data) |
+| Hosting | S3 + CloudFront on a custom domain (bought before any Traveler is invited, so installed PWAs and sessions never break) |
+| Auth | Amazon Cognito, invite-only, email one-time codes |
 | API | API Gateway (HTTP API) + Lambda (TypeScript) |
 | Database | DynamoDB |
 | Infra as code | AWS CDK (TypeScript) |
@@ -74,33 +97,29 @@ Money is stored as integer cents (minor units) to avoid floating-point rounding 
 | Guardrails | AWS Budget alert (~$5), CloudWatch log retention limits |
 | Design help | Impeccable skill for UI polish and review |
 
-**Security principle:** "members only see their own data" is enforced in the API (based on the logged-in user's identity), not just hidden in the UI.
+## Portfolio demo
+
+A **separate demo deployment** from the same CDK code, with fake seed data, "Try as Conductor" and "Try as Traveler" buttons, and a nightly reset. It never shares a user pool or data with the real deployment.
+
+## Testing
+
+1. **Unit tests** on the money logic: even splits, leftover cents, Balance, Repayment Status.
+2. **API tests** proving a Traveler can't read another Traveler's Shares, Repayments or Balance, or an Expense they have no Share in.
+3. **A few Playwright end-to-end tests** on the main paths: the Conductor adds an Expense; a Traveler sees their Balance.
 
 ## Estimated cost
 
 - About **$0–1/month** at this scale (mostly free tiers)
-- Optional custom domain: about **$20/year** (domain + Route 53 hosted zone)
+- Custom domain: about **$20/year** (domain + Route 53 hosted zone)
 
 ## Non-goals (v1)
 
 - Accepting or sending payments in the app
-- A native iOS/Android app
-- Members adding or editing expenses
-- Splitting between members (all debts are owed to the Conductor)
-
-## Open questions
-
-1. **Currency:** the trip is in Europe. Are expenses logged in EUR, USD, or both? If both, whose exchange rate, and when is it locked in?
-2. **Expense visibility:** should members see the full expense list, including other people's share amounts, or only the total and their own share?
-3. **Uneven splits UX:** split by fixed amounts, by percentages, by "who's included," or a mix?
-4. **Rounding:** when a total doesn't divide evenly (e.g. €100 / 6), who absorbs the extra cent?
-5. **Edits & history:** if the Conductor edits or deletes an expense after people have seen it, should there be an audit trail or "last changed" note?
-6. **Due dates:** do payments have deadlines (e.g. deposit due by X)? Should members see what's due next?
-7. **Receipts:** attach receipts or booking confirmations to expenses?
-8. **Notifications:** email members when a new expense is added or a payment is recorded?
-9. **Trip lifecycle:** what happens when a trip is fully paid? Archive it, make it read-only, keep it visible?
-10. **Multiple Conductors:** could a future trip have a different or co-organizer?
-11. **Login method:** email one-time code, Google sign-in, or password?
-12. **Custom domain:** worth the ~$20/year, or is the default CloudFront URL fine?
-13. **Portfolio presentation:** public repo with a demo mode / seed data so employers can try it without seeing real trip data?
-14. **Testing:** what level of tests (unit, API integration, end-to-end) is worth showing off?
+- Expenses during the trip; anyone other than the Conductor paying a vendor; debts between Travelers
+- Travelers adding or editing anything
+- Multiple currencies or exchange-rate tracking
+- Co-Conductors
+- Receipts, email notifications, due dates, a full audit trail
+- Trip states such as archived or closed
+- CSV import (the first Trip's data is entered by hand)
+- Offline mode, a native iOS/Android app

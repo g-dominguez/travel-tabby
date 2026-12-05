@@ -43,6 +43,6 @@ build-web:
 synth: build-web
 	$(CDK) synth --quiet
 
-## Deploy the guardrails and both stages. CI runs this on pushes to main; needs BUDGET_ALERT_EMAIL.
+## Deploy both stages. CI runs this on pushes to main.
 deploy: build-web
-	$(CDK) deploy Guardrails "Prod/*" "Demo/*" --require-approval never
+	$(CDK) deploy "Prod/*" "Demo/*" --require-approval never

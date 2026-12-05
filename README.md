@@ -10,7 +10,7 @@ A small web app for tracking shared group-trip expenses. The trip organizer (the
 
 ```
 api/     Lambda handlers (Python)
-infra/   AWS CDK app: prod and demo stages, budget guardrail, GitHub deploy role
+infra/   AWS CDK app: prod and demo stages, GitHub deploy role
 web/     React frontend (Vite + Tailwind)
 ```
 

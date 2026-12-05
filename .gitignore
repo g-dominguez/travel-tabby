@@ -9,3 +9,4 @@ coverage/
 .venv/
 __pycache__/
 .pytest_cache/
+CLAUDE.local.md

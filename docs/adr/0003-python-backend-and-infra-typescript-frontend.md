@@ -1,0 +1,3 @@
+# Python for the API and infrastructure, TypeScript only for the frontend
+
+The API (Lambda handlers, the money module, the access module, the store) and the AWS CDK app are written in Python; the React frontend stays TypeScript, since browsers run JavaScript. The original design used TypeScript everywhere so the API and the frontend could share type definitions. We chose Python because the owner works in Python and has to be able to read, explain and change the money rules, the privacy checks and the stack, which matters more than shared types at this size. The cost is that the frontend keeps its own copy of the API's response shapes. Python tooling is uv and pytest; the CDK CLI itself is still a Node tool, run with `npx aws-cdk`.

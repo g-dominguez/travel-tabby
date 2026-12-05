@@ -32,8 +32,9 @@ class ApiResponse:
 Api = Callable[..., ApiResponse]
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="session")
 def dynamodb_local() -> None:
+    """Needed only by tests that touch the table, so pure unit tests run without Docker."""
     try:
         urllib.request.urlopen(DYNAMODB_ENDPOINT, timeout=2)
     except urllib.error.HTTPError:
@@ -53,7 +54,7 @@ def dynamodb_local() -> None:
 
 
 @pytest.fixture
-def table() -> Iterator[str]:
+def table(dynamodb_local: None) -> Iterator[str]:
     """A fresh, empty table per test, with the same keys as the deployed one."""
     name = f"test-{uuid.uuid4().hex}"
     client = boto3.client("dynamodb")

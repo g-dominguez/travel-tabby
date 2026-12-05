@@ -1,0 +1,9 @@
+# uv workspace root. Python projects: api (Lambda handlers) and infra (CDK app).
+# See ADR 0003 for why the backend is Python.
+[tool.uv.workspace]
+members = ["api", "infra"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

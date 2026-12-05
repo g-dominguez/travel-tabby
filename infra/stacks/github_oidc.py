@@ -13,8 +13,14 @@ class GitHubOidcStack(Stack):
     Deployed once by hand: CI can't create the role it deploys with.
 
     - The OIDC provider is one per account and may be shared by other repos later.
-    - The deploy role can only be assumed by workflow runs on ``repo``'s ``branch``.
-      Its only power is assuming the CDK bootstrap roles, which do the actual deploying.
+    - The deploy role can only be assumed by workflow runs on ``branch`` of the repo
+      that ``subject_prefix`` names. Its only power is assuming the CDK bootstrap
+      roles, which do the actual deploying.
+
+    ``subject_prefix`` must match what GitHub puts in the token's ``sub`` claim:
+    ``gh api repos/<owner>/<repo>/actions/oidc/customization/sub`` shows it. With
+    immutable subjects it includes the owner and repo IDs
+    (``repo:owner@123/name@456``), so a renamed or re-created repo can't deploy.
     """
 
     def __init__(
@@ -22,7 +28,7 @@ class GitHubOidcStack(Stack):
         scope: Construct,
         construct_id: str,
         *,
-        repo: str,
+        subject_prefix: str,
         branch: str,
         cdk_qualifier: str = "hnb659fds",
         **kwargs,
@@ -42,16 +48,16 @@ class GitHubOidcStack(Stack):
         deploy_role = iam.Role(
             self,
             "DeployRole",
-            description=f"GitHub Actions deploy role for {repo} ({branch} branch only)",
+            description=f"GitHub Actions deploy role for {subject_prefix} ({branch} branch only)",
             assumed_by=iam.OpenIdConnectPrincipal(
                 provider,
                 conditions={
                     "StringEquals": {
                         f"{GITHUB_OIDC_HOST}:aud": "sts.amazonaws.com",
                         # Matches pushes to the branch. A job that uses a GitHub
-                        # `environment:` sends `repo:<repo>:environment:<name>`
+                        # `environment:` sends `<prefix>:environment:<name>`
                         # instead, which this deliberately rejects.
-                        f"{GITHUB_OIDC_HOST}:sub": f"repo:{repo}:ref:refs/heads/{branch}",
+                        f"{GITHUB_OIDC_HOST}:sub": f"{subject_prefix}:ref:refs/heads/{branch}",
                     }
                 },
             ),

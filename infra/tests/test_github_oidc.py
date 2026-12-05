@@ -10,7 +10,7 @@ def synth() -> Template:
         app,
         "GitHubOidc",
         env=cdk.Environment(account="111111111111", region="us-east-1"),
-        repo="example-owner/example-repo",
+        subject_prefix="repo:example-owner@1/example-repo@2",
         branch="main",
     )
     return Template.from_stack(stack)
@@ -40,7 +40,7 @@ def test_only_the_main_branch_of_the_repo_can_assume_the_deploy_role():
     assert statement["Condition"] == {
         "StringEquals": {
             "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-            "token.actions.githubusercontent.com:sub": "repo:example-owner/example-repo:ref:refs/heads/main",
+            "token.actions.githubusercontent.com:sub": "repo:example-owner@1/example-repo@2:ref:refs/heads/main",
         }
     }
 

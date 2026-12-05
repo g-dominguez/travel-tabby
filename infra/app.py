@@ -17,8 +17,16 @@ app = cdk.App()
 
 env = cdk.Environment(account=os.environ.get("CDK_DEFAULT_ACCOUNT"), region="us-east-1")
 
-# Deployed once by hand from a laptop; CI deploys everything else with the role it creates.
-GitHubOidcStack(app, "GitHubOidc", env=env, repo="g-dominguez/travel-tabby", branch="main")
+# Deployed by hand from a laptop (CI can't change the role it deploys with); CI deploys everything else.
+# The prefix is GitHub's immutable subject for this repo (owner and repo IDs included):
+# `gh api repos/g-dominguez/travel-tabby/actions/oidc/customization/sub`.
+GitHubOidcStack(
+    app,
+    "GitHubOidc",
+    env=env,
+    subject_prefix="repo:g-dominguez@55823402/travel-tabby@1484006769",
+    branch="main",
+)
 
 for config in (PROD, DEMO):
     TravelTabbyStage(app, config.name.title(), env=env, config=config, web_dist=WEB_DIST, api_src=API_SRC)

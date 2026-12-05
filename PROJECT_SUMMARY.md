@@ -90,9 +90,9 @@ Deactivated Travelers can still sign in to see their own Balance and Repayments.
 | Frontend | React (Vite) + Tailwind, phone-first, installable as a PWA (online only, no offline data) |
 | Hosting | S3 + CloudFront on a custom domain (bought before any Traveler is invited, so installed PWAs and sessions never break) |
 | Auth | Amazon Cognito, invite-only, email one-time codes |
-| API | API Gateway (HTTP API) + Lambda (TypeScript) |
+| API | API Gateway (HTTP API) + Lambda (Python; see [ADR 0003](docs/adr/0003-python-backend-and-infra-typescript-frontend.md)) |
 | Database | DynamoDB |
-| Infra as code | AWS CDK (TypeScript) |
+| Infra as code | AWS CDK (Python) |
 | CI/CD | GitHub Actions: test + deploy on push |
 | Guardrails | AWS Budget alert (~$5), CloudWatch log retention limits |
 | Design help | Impeccable skill for UI polish and review |

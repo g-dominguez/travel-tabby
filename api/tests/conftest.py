@@ -1,0 +1,98 @@
+"""API test harness.
+
+Each test calls the real Lambda handler in-process, against DynamoDB Local.
+A request can carry already-verified identity claims: in production, API
+Gateway's JWT authorizer checks the token and hands the handler exactly these
+claims, so tests skip the token and pass the claims directly.
+
+Tests check only what goes in and what comes out: status and JSON body.
+"""
+
+import json
+import os
+import urllib.error
+import urllib.request
+import uuid
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from typing import Any
+
+import boto3
+import pytest
+
+DYNAMODB_ENDPOINT = os.environ.get("DYNAMODB_ENDPOINT", "http://localhost:8000")
+
+
+@dataclass(frozen=True)
+class ApiResponse:
+    status: int
+    body: Any
+
+
+Api = Callable[..., ApiResponse]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def dynamodb_local() -> None:
+    try:
+        urllib.request.urlopen(DYNAMODB_ENDPOINT, timeout=2)
+    except urllib.error.HTTPError:
+        pass  # DynamoDB Local answers a bare GET with 400: it's up.
+    except OSError:
+        pytest.exit(
+            f"DynamoDB Local isn't reachable at {DYNAMODB_ENDPOINT}. Run tests with `make test`, which starts it.",
+            returncode=1,
+        )
+    os.environ.update(
+        AWS_ENDPOINT_URL_DYNAMODB=DYNAMODB_ENDPOINT,
+        AWS_ACCESS_KEY_ID="local",
+        AWS_SECRET_ACCESS_KEY="local",
+        AWS_DEFAULT_REGION="us-east-1",
+        STAGE="test",
+    )
+
+
+@pytest.fixture
+def table() -> Iterator[str]:
+    """A fresh, empty table per test, with the same keys as the deployed one."""
+    name = f"test-{uuid.uuid4().hex}"
+    client = boto3.client("dynamodb")
+    client.create_table(
+        TableName=name,
+        BillingMode="PAY_PER_REQUEST",
+        AttributeDefinitions=[
+            {"AttributeName": "pk", "AttributeType": "S"},
+            {"AttributeName": "sk", "AttributeType": "S"},
+        ],
+        KeySchema=[
+            {"AttributeName": "pk", "KeyType": "HASH"},
+            {"AttributeName": "sk", "KeyType": "RANGE"},
+        ],
+    )
+    os.environ["TABLE_NAME"] = name
+    yield name
+    client.delete_table(TableName=name)
+
+
+@pytest.fixture
+def api(table: str) -> Api:
+    """Call the API: api("GET", "/api/health", claims={"sub": "..."})."""
+    from travel_tabby_api.handler import handler
+
+    def call(method: str, path: str, *, claims: dict[str, str] | None = None, body: Any = None) -> ApiResponse:
+        request_context: dict[str, Any] = {"http": {"method": method, "path": path}}
+        if claims is not None:
+            request_context["authorizer"] = {"jwt": {"claims": claims, "scopes": None}}
+        event = {
+            "version": "2.0",
+            "routeKey": "ANY /api/{proxy+}",
+            "rawPath": path,
+            "headers": {"content-type": "application/json"},
+            "requestContext": request_context,
+            "body": None if body is None else json.dumps(body),
+            "isBase64Encoded": False,
+        }
+        response = handler(event, None)
+        return ApiResponse(response["statusCode"], json.loads(response["body"]))
+
+    return call

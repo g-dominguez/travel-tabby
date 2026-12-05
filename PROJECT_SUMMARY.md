@@ -94,7 +94,7 @@ Deactivated Travelers can still sign in to see their own Balance and Repayments.
 | Database | DynamoDB |
 | Infra as code | AWS CDK (Python) |
 | CI/CD | GitHub Actions: test + deploy on push |
-| Guardrails | AWS Budget alert (~$5), CloudWatch log retention limits |
+| Guardrails | AWS Budget alert (~$5; the account's existing budget, managed outside this repo), CloudWatch log retention limits |
 | Design help | Impeccable skill for UI polish and review |
 
 ## Portfolio demo

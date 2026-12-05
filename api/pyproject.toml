@@ -1,0 +1,16 @@
+[project]
+name = "travel-tabby-api"
+version = "0.1.0"
+description = "Travel Tabby API: Lambda handlers behind API Gateway"
+requires-python = ">=3.13"
+dependencies = [
+    # Provided by the Lambda runtime; declared for local runs and tests.
+    "boto3",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

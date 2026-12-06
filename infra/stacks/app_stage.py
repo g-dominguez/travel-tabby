@@ -10,6 +10,7 @@ from aws_cdk import aws_cloudfront as cloudfront
 from aws_cdk import aws_cloudfront_origins as origins
 from aws_cdk import aws_cognito as cognito
 from aws_cdk import aws_dynamodb as dynamodb
+from aws_cdk import aws_iam as iam
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
 from aws_cdk import aws_route53 as route53
@@ -18,10 +19,12 @@ from aws_cdk import aws_s3_deployment as s3deploy
 from aws_cdk import aws_ses as ses
 from aws_cdk import aws_ssm as ssm
 from aws_cdk.aws_apigatewayv2_authorizers import HttpUserPoolAuthorizer
+from aws_cdk import custom_resources as cr
 from aws_cdk.aws_apigatewayv2_integrations import HttpLambdaIntegration
 from constructs import Construct
 
 LOG_RETENTION = logs.RetentionDays.ONE_MONTH
+SENDER_VERIFIED_SRC = Path(__file__).resolve().parent / "sender_verified"
 REFRESH_TOKEN_VALIDITY = Duration.days(365)
 """How long a device stays signed in."""
 
@@ -269,9 +272,11 @@ def _sign_in(scope: Construct, config: StageConfig, domain: Domain) -> tuple[cog
         deletion_protection=config.keep_data,
         removal_policy=removal,
     )
-    # The pool only names the sender by its address, so make the order explicit:
-    # sender and DKIM records first, so SES can start verifying the domain.
-    user_pool.node.add_dependency(sender, *dkim_records)
+    # Cognito rejects a sender SES hasn't verified yet, and verification takes
+    # minutes after the DKIM records appear. So the pool waits for it.
+    sender_verified = _wait_until_verified(scope, sender_host=host)
+    sender_verified.node.add_dependency(sender, *dkim_records)
+    user_pool.node.add_dependency(sender_verified)
 
     web_client = user_pool.add_client(
         "WebClient",
@@ -291,3 +296,40 @@ def _sign_in(scope: Construct, config: StageConfig, domain: Domain) -> tuple[cog
 
 def _log_group(scope: Construct, construct_id: str) -> logs.LogGroup:
     return logs.LogGroup(scope, construct_id, retention=LOG_RETENTION, removal_policy=RemovalPolicy.DESTROY)
+
+
+def _wait_until_verified(scope: Construct, *, sender_host: str) -> cdk.CustomResource:
+    """A deploy step that finishes only once SES reports the sender verified (up to 30 minutes)."""
+
+    def handler(construct_id: str, entry: str) -> lambda_.Function:
+        return lambda_.Function(
+            scope,
+            construct_id,
+            runtime=lambda_.Runtime.PYTHON_3_13,
+            architecture=lambda_.Architecture.ARM_64,
+            handler=f"index.{entry}",
+            code=lambda_.Code.from_asset(str(SENDER_VERIFIED_SRC), exclude=["**/__pycache__"]),
+            timeout=Duration.seconds(30),
+            log_group=_log_group(scope, f"{construct_id}Logs"),
+        )
+
+    on_event = handler("SenderVerifiedOnEvent", "on_event")
+    is_complete = handler("SenderVerifiedIsComplete", "is_complete")
+    is_complete.add_to_role_policy(
+        iam.PolicyStatement(
+            actions=["ses:GetEmailIdentity"],
+            resources=[Stack.of(scope).format_arn(service="ses", resource="identity", resource_name=sender_host)],
+        )
+    )
+    provider = cr.Provider(
+        scope,
+        "SenderVerifiedProvider",
+        on_event_handler=on_event,
+        is_complete_handler=is_complete,
+        query_interval=Duration.seconds(30),
+        total_timeout=Duration.minutes(30),
+        log_group=_log_group(scope, "SenderVerifiedProviderLogs"),
+    )
+    return cdk.CustomResource(
+        scope, "SenderVerified", service_token=provider.service_token, properties={"Identity": sender_host}
+    )

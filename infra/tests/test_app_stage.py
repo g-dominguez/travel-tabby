@@ -246,3 +246,13 @@ def test_each_stage_sends_codes_from_its_own_verified_host(prod: Template, demo:
 
 def test_sender_is_verified_with_dkim_records_in_the_hosted_zone(prod: Template):
     prod.resource_properties_count_is("AWS::Route53::RecordSet", {"Type": "CNAME", "HostedZoneId": "Z0TEST"}, 3)
+
+
+def test_user_pool_waits_until_ses_has_verified_the_sender(prod: Template):
+    resources = prod.to_json()["Resources"]
+    (pool_id,) = [i for i, r in resources.items() if r["Type"] == "AWS::Cognito::UserPool"]
+    (waiter_id,) = [i for i, r in resources.items() if r["Type"] == "AWS::CloudFormation::CustomResource"]
+    assert waiter_id in resources[pool_id].get("DependsOn", [])
+    assert resources[waiter_id]["Properties"]["Identity"] == "example.com"
+    dkim = {i for i, r in resources.items() if r["Type"] == "AWS::Route53::RecordSet"}
+    assert dkim <= set(resources[waiter_id].get("DependsOn", []))

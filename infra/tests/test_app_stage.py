@@ -4,9 +4,10 @@ import aws_cdk as cdk
 import pytest
 from aws_cdk.assertions import Match, Template
 
-from stacks.app_stage import DEMO, PROD, AppStack, StageConfig
+from stacks.app_stage import DEMO, PROD, AppStack, Domain, StageConfig
 
 API_SRC = Path(__file__).resolve().parents[2] / "api" / "src"
+DOMAIN = Domain(name="example.com", hosted_zone_id="Z0TEST")
 CACHING_DISABLED_POLICY_ID = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
 
 
@@ -24,6 +25,7 @@ def synth(config: StageConfig, web_dist: Path) -> Template:
         "TravelTabby",
         env=cdk.Environment(account="111111111111", region="us-east-1"),
         config=config,
+        domain=DOMAIN,
         web_dist=web_dist,
         api_src=API_SRC,
     )
@@ -143,3 +145,104 @@ def test_site_bucket_is_private(prod: Template):
             }
         },
     )
+
+
+def test_prod_user_pool_is_invite_only_with_email_codes(prod: Template):
+    prod.has_resource_properties(
+        "AWS::Cognito::UserPool",
+        {
+            "UserPoolTier": "ESSENTIALS",  # email one-time codes need it (ADR 0004)
+            "AdminCreateUserConfig": {"AllowAdminCreateUserOnly": True},  # no self-signup
+            "Policies": Match.object_like({"SignInPolicy": {"AllowedFirstAuthFactors": ["PASSWORD", "EMAIL_OTP"]}}),
+            "UsernameAttributes": ["email"],
+            "EmailConfiguration": Match.object_like(
+                {"EmailSendingAccount": "DEVELOPER", "From": "Travel Tabby <no-reply@example.com>"}
+            ),
+        },
+    )
+
+
+def test_a_changed_email_stays_unverified_until_proven(prod: Template):
+    prod.has_resource_properties(
+        "AWS::Cognito::UserPool",
+        {"UserAttributeUpdateSettings": {"AttributesRequireVerificationBeforeUpdate": ["email"]}},
+    )
+
+
+def test_prod_user_pool_is_protected(prod: Template):
+    prod.has_resource(
+        "AWS::Cognito::UserPool",
+        {"DeletionPolicy": "Retain", "Properties": Match.object_like({"DeletionProtection": "ACTIVE"})},
+    )
+
+
+def test_demo_user_pool_can_be_torn_down(demo: Template):
+    demo.has_resource(
+        "AWS::Cognito::UserPool",
+        {"DeletionPolicy": "Delete", "Properties": Match.object_like({"DeletionProtection": "INACTIVE"})},
+    )
+
+
+def test_web_client_signs_in_with_codes_and_stays_signed_in_a_year(prod: Template):
+    prod.has_resource_properties(
+        "AWS::Cognito::UserPoolClient",
+        {
+            "GenerateSecret": False,
+            "ExplicitAuthFlows": ["ALLOW_USER_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"],
+            "RefreshTokenValidity": 365 * 24 * 60,
+            "TokenValidityUnits": Match.object_like({"RefreshToken": "minutes"}),
+            "PreventUserExistenceErrors": "ENABLED",
+            "EnableTokenRevocation": True,
+        },
+    )
+
+
+def test_people_cannot_change_their_own_email(prod: Template):
+    clients = prod.find_resources("AWS::Cognito::UserPoolClient")
+    (client,) = clients.values()
+    assert "email" not in client["Properties"]["WriteAttributes"]
+
+
+def test_api_routes_need_a_token_except_health(prod: Template):
+    prod.has_resource_properties(
+        "AWS::ApiGatewayV2::Authorizer",
+        {
+            "AuthorizerType": "JWT",
+            "IdentitySource": ["$request.header.Authorization"],
+            "JwtConfiguration": {
+                "Audience": [{"Ref": Match.string_like_regexp("WebClient")}],
+                "Issuer": Match.any_value(),
+            },
+        },
+    )
+    prod.has_resource_properties(
+        "AWS::ApiGatewayV2::Route", {"RouteKey": "ANY /api/{proxy+}", "AuthorizationType": "JWT"}
+    )
+    prod.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": "GET /api/health", "AuthorizationType": "NONE"})
+
+
+def test_conductor_allow_list_comes_from_ssm_not_the_repo(prod: Template, demo: Template):
+    for template, stage in ((prod, "prod"), (demo, "demo")):
+        template.has_resource_properties(
+            "AWS::Lambda::Function",
+            {
+                "Environment": {
+                    "Variables": Match.object_like(
+                        {"CONDUCTOR_EMAILS": f"{{{{resolve:ssm:/travel-tabby/{stage}/conductor-emails}}}}"}
+                    )
+                }
+            },
+        )
+
+
+def test_each_stage_sends_codes_from_its_own_verified_host(prod: Template, demo: Template):
+    prod.has_resource_properties("AWS::SES::EmailIdentity", {"EmailIdentity": "example.com"})
+    demo.has_resource_properties("AWS::SES::EmailIdentity", {"EmailIdentity": "demo.example.com"})
+    demo.has_resource_properties(
+        "AWS::Cognito::UserPool",
+        {"EmailConfiguration": Match.object_like({"From": "Travel Tabby <no-reply@demo.example.com>"})},
+    )
+
+
+def test_sender_is_verified_with_dkim_records_in_the_hosted_zone(prod: Template):
+    prod.resource_properties_count_is("AWS::Route53::RecordSet", {"Type": "CNAME", "HostedZoneId": "Z0TEST"}, 3)

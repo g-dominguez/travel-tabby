@@ -25,3 +25,23 @@ make synth     # build the frontend and synthesize the CloudFormation templates
 ```
 
 Pushes to `main` deploy both stages from GitHub Actions.
+
+## Sign-in setup
+
+Sign-in is invite-only: a one-time code by email ([ADR 0004](docs/adr/0004-cognito-essentials-and-ses-for-email-codes.md)). Two things live outside the repo.
+
+**Conductor allow-list.** Each stage reads who may create Trips from SSM Parameter Store at deploy time, so no email address is committed. Set it once per stage before the first deploy (comma-separate several):
+
+```sh
+aws ssm put-parameter --region us-east-1 --type String --name /travel-tabby/prod/conductor-emails --value 'you@example.com'
+```
+
+Changing it later takes effect on the next deploy.
+
+**People.** Add someone to a stage's user pool without a password and without Cognito's invite email (the stage's `UserPoolId` is a stack output):
+
+```sh
+aws cognito-idp admin-create-user --region us-east-1 --user-pool-id <UserPoolId> \
+  --username friend@example.com --message-action SUPPRESS \
+  --user-attributes Name=email,Value=friend@example.com Name=email_verified,Value=true
+```

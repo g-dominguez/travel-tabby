@@ -81,7 +81,8 @@ Deactivated Travelers can still sign in to see their own Balance and Repayments.
 
 - Invite-only: the Conductor adds a Traveler's email; there is no self-signup.
 - Cognito's own invite email is suppressed. The Conductor shares the app link in the group chat. The only emails the app sends are sign-in codes.
-- Sign-in is a one-time code by email (Cognito passwordless). Sessions last 1 year per device.
+- Sign-in is a one-time code by email (Cognito passwordless, Essentials plan, sent through SES from the app's domain; see [ADR 0004](docs/adr/0004-cognito-essentials-and-ses-for-email-codes.md)). Sessions last 1 year per device.
+- Each stage has a Conductor allow-list (who may create Trips), kept in SSM Parameter Store rather than the repo.
 
 ## Architecture (hand-built AWS serverless)
 
@@ -109,7 +110,7 @@ A **separate demo deployment** from the same CDK code, with fake seed data, "Try
 
 ## Estimated cost
 
-- About **$0–1/month** at this scale (mostly free tiers)
+- About **$0–1/month** at this scale (mostly free tiers; Cognito Essentials is free under 10,000 monthly users, see ADR 0004)
 - Custom domain: about **$20/year** (domain + Route 53 hosted zone)
 
 ## Non-goals (v1)

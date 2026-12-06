@@ -1,36 +1,190 @@
-import { render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 
-afterEach(() => vi.unstubAllGlobals());
+const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
+const COGNITO = "https://cognito-idp.us-east-1.amazonaws.com/";
+const OWNER = "owner@example.com";
+const CODE = "123456";
 
-function stubHealth(response: Response | Error) {
-  const fetch = vi.fn(() => (response instanceof Error ? Promise.reject(response) : Promise.resolve(response)));
-  vi.stubGlobal("fetch", fetch);
-  return fetch;
+/** A JWT with only an expiry: the app reads `exp` and nothing else. */
+function idToken(secondsFromNow: number, label = "id") {
+  const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + secondsFromNow, label }));
+  return `header.${payload}.signature`;
 }
 
-test("shows the stage when the API is healthy", async () => {
-  const fetch = stubHealth(Response.json({ status: "ok", stage: "prod", table: "ACTIVE" }));
+type Call = { url: string; target?: string; body?: any; authorization?: string };
 
-  render(<App />);
+/** Stands in for Cognito, /config.json and our API, and records every call. */
+function fakeBackend({ refreshWorks = true } = {}) {
+  const calls: Call[] = [];
+  let issued = idToken(3600, "first");
+  const fetch = vi.fn(async (url: string, init: RequestInit = {}) => {
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    const target = headers["x-amz-target"]?.split(".").pop();
+    calls.push({ url, target, body, authorization: headers.authorization });
 
-  expect(await screen.findByText("API ok · prod · table ACTIVE")).toBeInTheDocument();
-  expect(fetch).toHaveBeenCalledWith("/api/health");
+    if (url === "/config.json") return Response.json(CONFIG);
+    if (url === COGNITO) {
+      const error = (type: string) => Response.json({ __type: type, message: type }, { status: 400 });
+      switch (target) {
+        case "InitiateAuth":
+          if (body.AuthFlow === "REFRESH_TOKEN_AUTH") {
+            if (!refreshWorks) return error("NotAuthorizedException");
+            issued = idToken(3600, "refreshed");
+            return Response.json({ AuthenticationResult: { IdToken: issued } });
+          }
+          // Like Cognito: a challenge comes back whether or not the user exists.
+          return Response.json({
+            ChallengeName: body.AuthParameters.USERNAME === OWNER ? "EMAIL_OTP" : "PASSWORD",
+            Session: `session-for-${body.AuthParameters.USERNAME}`,
+          });
+        case "RespondToAuthChallenge":
+          if (body.Session !== `session-for-${OWNER}` || body.ChallengeResponses.EMAIL_OTP_CODE !== CODE) {
+            return error("CodeMismatchException");
+          }
+          return Response.json({ AuthenticationResult: { IdToken: issued, RefreshToken: "refresh-1" } });
+        case "RevokeToken":
+          return Response.json({});
+      }
+    }
+    if (headers.authorization !== `Bearer ${issued}`) return Response.json({ message: "Unauthorized" }, { status: 401 });
+    if (url === "/api/me") return Response.json({ email: OWNER, isConductor: true });
+    if (url === "/api/trips") return Response.json({ trips: [] });
+    return Response.json({ error: "not found" }, { status: 404 });
+  });
+  vi.stubGlobal("fetch", fetch);
+  return { calls };
+}
+
+async function requestCode(email: string) {
+  fireEvent.change(await screen.findByLabelText("Email"), { target: { value: email } });
+  fireEvent.click(screen.getByRole("button", { name: "Email me a sign-in code" }));
+  return screen.findByText(/we've emailed it a sign-in code/);
+}
+
+async function enterCode(code: string) {
+  fireEvent.change(screen.getByLabelText("Code"), { target: { value: code } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+}
+
+async function signIn() {
+  await requestCode(OWNER);
+  await enterCode(CODE);
+  await screen.findByText("No Trips yet.");
+}
+
+beforeEach(() => localStorage.clear());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
-test("says so when the API answers with an error", async () => {
-  stubHealth(Response.json({ status: "error" }, { status: 503 }));
+/** Move the clock forward (only Date: Testing Library's waiting still uses real timers). */
+function hoursLater(hours: number) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + hours * 3600 * 1000);
+}
 
+test("the owner signs in with an emailed code and sees no Trips yet", async () => {
+  const { calls } = fakeBackend();
   render(<App />);
 
-  expect(await screen.findByText("The API isn't reachable right now.")).toBeInTheDocument();
+  await signIn();
+
+  expect(screen.getByText(`Signed in as ${OWNER}`)).toBeInTheDocument();
+  const initiate = calls.find((c) => c.target === "InitiateAuth")!;
+  expect(initiate.body).toMatchObject({
+    AuthFlow: "USER_AUTH",
+    ClientId: "client-1",
+    AuthParameters: { USERNAME: OWNER, PREFERRED_CHALLENGE: "EMAIL_OTP" },
+  });
+  expect(calls.filter((c) => c.url.startsWith("/api/")).every((c) => c.authorization?.startsWith("Bearer "))).toBe(
+    true,
+  );
 });
 
-test("says so when the API can't be reached at all", async () => {
-  stubHealth(new TypeError("network down"));
+test("an unknown email gets the same answer as a known one", async () => {
+  fakeBackend();
+  const { unmount } = render(<App />);
+  const known = (await requestCode(OWNER)).textContent!.replace(OWNER, "<email>");
+  unmount();
+
+  render(<App />);
+  const unknown = (await requestCode("stranger@example.com")).textContent!.replace("stranger@example.com", "<email>");
+
+  expect(unknown).toBe(known);
+  await enterCode(CODE);
+  expect(await screen.findByRole("alert")).toHaveTextContent("That code didn't work.");
+});
+
+test("a wrong code doesn't sign in", async () => {
+  fakeBackend();
+  render(<App />);
+  await requestCode(OWNER);
+
+  await enterCode("000000");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("That code didn't work.");
+  expect(screen.queryByText("No Trips yet.")).not.toBeInTheDocument();
+});
+
+test("a signed-in person stays signed in after the browser restarts", async () => {
+  fakeBackend();
+  const { unmount } = render(<App />);
+  await signIn();
+  unmount();
 
   render(<App />);
 
-  expect(await screen.findByText("The API isn't reachable right now.")).toBeInTheDocument();
+  expect(await screen.findByText("No Trips yet.")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Email")).not.toBeInTheDocument();
+});
+
+test("signing out forgets the session and revokes it at Cognito", async () => {
+  const { calls } = fakeBackend();
+  const { unmount } = render(<App />);
+  await signIn();
+
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+  expect(await screen.findByLabelText("Email")).toBeInTheDocument();
+  expect(calls.find((c) => c.target === "RevokeToken")?.body).toEqual({ Token: "refresh-1", ClientId: "client-1" });
+  unmount();
+  render(<App />);
+  expect(await screen.findByLabelText("Email")).toBeInTheDocument();
+});
+
+test("an expired ID token is refreshed before calling the API", async () => {
+  const backend = fakeBackend();
+  const { unmount } = render(<App />);
+  await signIn();
+  unmount();
+  hoursLater(2); // the stored ID token lasts one hour
+
+  render(<App />);
+
+  expect(await screen.findByText("No Trips yet.")).toBeInTheDocument();
+  expect(backend.calls.some((c) => c.body?.AuthFlow === "REFRESH_TOKEN_AUTH")).toBe(true);
+});
+
+test("when the session can't be refreshed any more, the person is asked to sign in again", async () => {
+  fakeBackend({ refreshWorks: false });
+  const { unmount } = render(<App />);
+  await signIn();
+  unmount();
+  hoursLater(2);
+
+  render(<App />);
+
+  expect(await screen.findByLabelText("Email")).toBeInTheDocument();
+});
+
+test("says so when the app's settings can't be loaded", async () => {
+  vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("network down"))));
+
+  render(<App />);
+
+  expect(await screen.findByText("Travel Tabby isn't reachable right now.")).toBeInTheDocument();
 });

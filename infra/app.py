@@ -3,7 +3,7 @@ from pathlib import Path
 
 import aws_cdk as cdk
 
-from stacks.app_stage import DEMO, PROD, TravelTabbyStage
+from stacks.app_stage import DEMO, PROD, Domain, TravelTabbyStage
 from stacks.github_oidc import GitHubOidcStack
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -28,7 +28,13 @@ GitHubOidcStack(
     branch="main",
 )
 
+# Bought by hand in Route 53, which created the hosted zone (#16):
+# `aws route53 list-hosted-zones`.
+DOMAIN = Domain(name="travel-tabby.com", hosted_zone_id="Z04673507SY78UN5YBNU")
+
 for config in (PROD, DEMO):
-    TravelTabbyStage(app, config.name.title(), env=env, config=config, web_dist=WEB_DIST, api_src=API_SRC)
+    TravelTabbyStage(
+        app, config.name.title(), env=env, config=config, domain=DOMAIN, web_dist=WEB_DIST, api_src=API_SRC
+    )
 
 app.synth()

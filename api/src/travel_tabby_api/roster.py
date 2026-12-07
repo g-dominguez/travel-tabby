@@ -16,6 +16,11 @@ EMAIL_MAX = 254
 """The longest email address that can actually be delivered to."""
 
 
+def roster_order(traveler: Traveler) -> tuple:
+    """Sort key for listing Travelers: the Conductor first, then everyone else by name."""
+    return (not traveler.is_conductor, traveler.name.lower())
+
+
 @dataclass(frozen=True)
 class NewTraveler:
     name: str

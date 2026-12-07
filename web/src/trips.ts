@@ -26,3 +26,15 @@ export function dateRange(startDate: string, endDate: string): string {
   if (startYear === endYear) return `${MONTH_DAY.format(start)} – ${MONTH_DAY.format(end)}, ${endYear}`;
   return `${MONTH_DAY.format(start)}, ${startYear} – ${MONTH_DAY.format(end)}, ${endYear}`;
 }
+
+/** "Jan 10, 2027" for a calendar date like 2027-01-10, the same in every time zone. */
+export function formatDate(date: string): string {
+  return `${MONTH_DAY.format(new Date(`${date}T00:00:00Z`))}, ${YEAR.format(new Date(`${date}T00:00:00Z`))}`;
+}
+
+const LOCAL_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+/** "Jan 11, 2027" for a moment like 2027-01-11T09:00:00+00:00, on the viewer's own calendar. */
+export function formatMoment(timestamp: string): string {
+  return LOCAL_DATE.format(new Date(timestamp));
+}

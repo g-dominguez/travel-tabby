@@ -164,6 +164,7 @@ class AppStack(Stack):
             "dynamodb:Query",
             "dynamodb:PutItem",
             "dynamodb:UpdateItem",
+            "dynamodb:DeleteItem",  # deleting an Expense
         )
 
         # Adding a Traveler creates their sign-in account (no invite email) or,

@@ -96,6 +96,12 @@ def checked_name(value: Any, field: str) -> str:
     return value.strip()
 
 
+def checked_date(value: Any, field: str) -> str:
+    """A real calendar date written YYYY-MM-DD, kept as that text."""
+    _date(value, field)
+    return value
+
+
 def _date(value: Any, field: str) -> date:
     """A real calendar date written YYYY-MM-DD (so 2027-02-30 is refused)."""
     try:

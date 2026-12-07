@@ -10,9 +10,14 @@ export function apiGet<T>(auth: Auth, path: string): Promise<T> {
   return request<T>(auth, "GET", path);
 }
 
-/** POST or PATCH JSON to our API. Throws Refused with the API's reason on 400 or 403. */
-export function apiSend<T>(auth: Auth, method: "POST" | "PATCH", path: string, body: object): Promise<T> {
+/** POST, PUT or PATCH JSON to our API. Throws Refused with the API's reason on 400 or 403. */
+export function apiSend<T>(auth: Auth, method: "POST" | "PUT" | "PATCH", path: string, body: object): Promise<T> {
   return request<T>(auth, method, path, body);
+}
+
+/** DELETE something through our API. Throws Refused with the API's reason on 400 or 403. */
+export function apiDelete(auth: Auth, path: string): Promise<unknown> {
+  return request(auth, "DELETE", path);
 }
 
 async function request<T>(auth: Auth, method: string, path: string, body?: object): Promise<T> {

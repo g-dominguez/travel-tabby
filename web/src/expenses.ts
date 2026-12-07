@@ -1,0 +1,38 @@
+/** The API's Expense shapes (see api/src/travel_tabby_api/handler.py; ADR 0003 explains the copy). */
+
+export const CATEGORIES = ["Lodging", "Flights", "Trains", "Activities", "Other"] as const;
+
+export type Share = { travelerId: string; name: string; amount: number };
+
+export type Expense = {
+  id: string;
+  description: string;
+  dateCharged: string;
+  /** Whole cents in the Trip Currency: 1250 is 12.50. */
+  total: number;
+  category: string;
+  bookingRef: string;
+  /** Only the Conductor ever sees this. */
+  privateNote: string;
+  lastUpdated: string;
+  shares: Share[];
+};
+
+/** What the app sends to add or edit an Expense: the details, and either an even split or the Shares. */
+export type ExpenseRequest = Omit<Expense, "id" | "lastUpdated" | "shares"> &
+  ({ evenAmong: string[] } | { shares: { travelerId: string; amount: number }[] });
+
+/** Whole cents written the way people read money: 124050 is "1,240.50". */
+export function formatAmount(cents: number): string {
+  const whole = Math.floor(cents / 100).toLocaleString("en-US");
+  return `${whole}.${String(cents % 100).padStart(2, "0")}`;
+}
+
+/** What someone typed ("1,240.5", "$12", "0.99") in whole cents, or null if it isn't an amount. */
+export function parseAmount(text: string): number | null {
+  const cleaned = text.replace(/[\s,$]/g, "");
+  const match = /^(\d+)(?:\.(\d{0,2}))?$/.exec(cleaned);
+  if (!match) return null;
+  // Work in text, not floats: 0.1 + 0.2 isn't 0.3 in floating point.
+  return Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+}

@@ -16,7 +16,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
-from travel_tabby_api import access, accounts, roster, store, trip_details
+from travel_tabby_api import access, accounts, expense_details, roster, store, trip_details
 from travel_tabby_api.access import Viewer
 from travel_tabby_api.identity import Caller, caller_from
 from travel_tabby_api.trip_details import BadRequest
@@ -184,14 +184,93 @@ def change_traveler(event: Event, viewer: Viewer, traveler_id: str) -> Response:
     return _json(200, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
 
 
+@on_trip
+@conductor_only
+def add_expense(event: Event, viewer: Viewer) -> Response:
+    """The Conductor logs a booking they paid for, and how it's split into Shares."""
+    expense = _expense(_new_id(), expense_details.expense(_body(event), viewer.trip.travelers))
+    store.add_expense(viewer.trip.id, expense)
+    return _json(201, _expense_view(expense, viewer.trip))
+
+
+@on_trip
+@conductor_only
+def edit_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
+    """The Conductor changes an Expense, sending all of it again. Its Shares are
+    replaced with the ones sent: nothing is re-split behind the Conductor's back."""
+    current = store.get_expense(viewer.trip.id, expense_id)
+    if current is None:
+        return NOT_FOUND
+    had_shares = frozenset(s.traveler_id for s in current.shares)
+    expense = _expense(expense_id, expense_details.expense(_body(event), viewer.trip.travelers, had_shares))
+    try:
+        store.replace_expense(viewer.trip.id, expense)
+    except store.NoSuchExpense:
+        return NOT_FOUND
+    return _json(200, _expense_view(expense, viewer.trip))
+
+
+@on_trip
+@conductor_only
+def delete_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
+    """The Conductor deletes an Expense, and with it every Share in it."""
+    try:
+        store.delete_expense(viewer.trip.id, expense_id)
+    except store.NoSuchExpense:
+        return NOT_FOUND
+    return _json(200, {"deleted": expense_id})
+
+
+def _expense(expense_id: str, details: expense_details.Details) -> store.Expense:
+    """An Expense to save, stamped with the time it was last updated: now."""
+    return store.Expense(
+        id=expense_id,
+        description=details.description,
+        date_charged=details.date_charged,
+        total=details.total,
+        category=details.category,
+        booking_ref=details.booking_ref,
+        private_note=details.private_note,
+        last_updated=datetime.now(UTC).isoformat(),
+        shares=[store.Share(s.traveler, s.amount) for s in details.shares],
+    )
+
+
+@on_trip
+@conductor_only
+def list_expenses(event: Event, viewer: Viewer) -> Response:
+    """Every Expense on the Trip with all of its Shares and its private note: the Conductor's view."""
+    # Newest charge first; among Expenses charged the same day, the most recently updated first.
+    expenses = sorted(store.expenses(viewer.trip.id), key=lambda e: (e.date_charged, e.last_updated), reverse=True)
+    return _json(200, {"expenses": [_expense_view(e, viewer.trip) for e in expenses]})
+
+
+def _expense_view(expense: store.Expense, trip: store.Trip) -> dict:
+    """An Expense as the Conductor sees it. Shares are listed Conductor first, then by name."""
+    travelers = {t.id: t for t in trip.travelers}
+    ordered = sorted(expense.shares, key=lambda s: roster.roster_order(travelers[s.traveler_id]))
+    return {
+        "id": expense.id,
+        "description": expense.description,
+        "dateCharged": expense.date_charged,
+        "total": expense.total,
+        "category": expense.category,
+        "bookingRef": expense.booking_ref,
+        "privateNote": expense.private_note,
+        "lastUpdated": expense.last_updated,
+        "shares": [
+            {"travelerId": s.traveler_id, "name": travelers[s.traveler_id].name, "amount": s.amount} for s in ordered
+        ],
+    }
+
+
 EMAIL_TAKEN = "someone with that email is already on this Trip"
 
 
 def _trip_view(trip: store.Trip, traveler: store.Traveler) -> dict:
     """What a Traveler sees of a Trip. The roster is the names of active Travelers only.
     The Conductor also gets every Traveler's details, deactivated ones too, to manage them."""
-    # The Conductor first, then everyone else by name.
-    travelers = sorted(trip.travelers, key=lambda t: (not t.is_conductor, t.name.lower()))
+    travelers = sorted(trip.travelers, key=roster.roster_order)
     view = {
         "id": trip.id,
         "name": trip.name,
@@ -221,6 +300,10 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("PATCH", r"/api/trips/(?P<trip_id>[^/]+)", edit_trip),
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/travelers", add_traveler),
         ("PATCH", r"/api/trips/(?P<trip_id>[^/]+)/travelers/(?P<traveler_id>[^/]+)", change_traveler),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/expenses", list_expenses),
+        ("POST", r"/api/trips/(?P<trip_id>[^/]+)/expenses", add_expense),
+        ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", edit_expense),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", delete_expense),
     ]
 ]
 

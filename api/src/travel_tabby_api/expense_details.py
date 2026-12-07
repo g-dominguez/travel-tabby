@@ -1,0 +1,130 @@
+"""The rules for an Expense and its Shares, checked before anything is saved.
+
+Pure functions with no I/O, like trip_details.py: a request body and the
+Trip's Travelers in, clean values out, or BadRequest saying what's wrong in
+words the Conductor can read (Traveler names, not IDs; 12.50, not 1250 cents).
+The arithmetic of an even split is money.py's job.
+"""
+
+from dataclasses import dataclass
+from typing import Any
+
+from travel_tabby_api import money
+from travel_tabby_api.roster import roster_order
+from travel_tabby_api.store import Traveler
+from travel_tabby_api.trip_details import BadRequest, checked_date, expect_fields, required
+
+CATEGORIES = ("Lodging", "Flights", "Trains", "Activities", "Other")
+DESCRIPTION_MAX = 200
+BOOKING_REF_MAX = 1000
+PRIVATE_NOTE_MAX = 2000
+
+
+@dataclass(frozen=True)
+class Details:
+    description: str
+    date_charged: str
+    total: int
+    category: str
+    booking_ref: str
+    private_note: str
+    shares: list[money.Share]
+    """Traveler IDs and amounts that add up exactly to the total."""
+
+
+FIELDS = {"description", "dateCharged", "total", "category", "bookingRef", "privateNote", "evenAmong", "shares"}
+
+
+def expense(body: Any, travelers: list[Traveler], had_shares: frozenset[str] = frozenset()) -> Details:
+    """An Expense from an add or edit request. The whole Expense is sent every time, Shares included.
+
+    had_shares: on an edit, the Travelers who already have a Share in this
+    Expense. One of them who has since been deactivated may keep it.
+    """
+    expect_fields(body, FIELDS)
+    total = required(body, "total")
+    # bool is a subclass of int in Python (True == 1), so rule it out explicitly.
+    if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+        raise BadRequest("total must be a positive whole number of cents")
+    category = required(body, "category")
+    if category not in CATEGORIES:
+        raise BadRequest(f"category must be one of {', '.join(CATEGORIES)}")
+    return Details(
+        description=_text(required(body, "description"), "description", DESCRIPTION_MAX, needed=True),
+        date_charged=checked_date(required(body, "dateCharged"), "dateCharged"),
+        total=total,
+        category=category,
+        booking_ref=_text(body.get("bookingRef", ""), "bookingRef", BOOKING_REF_MAX),
+        private_note=_text(body.get("privateNote", ""), "privateNote", PRIVATE_NOTE_MAX),
+        shares=_shares(body, total, travelers, had_shares),
+    )
+
+
+def _shares(body: dict, total: int, travelers: list[Traveler], had_shares: frozenset[str]) -> list[money.Share]:
+    """The Shares asked for: an even split among some Travelers, or explicit amounts."""
+    if ("evenAmong" in body) == ("shares" in body):
+        raise BadRequest("send evenAmong or shares, not both" if "shares" in body else "send evenAmong or shares")
+    on_trip = {t.id: t for t in travelers}
+
+    if "evenAmong" in body:
+        ids = body["evenAmong"]
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise BadRequest("evenAmong must be a list of Traveler IDs")
+        included = [_sharer(i, on_trip, had_shares) for i in dict.fromkeys(ids)]  # dict.fromkeys drops repeats, keeps order
+        if not included:
+            raise BadRequest(money.NO_SHARES)
+        # Roster order, so when the Conductor isn't included, who gets a
+        # leftover cent never depends on the order the client happened to send.
+        included.sort(key=roster_order)
+        conductor = next(t.id for t in travelers if t.is_conductor)
+        return money.even_split(total, [t.id for t in included], conductor)
+
+    sent = body["shares"]
+    if not isinstance(sent, list) or not all(isinstance(s, dict) for s in sent):
+        raise BadRequest("shares must be a list of Traveler IDs and amounts")
+    if not sent:
+        raise BadRequest(money.NO_SHARES)
+    shares: list[money.Share] = []
+    for share in sent:
+        if set(share) != {"travelerId", "amount"} or not isinstance(share["travelerId"], str):
+            raise BadRequest("each Share needs a travelerId and an amount")
+        traveler = _sharer(share["travelerId"], on_trip, had_shares)
+        if any(s.traveler == traveler.id for s in shares):
+            raise BadRequest(f"{traveler.name} has more than one Share")
+        amount = share["amount"]
+        if not isinstance(amount, int) or isinstance(amount, bool):
+            raise BadRequest(f"{traveler.name}'s Share must be a whole number of cents")
+        if amount < 0:
+            raise BadRequest(f"{traveler.name}'s Share can't be negative")
+        shares.append(money.Share(traveler.id, amount))
+    added = sum(s.amount for s in shares)
+    if added != total:
+        raise BadRequest(f"Shares add up to {_amount(added)}, but the total is {_amount(total)}")
+    money.validate_shares(total, shares)  # money.py's own check, as a backstop: it never fails after the above
+    return shares
+
+
+def _sharer(traveler_id: str, on_trip: dict[str, Traveler], had_shares: frozenset[str]) -> Traveler:
+    """The Traveler a Share goes to: someone active on this Trip, or someone
+    deactivated since who already had a Share in this Expense."""
+    traveler = on_trip.get(traveler_id)
+    if traveler is None:
+        raise BadRequest("Shares can only go to Travelers on this Trip")
+    if not traveler.active and traveler.id not in had_shares:
+        raise BadRequest(f"{traveler.name} is deactivated, so can't get a new Share")
+    return traveler
+
+
+def _text(value: Any, field: str, limit: int, *, needed: bool = False) -> str:
+    if not isinstance(value, str):
+        raise BadRequest(f"{field} must be text")
+    if needed and not value.strip():
+        raise BadRequest(f"{field} is required")
+    if len(value.strip()) > limit:
+        raise BadRequest(f"{field} must be {limit} characters or fewer")
+    return value.strip()
+
+
+def _amount(cents: int) -> str:
+    """Whole cents written the way people read money: 124000 is 1,240.00."""
+    return f"{cents // 100:,}.{cents % 100:02d}"

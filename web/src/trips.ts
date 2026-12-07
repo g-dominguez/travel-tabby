@@ -5,9 +5,14 @@ export type TripSummary = { id: string; name: string; startDate: string; endDate
 export type Trip = TripSummary & {
   currency: string;
   howToPay: string;
+  /** Names of the Trip's active Travelers: what everyone on the Trip sees. */
   roster: { name: string }[];
   viewer: { isConductor: boolean };
+  /** Only for the Conductor: everyone's details, deactivated Travelers included. */
+  travelers?: RosterTraveler[];
 };
+
+export type RosterTraveler = { id: string; name: string; email: string; isConductor: boolean; active: boolean };
 
 const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const YEAR = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "UTC" });

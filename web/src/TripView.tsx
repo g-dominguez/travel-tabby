@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { apiGet, apiSend, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { TripForm, type TripFields } from "./TripForm";
+import { Roster } from "./Roster";
 import { dateRange, type Trip } from "./trips";
 
 type State = { kind: "loading" } | { kind: "error" } | { kind: "ok"; trip: Trip; editing: boolean };
@@ -49,12 +50,11 @@ export function TripView({
       <h3 className="mt-6 text-sm font-medium">How to pay</h3>
       <p className="mt-1 whitespace-pre-wrap">{trip.howToPay || "Not set yet."}</p>
 
-      <h3 className="mt-6 text-sm font-medium">Travelers</h3>
-      <ul aria-label="Travelers" className="mt-1 list-disc pl-5">
-        {trip.roster.map((traveler, i) => (
-          <li key={i}>{traveler.name}</li>
-        ))}
-      </ul>
+      <Roster
+        auth={auth}
+        trip={trip}
+        onChanged={(changed) => setState({ kind: "ok", trip: changed, editing: false })}
+      />
 
       {trip.viewer.isConductor && (
         <button

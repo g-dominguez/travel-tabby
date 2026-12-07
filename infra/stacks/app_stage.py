@@ -141,6 +141,8 @@ class AppStack(Stack):
             environment={
                 "TABLE_NAME": table.table_name,
                 "STAGE": config.name,
+                # Where the API creates sign-in accounts for the Travelers the Conductor adds.
+                "USER_POOL_ID": user_pool.user_pool_id,
                 # A dynamic reference: CloudFormation reads the parameter while it
                 # deploys, so the allow-list never appears in the repo or template.
                 "CONDUCTOR_EMAILS": ssm.StringParameter.from_string_parameter_attributes(
@@ -163,6 +165,10 @@ class AppStack(Stack):
             "dynamodb:PutItem",
             "dynamodb:UpdateItem",
         )
+
+        # Adding a Traveler creates their sign-in account (no invite email) or,
+        # if they already have one, looks it up. Nothing else, and only in this pool.
+        user_pool.grant(api_function, "cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser")
 
         integration = HttpLambdaIntegration("ApiIntegration", api_function)
         http_api = apigw.HttpApi(

@@ -6,7 +6,6 @@ gets exactly the same answer as for a Trip that doesn't exist.
 
 import pytest
 from conftest import Api
-from travel_tabby_api import store
 
 OWNER = {"sub": "owner-sub", "email": "owner@example.com", "email_verified": "true"}
 TRAVELER = {"sub": "traveler-sub", "email": "traveler@example.com", "email_verified": "true"}
@@ -46,6 +45,7 @@ def test_allow_listed_person_creates_a_trip_and_is_its_conductor(api: Api):
     assert created.status == 201
     trip = api("GET", f"/api/trips/{created.body['id']}", claims=OWNER)
     assert trip.status == 200
+    conductor_id = trip.body["travelers"][0]["id"]
     assert trip.body == {
         "id": created.body["id"],
         "name": "Europe 2027",
@@ -55,6 +55,7 @@ def test_allow_listed_person_creates_a_trip_and_is_its_conductor(api: Api):
         "howToPay": "Venmo @owner",
         "roster": [{"name": "Olivia"}],
         "viewer": {"isConductor": True},
+        "travelers": [{"id": conductor_id, "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True}],
     }
 
 
@@ -71,10 +72,12 @@ def trip_requests(trip_id: str) -> list[tuple[str, str, dict | None]]:
     return [
         ("GET", f"/api/trips/{trip_id}", None),
         ("PATCH", f"/api/trips/{trip_id}", {"name": "Mine now", "startDate": "2027-01-01", "endDate": "2027-01-02", "howToPay": "me"}),
+        ("POST", f"/api/trips/{trip_id}/travelers", {"name": "Me", "email": "stranger@example.com"}),
+        ("PATCH", f"/api/trips/{trip_id}/travelers/any-traveler", {"name": "Me"}),
     ]
 
 
-def test_someone_not_on_a_trip_gets_the_same_not_found_as_for_no_trip_at_all(api: Api):
+def test_someone_not_on_a_trip_gets_the_same_not_found_as_for_no_trip_at_all(api: Api, accounts):
     trip_id = api("POST", "/api/trips", claims=OWNER, body=EUROPE).body["id"]
 
     for (method, path, body), (_, missing_path, _) in zip(trip_requests(trip_id), trip_requests("no-such-trip")):
@@ -118,6 +121,7 @@ def test_conductor_edits_name_dates_and_how_to_pay(api: Api):
     response = api("PATCH", f"/api/trips/{trip_id}", claims=OWNER, body=changes)
 
     assert response.status == 200
+    conductor_id = response.body["travelers"][0]["id"]
     assert api("GET", f"/api/trips/{trip_id}", claims=OWNER).body == {
         "id": trip_id,
         "name": "Europe 2027!",
@@ -127,18 +131,14 @@ def test_conductor_edits_name_dates_and_how_to_pay(api: Api):
         "howToPay": "Zelle owner@example.com",
         "roster": [{"name": "Olivia"}],
         "viewer": {"isConductor": True},
+        "travelers": [{"id": conductor_id, "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True}],
     }
     assert response.body == api("GET", f"/api/trips/{trip_id}", claims=OWNER).body
 
 
-def add_traveler(trip_id: str, name: str, email: str) -> None:
-    """Put a Traveler on a Trip. The API for this arrives with the roster (#6)."""
-    store.add_traveler(trip_id, store.Traveler(id=f"t-{name}", name=name, email=email, is_conductor=False))
-
-
-def test_a_traveler_sees_the_trip_but_cant_edit_it(api: Api):
+def test_a_traveler_sees_the_trip_but_cant_edit_it(api: Api, accounts):
     trip_id = api("POST", "/api/trips", claims=OWNER, body=EUROPE).body["id"]
-    add_traveler(trip_id, "Theo", TRAVELER["email"])
+    api("POST", f"/api/trips/{trip_id}/travelers", claims=OWNER, body={"name": "Theo", "email": TRAVELER["email"]})
 
     seen = api("GET", f"/api/trips/{trip_id}", claims=TRAVELER)
     edit = api("PATCH", f"/api/trips/{trip_id}", claims=TRAVELER, body=EUROPE | {"name": "Theo's trip"})

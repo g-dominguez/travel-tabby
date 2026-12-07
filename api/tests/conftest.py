@@ -109,3 +109,23 @@ def api(table: str) -> Api:
         return ApiResponse(response["statusCode"], json.loads(response["body"]))
 
     return call
+
+
+class FakeAccounts:
+    """Stands in for Cognito: one sign-in account per email, each with its own ID (Cognito's "sub").
+
+    The real adapter's calls to Cognito are tested in test_accounts.py.
+    """
+
+    def __init__(self) -> None:
+        self.ids: dict[str, str] = {}
+
+    def account_for(self, email: str) -> str:
+        return self.ids.setdefault(email.lower(), f"sub-{len(self.ids) + 1}")
+
+
+@pytest.fixture
+def accounts(monkeypatch) -> FakeAccounts:
+    fake = FakeAccounts()
+    monkeypatch.setattr("travel_tabby_api.accounts.account_for", fake.account_for)
+    return fake

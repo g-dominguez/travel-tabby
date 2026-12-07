@@ -112,6 +112,16 @@ class AppStack(Stack):
             partition_key=dynamodb.Attribute(name="pk", type=dynamodb.AttributeType.STRING),
             sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
             billing=dynamodb.Billing.on_demand(),
+            # "Which Trips is this signed-in person on, newest first?" (see api/.../store.py).
+            # Keys only: the API then fetches the Trips themselves by key.
+            global_secondary_indexes=[
+                dynamodb.GlobalSecondaryIndexPropsV2(
+                    index_name="ByEmail",
+                    partition_key=dynamodb.Attribute(name="gsi1pk", type=dynamodb.AttributeType.STRING),
+                    sort_key=dynamodb.Attribute(name="gsi1sk", type=dynamodb.AttributeType.STRING),
+                    projection_type=dynamodb.ProjectionType.KEYS_ONLY,
+                )
+            ],
             point_in_time_recovery_specification=dynamodb.PointInTimeRecoverySpecification(
                 point_in_time_recovery_enabled=config.keep_data
             ),
@@ -142,7 +152,17 @@ class AppStack(Stack):
             },
             log_group=_log_group(self, "ApiFunctionLogs"),
         )
-        table.grant(api_function, "dynamodb:DescribeTable")
+        # Only the item operations the API uses. A transaction (TransactWriteItems)
+        # is authorized item by item, so creating a Trip needs just PutItem.
+        table.grant(
+            api_function,
+            "dynamodb:DescribeTable",
+            "dynamodb:GetItem",
+            "dynamodb:BatchGetItem",
+            "dynamodb:Query",
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem",
+        )
 
         integration = HttpLambdaIntegration("ApiIntegration", api_function)
         http_api = apigw.HttpApi(

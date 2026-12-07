@@ -256,3 +256,46 @@ def test_user_pool_waits_until_ses_has_verified_the_sender(prod: Template):
     assert resources[waiter_id]["Properties"]["Identity"] == "example.com"
     dkim = {i for i, r in resources.items() if r["Type"] == "AWS::Route53::RecordSet"}
     assert dkim <= set(resources[waiter_id].get("DependsOn", []))
+
+
+def test_table_has_an_email_index_for_finding_a_persons_trips(prod: Template):
+    prod.has_resource_properties(
+        "AWS::DynamoDB::GlobalTable",
+        {
+            "GlobalSecondaryIndexes": [
+                {
+                    "IndexName": "ByEmail",
+                    "KeySchema": [
+                        {"AttributeName": "gsi1pk", "KeyType": "HASH"},
+                        {"AttributeName": "gsi1sk", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "KEYS_ONLY"},
+                }
+            ]
+        },
+    )
+
+
+def test_api_function_can_use_only_the_item_operations_it_needs(prod: Template):
+    statements = [
+        statement
+        for policy in prod.find_resources("AWS::IAM::Policy").values()
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+        if any(str(action).startswith("dynamodb:") for action in _list(statement["Action"]))
+    ]
+
+    assert len(statements) == 1
+    assert sorted(_list(statements[0]["Action"])) == [
+        "dynamodb:BatchGetItem",
+        "dynamodb:DescribeTable",
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:Query",
+        "dynamodb:UpdateItem",
+    ]
+    # The table and its index (Query on ByEmail needs the index's ARN).
+    assert any("/index/*" in str(resource) for resource in _list(statements[0]["Resource"]))
+
+
+def _list(value) -> list:
+    return value if isinstance(value, list) else [value]

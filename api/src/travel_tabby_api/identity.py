@@ -13,6 +13,8 @@ from typing import Any
 @dataclass(frozen=True)
 class Caller:
     email: str
+    email_verified: bool
+    """Cognito has confirmed this person owns the email. Only then does it count."""
     is_conductor: bool
     """On this stage's Conductor allow-list: may create Trips."""
 
@@ -25,7 +27,11 @@ def caller_from(event: dict[str, Any]) -> Caller | None:
         return None
     # API Gateway passes every claim as a string, so the boolean arrives as "true".
     email_verified = str(claims.get("email_verified")).lower() == "true"
-    return Caller(email=email, is_conductor=email_verified and email.lower() in conductor_emails())
+    return Caller(
+        email=email,
+        email_verified=email_verified,
+        is_conductor=email_verified and email.lower() in conductor_emails(),
+    )
 
 
 def conductor_emails() -> set[str]:

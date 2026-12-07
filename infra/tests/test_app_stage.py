@@ -297,5 +297,28 @@ def test_api_function_can_use_only_the_item_operations_it_needs(prod: Template):
     assert any("/index/*" in str(resource) for resource in _list(statements[0]["Resource"]))
 
 
+def test_api_function_can_only_create_and_look_up_users_in_its_own_pool(prod: Template):
+    resources = prod.to_json()["Resources"]
+    (pool_id,) = [i for i, r in resources.items() if r["Type"] == "AWS::Cognito::UserPool"]
+    statements = [
+        statement
+        for policy in prod.find_resources("AWS::IAM::Policy").values()
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+        if any(str(action).startswith("cognito-idp:") for action in _list(statement["Action"]))
+    ]
+
+    assert len(statements) == 1
+    assert sorted(_list(statements[0]["Action"])) == ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"]
+    assert statements[0]["Resource"] == {"Fn::GetAtt": [pool_id, "Arn"]}
+
+
+def test_api_function_knows_its_user_pool(prod: Template):
+    (pool_id,) = prod.find_resources("AWS::Cognito::UserPool")
+    prod.has_resource_properties(
+        "AWS::Lambda::Function",
+        {"Handler": "travel_tabby_api.handler.handler", "Environment": {"Variables": {"USER_POOL_ID": {"Ref": pool_id}}}},
+    )
+
+
 def _list(value) -> list:
     return value if isinstance(value, list) else [value]

@@ -16,7 +16,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
-from travel_tabby_api import access, store, trip_details
+from travel_tabby_api import access, accounts, roster, store, trip_details
 from travel_tabby_api.access import Viewer
 from travel_tabby_api.identity import Caller, caller_from
 from travel_tabby_api.trip_details import BadRequest
@@ -65,11 +65,11 @@ def on_trip(route: Route) -> Route:
     Anyone else gets the same not-found as for a Trip that doesn't exist."""
 
     @signed_in
-    def wrapped(event: Event, caller: Caller, trip_id: str) -> Response:
+    def wrapped(event: Event, caller: Caller, trip_id: str, **params: str) -> Response:
         viewer = access.viewer_for(caller, trip_id)
         if viewer is None:
             return NOT_FOUND
-        return route(event, viewer)
+        return route(event, viewer, **params)
 
     return wrapped
 
@@ -77,10 +77,10 @@ def on_trip(route: Route) -> Route:
 def conductor_only(route: Route) -> Route:
     """Wrap a route about one Trip that only its Conductor may use."""
 
-    def wrapped(event: Event, viewer: Viewer) -> Response:
+    def wrapped(event: Event, viewer: Viewer, **params: str) -> Response:
         if not viewer.is_conductor:
             return _json(403, {"error": "only the Conductor can do that"})
-        return route(event, viewer)
+        return route(event, viewer, **params)
 
     return wrapped
 
@@ -115,7 +115,11 @@ def create_trip(event: Event, caller: Caller) -> Response:
         currency=new.currency,
         how_to_pay=new.details.how_to_pay,
         created_at=datetime.now(UTC).isoformat(),
-        travelers=[store.Traveler(id=_new_id(), name=new.conductor_name, email=caller.email, is_conductor=True)],
+        travelers=[
+            store.Traveler(
+                id=_new_id(), name=new.conductor_name, email=caller.email, is_conductor=True, cognito_sub=caller.sub
+            )
+        ],
     )
     store.create_trip(trip)
     return _json(201, _trip_view(trip, trip.travelers[0]))
@@ -143,19 +147,67 @@ def edit_trip(event: Event, viewer: Viewer) -> Response:
     return _json(200, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
 
 
+@on_trip
+@conductor_only
+def add_traveler(event: Event, viewer: Viewer) -> Response:
+    """The Conductor puts someone on the Trip by name and email. No email is sent:
+    the Conductor shares the app link with the group themselves."""
+    new = roster.new_traveler(_body(event))
+    # Checked here as well as by the store's guard: Trips created before the
+    # guard existed don't have one for their Conductor.
+    if any(t.email.lower() == new.email for t in viewer.trip.travelers):
+        raise BadRequest(EMAIL_TAKEN)
+    traveler = store.Traveler(
+        id=_new_id(),
+        name=new.name,
+        email=new.email,
+        is_conductor=False,
+        cognito_sub=accounts.account_for(new.email),
+    )
+    try:
+        store.add_traveler(viewer.trip.id, traveler)
+    except store.EmailTaken:
+        raise BadRequest(EMAIL_TAKEN) from None
+    return _json(201, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
+
+
+@on_trip
+@conductor_only
+def change_traveler(event: Event, viewer: Viewer, traveler_id: str) -> Response:
+    """The Conductor renames, deactivates or reactivates a Traveler.
+    There is no way to remove one: their money history stays."""
+    current = next((t for t in viewer.trip.travelers if t.id == traveler_id), None)
+    if current is None:
+        return NOT_FOUND
+    changed = roster.changed(current, _body(event))
+    store.update_traveler(viewer.trip.id, traveler_id, name=changed.name, active=changed.active)
+    return _json(200, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
+
+
+EMAIL_TAKEN = "someone with that email is already on this Trip"
+
+
 def _trip_view(trip: store.Trip, traveler: store.Traveler) -> dict:
-    """What a Traveler sees of a Trip. The roster is names only."""
-    return {
+    """What a Traveler sees of a Trip. The roster is the names of active Travelers only.
+    The Conductor also gets every Traveler's details, deactivated ones too, to manage them."""
+    # The Conductor first, then everyone else by name.
+    travelers = sorted(trip.travelers, key=lambda t: (not t.is_conductor, t.name.lower()))
+    view = {
         "id": trip.id,
         "name": trip.name,
         "startDate": trip.start_date,
         "endDate": trip.end_date,
         "currency": trip.currency,
         "howToPay": trip.how_to_pay,
-        # The Conductor first, then everyone else by name.
-        "roster": [{"name": t.name} for t in sorted(trip.travelers, key=lambda t: (not t.is_conductor, t.name.lower()))],
+        "roster": [{"name": t.name} for t in travelers if t.active],
         "viewer": {"isConductor": traveler.is_conductor},
     }
+    if traveler.is_conductor:
+        view["travelers"] = [
+            {"id": t.id, "name": t.name, "email": t.email, "isConductor": t.is_conductor, "active": t.active}
+            for t in travelers
+        ]
+    return view
 
 
 ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
@@ -167,6 +219,8 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("POST", r"/api/trips", create_trip),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)", get_trip),
         ("PATCH", r"/api/trips/(?P<trip_id>[^/]+)", edit_trip),
+        ("POST", r"/api/trips/(?P<trip_id>[^/]+)/travelers", add_traveler),
+        ("PATCH", r"/api/trips/(?P<trip_id>[^/]+)/travelers/(?P<traveler_id>[^/]+)", change_traveler),
     ]
 ]
 

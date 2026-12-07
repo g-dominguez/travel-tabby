@@ -36,16 +36,16 @@ class NewTrip:
 
 def new_trip(body: Any) -> NewTrip:
     """A new Trip's details from a create request."""
-    _expect_fields(body, {"name", "startDate", "endDate", "currency", "howToPay", "conductorName"})
+    expect_fields(body, {"name", "startDate", "endDate", "currency", "howToPay", "conductorName"})
     return NewTrip(
         details=_details(
-            name=_required(body, "name"),
-            start_date=_required(body, "startDate"),
-            end_date=_required(body, "endDate"),
+            name=required(body, "name"),
+            start_date=required(body, "startDate"),
+            end_date=required(body, "endDate"),
             how_to_pay=body.get("howToPay", ""),
         ),
-        currency=_currency(_required(body, "currency")),
-        conductor_name=_name(_required(body, "conductorName"), "conductorName"),
+        currency=_currency(required(body, "currency")),
+        conductor_name=checked_name(required(body, "conductorName"), "conductorName"),
     )
 
 
@@ -53,7 +53,7 @@ def edited(current: Details, body: Any) -> Details:
     """A Trip's details after an edit: only the fields sent change."""
     if isinstance(body, dict) and "currency" in body:
         raise BadRequest("the Trip Currency can't be changed")
-    _expect_fields(body, {"name", "startDate", "endDate", "howToPay"})
+    expect_fields(body, {"name", "startDate", "endDate", "howToPay"})
     return _details(
         name=body.get("name", current.name),
         start_date=body.get("startDate", current.start_date),
@@ -71,10 +71,10 @@ def _details(*, name: Any, start_date: Any, end_date: Any, how_to_pay: Any) -> D
         raise BadRequest("howToPay must be text")
     if len(how_to_pay) > HOW_TO_PAY_MAX:
         raise BadRequest(f"howToPay must be {HOW_TO_PAY_MAX} characters or fewer")
-    return Details(name=_name(name, "name"), start_date=start_date, end_date=end_date, how_to_pay=how_to_pay.strip())
+    return Details(name=checked_name(name, "name"), start_date=start_date, end_date=end_date, how_to_pay=how_to_pay.strip())
 
 
-def _expect_fields(body: Any, allowed: set[str]) -> None:
+def expect_fields(body: Any, allowed: set[str]) -> None:
     if not isinstance(body, dict):
         raise BadRequest("the request body must be a JSON object")
     for field in body:
@@ -82,13 +82,13 @@ def _expect_fields(body: Any, allowed: set[str]) -> None:
             raise BadRequest(f"unexpected field: {field}")
 
 
-def _required(body: dict, field: str) -> Any:
+def required(body: dict, field: str) -> Any:
     if field not in body:
         raise BadRequest(f"{field} is required")
     return body[field]
 
 
-def _name(value: Any, field: str) -> str:
+def checked_name(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise BadRequest(f"{field} is required")
     if len(value.strip()) > NAME_MAX:

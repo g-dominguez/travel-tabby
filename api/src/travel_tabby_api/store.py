@@ -5,7 +5,8 @@ with everything in it:
 
     pk               sk                  what
     TRIP#<trip id>   TRIP                the Trip: name, dates, currency, how to pay
-    TRIP#<trip id>   TRAVELER#<id>       a Traveler on it: name, email, Conductor or not
+    TRIP#<trip id>   TRAVELER#<id>       a Traveler on it: name, email, Conductor or not, active or not
+    TRIP#<trip id>   EMAIL#<email>       a guard: this email is taken on this Trip
 
 Each Traveler item is also copied into the ByEmail index (gsi1pk is the
 Traveler's email, gsi1sk the Trip's creation time), which answers
@@ -20,8 +21,13 @@ from functools import cache
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 BY_EMAIL = "ByEmail"
+
+
+class EmailTaken(Exception):
+    """Someone with this email is already on the Trip."""
 
 
 @dataclass(frozen=True)
@@ -30,6 +36,11 @@ class Traveler:
     name: str
     email: str
     is_conductor: bool
+    cognito_sub: str | None = None
+    """The Traveler's Cognito user ID. Access still goes by verified email
+    (ADR 0005); this links the Traveler to their sign-in account."""
+    active: bool = True
+    """False once deactivated. Their money history stays; they can still sign in."""
 
 
 @dataclass(frozen=True)
@@ -58,7 +69,9 @@ def create_trip(trip: Trip) -> None:
             "howToPay": trip.how_to_pay,
             "createdAt": trip.created_at,
         }
-    ] + [_traveler_item(trip.id, trip.created_at, traveler) for traveler in trip.travelers]
+    ]
+    for traveler in trip.travelers:
+        items += [_traveler_item(trip.id, trip.created_at, traveler), _email_guard(trip.id, traveler.email)]
     _client().transact_write_items(
         TransactItems=[
             # attribute_not_exists: never overwrite an existing item by accident.
@@ -69,12 +82,23 @@ def create_trip(trip: Trip) -> None:
 
 
 def add_traveler(trip_id: str, traveler: Traveler) -> None:
-    """Put one more Traveler on an existing Trip."""
+    """Put one more Traveler on an existing Trip. Raises EmailTaken if their email already is.
+
+    The Traveler and their email guard are written together, and the guard
+    only if it doesn't exist yet, so two adds of one email can't both succeed.
+    """
     trip = _table().get_item(Key={"pk": _trip_pk(trip_id), "sk": "TRIP"}, ConsistentRead=True)["Item"]
-    _table().put_item(
-        Item=_traveler_item(trip_id, trip["createdAt"], traveler),
-        ConditionExpression="attribute_not_exists(pk)",
-    )
+    try:
+        _client().transact_write_items(
+            TransactItems=[
+                {"Put": {"TableName": _table().name, "Item": item, "ConditionExpression": "attribute_not_exists(pk)"}}
+                for item in [_email_guard(trip_id, traveler.email), _traveler_item(trip_id, trip["createdAt"], traveler)]
+            ]
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "TransactionCanceledException":
+            raise EmailTaken from None
+        raise
 
 
 def update_trip(trip_id: str, *, name: str, start_date: str, end_date: str, how_to_pay: str) -> None:
@@ -84,6 +108,18 @@ def update_trip(trip_id: str, *, name: str, start_date: str, end_date: str, how_
         UpdateExpression="SET #name = :name, startDate = :start, endDate = :end, howToPay = :how",
         ExpressionAttributeNames={"#name": "name"},  # "name" is a DynamoDB reserved word
         ExpressionAttributeValues={":name": name, ":start": start_date, ":end": end_date, ":how": how_to_pay},
+        ConditionExpression="attribute_exists(pk)",
+    )
+
+
+def update_traveler(trip_id: str, traveler_id: str, *, name: str, active: bool) -> None:
+    """Change a Traveler's name or whether they're active. Their email, and so
+    their identity, never changes here."""
+    _table().update_item(
+        Key={"pk": _trip_pk(trip_id), "sk": f"TRAVELER#{traveler_id}"},
+        UpdateExpression="SET #name = :name, active = :active",
+        ExpressionAttributeNames={"#name": "name"},
+        ExpressionAttributeValues={":name": name, ":active": active},
         ConditionExpression="attribute_exists(pk)",
     )
 
@@ -100,6 +136,9 @@ def get_trip(trip_id: str) -> Trip | None:
             name=item["name"],
             email=item["email"],
             is_conductor=item["isConductor"],
+            # Travelers saved before these fields existed are active and unlinked.
+            cognito_sub=item.get("cognitoSub"),
+            active=item.get("active", True),
         )
         for item in items
         if item["sk"].startswith("TRAVELER#")
@@ -153,9 +192,15 @@ def _traveler_item(trip_id: str, trip_created_at: str, traveler: Traveler) -> di
         "name": traveler.name,
         "email": traveler.email,
         "isConductor": traveler.is_conductor,
+        "active": traveler.active,
+        **({"cognitoSub": traveler.cognito_sub} if traveler.cognito_sub else {}),
         "gsi1pk": _email_pk(traveler.email),
         "gsi1sk": f"{trip_created_at}#{trip_id}",
     }
+
+
+def _email_guard(trip_id: str, email: str) -> dict:
+    return {"pk": _trip_pk(trip_id), "sk": f"EMAIL#{email.lower()}"}
 
 
 def _trip_pk(trip_id: str) -> str:

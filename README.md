@@ -38,7 +38,7 @@ aws ssm put-parameter --region us-east-1 --type String --name /travel-tabby/prod
 
 Changing it later takes effect on the next deploy.
 
-**People.** Add someone to a stage's user pool without a password and without Cognito's invite email (the stage's `UserPoolId` is a stack output):
+**People.** Travelers get their sign-in account when the Conductor adds them to a Trip in the app: no password, and no invite email. Only the Conductor themselves needs one made by hand, once per stage, before they can sign in and create the first Trip (the stage's `UserPoolId` is a stack output). It's the same call the app makes:
 
 ```sh
 aws cognito-idp admin-create-user --region us-east-1 --user-pool-id <UserPoolId> \

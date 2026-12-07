@@ -287,6 +287,7 @@ def test_api_function_can_use_only_the_item_operations_it_needs(prod: Template):
     assert len(statements) == 1
     assert sorted(_list(statements[0]["Action"])) == [
         "dynamodb:BatchGetItem",
+        "dynamodb:DeleteItem",
         "dynamodb:DescribeTable",
         "dynamodb:GetItem",
         "dynamodb:PutItem",

@@ -74,6 +74,7 @@ function fakeApi({ trips = [] as Trip[], isConductor = true } = {}) {
         trips.unshift(created);
         return Response.json(created, { status: 201 });
       }
+      if (url.endsWith("/expenses") && method === "GET") return Response.json({ expenses: [] });
       const onTrip = trips.find((t) => url.startsWith(`/api/trips/${t.id}/travelers`));
       if (onTrip) {
         const travelers = onTrip.travelers!;

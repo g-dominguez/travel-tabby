@@ -7,6 +7,7 @@ with everything in it:
     TRIP#<trip id>   TRIP                the Trip: name, dates, currency, how to pay
     TRIP#<trip id>   TRAVELER#<id>       a Traveler on it: name, email, Conductor or not, active or not
     TRIP#<trip id>   EMAIL#<email>       a guard: this email is taken on this Trip
+    TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together
 
 Each Traveler item is also copied into the ByEmail index (gsi1pk is the
 Traveler's email, gsi1sk the Trip's creation time), which answers
@@ -28,6 +29,10 @@ BY_EMAIL = "ByEmail"
 
 class EmailTaken(Exception):
     """Someone with this email is already on the Trip."""
+
+
+class NoSuchExpense(Exception):
+    """The Expense isn't there (any more)."""
 
 
 @dataclass(frozen=True)
@@ -121,6 +126,97 @@ def update_traveler(trip_id: str, traveler_id: str, *, name: str, active: bool) 
         ExpressionAttributeNames={"#name": "name"},
         ExpressionAttributeValues={":name": name, ":active": active},
         ConditionExpression="attribute_exists(pk)",
+    )
+
+
+@dataclass(frozen=True)
+class Share:
+    traveler_id: str
+    amount: int
+
+
+@dataclass(frozen=True)
+class Expense:
+    id: str
+    description: str
+    date_charged: str
+    total: int
+    category: str
+    booking_ref: str
+    private_note: str
+    last_updated: str
+    shares: list[Share]
+
+
+def add_expense(trip_id: str, expense: Expense) -> None:
+    """Save a new Expense and its Shares, in one item."""
+    _table().put_item(Item=_expense_item(trip_id, expense), ConditionExpression="attribute_not_exists(pk)")
+
+
+def replace_expense(trip_id: str, expense: Expense) -> None:
+    """Save an edited Expense over the old one, Shares and all. Raises
+    NoSuchExpense if it was deleted meanwhile, rather than bringing it back."""
+    try:
+        _table().put_item(Item=_expense_item(trip_id, expense), ConditionExpression="attribute_exists(pk)")
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchExpense from None
+        raise
+
+
+def delete_expense(trip_id: str, expense_id: str) -> None:
+    """Delete an Expense. Its Shares are inside it, so they go too. Raises NoSuchExpense if it isn't there."""
+    try:
+        _table().delete_item(
+            Key={"pk": _trip_pk(trip_id), "sk": f"EXPENSE#{expense_id}"}, ConditionExpression="attribute_exists(pk)"
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchExpense from None
+        raise
+
+
+def get_expense(trip_id: str, expense_id: str) -> Expense | None:
+    item = _table().get_item(Key={"pk": _trip_pk(trip_id), "sk": f"EXPENSE#{expense_id}"}, ConsistentRead=True)
+    return _expense_from(item["Item"]) if "Item" in item else None
+
+
+def _expense_item(trip_id: str, expense: Expense) -> dict:
+    return {
+        "pk": _trip_pk(trip_id),
+        "sk": f"EXPENSE#{expense.id}",
+        "description": expense.description,
+        "dateCharged": expense.date_charged,
+        "total": expense.total,
+        "category": expense.category,
+        "bookingRef": expense.booking_ref,
+        "privateNote": expense.private_note,
+        "lastUpdated": expense.last_updated,
+        "shares": [{"traveler": s.traveler_id, "amount": s.amount} for s in expense.shares],
+    }
+
+
+def expenses(trip_id: str) -> list[Expense]:
+    """Every Expense on a Trip, in no particular order."""
+    items = _query_all(
+        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with("EXPENSE#"),
+        ConsistentRead=True,
+    )
+    return [_expense_from(item) for item in items]
+
+
+def _expense_from(item: dict) -> Expense:
+    return Expense(
+        id=item["sk"].removeprefix("EXPENSE#"),
+        description=item["description"],
+        date_charged=item["dateCharged"],
+        # DynamoDB hands numbers back as Decimal; amounts are whole cents.
+        total=int(item["total"]),
+        category=item["category"],
+        booking_ref=item["bookingRef"],
+        private_note=item["privateNote"],
+        last_updated=item["lastUpdated"],
+        shares=[Share(s["traveler"], int(s["amount"])) for s in item["shares"]],
     )
 
 

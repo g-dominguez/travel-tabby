@@ -1,0 +1,306 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { App } from "./App";
+
+const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
+
+type Traveler = { id: string; name: string; email: string; isConductor: boolean; active: boolean };
+type Share = { travelerId: string; name: string; amount: number };
+type Expense = {
+  id: string;
+  description: string;
+  dateCharged: string;
+  total: number;
+  category: string;
+  bookingRef: string;
+  privateNote: string;
+  lastUpdated: string;
+  shares: Share[];
+};
+
+const OLIVIA = { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true };
+const MAX = { id: "max", name: "Max", email: "max@example.com", isConductor: false, active: true };
+const THEO = { id: "theo", name: "Theo", email: "theo@example.com", isConductor: false, active: true };
+
+function expense(overrides: Partial<Expense> = {}): Expense {
+  return {
+    id: "e1",
+    description: "Hotel in Lisbon",
+    dateCharged: "2027-01-10",
+    total: 100_00,
+    category: "Lodging",
+    bookingRef: "",
+    privateNote: "",
+    lastUpdated: "2027-01-10T12:00:00+00:00",
+    shares: [
+      { travelerId: "olivia", name: "Olivia", amount: 33_34 },
+      { travelerId: "max", name: "Max", amount: 33_33 },
+      { travelerId: "theo", name: "Theo", amount: 33_33 },
+    ],
+    ...overrides,
+  };
+}
+
+/** Signed in as the Conductor of one Trip. Stands in for our API, Expenses included. */
+function fakeApi({ travelers = [OLIVIA, MAX, THEO] as Traveler[], expenses = [] as Expense[] } = {}) {
+  const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
+  localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
+  const trip = {
+    id: "europe",
+    name: "Europe 2027",
+    startDate: "2027-06-01",
+    endDate: "2027-06-15",
+    currency: "USD",
+    howToPay: "",
+    roster: travelers.filter((t) => t.active).map((t) => ({ name: t.name })),
+    viewer: { isConductor: true },
+    travelers,
+  };
+  const named = (id: string) => travelers.find((t) => t.id === id)!.name;
+  /** Like the real API's even split, close enough for these tests: the first included gets the leftover. */
+  function sharesFor(body: any): Share[] {
+    if (body.shares) return body.shares.map((s: any) => ({ ...s, name: named(s.travelerId) }));
+    const each = Math.floor(body.total / body.evenAmong.length);
+    return body.evenAmong.map((id: string, i: number) => ({
+      travelerId: id,
+      name: named(id),
+      amount: i === 0 ? body.total - each * (body.evenAmong.length - 1) : each,
+    }));
+  }
+
+  const sent: { method: string; url: string; body: any }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      if (url === "/config.json") return Response.json(CONFIG);
+      sent.push({ method, url, body });
+      if (url === "/api/me") return Response.json({ email: "olivia@example.com", isConductor: true });
+      if (url === "/api/trips") return Response.json({ trips: [trip] });
+      if (url === "/api/trips/europe") return Response.json(trip);
+      if (url === "/api/trips/europe/expenses" && method === "GET") return Response.json({ expenses });
+      if (url === "/api/trips/europe/expenses" && method === "POST") {
+        if (body.total <= 0) return Response.json({ error: "total must be a positive whole number of cents" }, { status: 400 });
+        const { evenAmong, shares, ...details } = body;
+        const added = { ...details, id: `e${expenses.length + 1}`, lastUpdated: "2027-01-11T09:00:00+00:00", shares: sharesFor(body) };
+        expenses.unshift(added);
+        return Response.json(added, { status: 201 });
+      }
+      const existing = expenses.findIndex((e) => url === `/api/trips/europe/expenses/${e.id}`);
+      if (existing >= 0 && method === "PUT") {
+        const { evenAmong, shares, ...details } = body;
+        expenses[existing] = { ...details, id: expenses[existing].id, lastUpdated: "2027-02-01T09:00:00+00:00", shares: sharesFor(body) };
+        return Response.json(expenses[existing]);
+      }
+      if (existing >= 0 && method === "DELETE") {
+        const [deleted] = expenses.splice(existing, 1);
+        return Response.json({ deleted: deleted.id });
+      }
+      return Response.json({ error: "not found" }, { status: 404 });
+    }),
+  );
+  return { sent };
+}
+
+function fill(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+}
+
+/** Each listed Expense's visible text, one string per Expense. */
+function listed() {
+  return within(screen.getByRole("list", { name: "Expenses" }))
+    .getAllByRole("listitem", { name: /.+/ })
+    .map((li) => li.textContent);
+}
+
+beforeEach(() => localStorage.clear());
+afterEach(() => vi.unstubAllGlobals());
+
+test("the Conductor adds an Expense split evenly among everyone in one step", async () => {
+  const { sent } = fakeApi();
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
+
+  fill("Description", "Hotel in Lisbon");
+  fill("Date charged", "2027-01-10");
+  fill("Total", "1,240.50");
+  fill("Category", "Lodging");
+  fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+
+  expect(await screen.findByRole("listitem", { name: "Hotel in Lisbon" })).toBeInTheDocument();
+  expect(sent.find((c) => c.method === "POST")).toEqual({
+    method: "POST",
+    url: "/api/trips/europe/expenses",
+    body: {
+      description: "Hotel in Lisbon",
+      dateCharged: "2027-01-10",
+      total: 1_240_50,
+      category: "Lodging",
+      bookingRef: "",
+      privateNote: "",
+      evenAmong: ["olivia", "max", "theo"],
+    },
+  });
+  expect(listed()).toEqual([expect.stringContaining("Olivia413.50")]);
+});
+
+/** Open the add form and fill in a 250.00 Expense's details. */
+async function startAdding() {
+  fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
+  fill("Description", "Flights");
+  fill("Date charged", "2027-01-12");
+  fill("Total", "250");
+  fill("Category", "Flights");
+}
+
+test("unticking a Traveler splits evenly among the rest", async () => {
+  const { sent } = fakeApi();
+  render(<App />);
+  await startAdding();
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Max" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+
+  await screen.findByRole("listitem", { name: "Flights" });
+  expect(sent.find((c) => c.method === "POST")?.body.evenAmong).toEqual(["olivia", "theo"]);
+});
+
+test("custom amounts that don't add up are explained and not sent; once they do, they're sent", async () => {
+  const { sent } = fakeApi();
+  render(<App />);
+  await startAdding();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Max" }));
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Custom amounts" }));
+  fill("Amount for Olivia", "40");
+  fill("Amount for Theo", "200");
+
+  expect(screen.queryByLabelText("Amount for Max")).not.toBeInTheDocument();
+  expect(screen.getByText("These add up to 240.00, but the total is 250.00.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("These add up to 240.00, but the total is 250.00.");
+  expect(sent.filter((c) => c.method === "POST")).toEqual([]);
+
+  fill("Amount for Olivia", "50");
+  expect(screen.queryByText(/These add up to/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+
+  await screen.findByRole("listitem", { name: "Flights" });
+  const body = sent.find((c) => c.method === "POST")?.body;
+  expect(body.shares).toEqual([
+    { travelerId: "olivia", amount: 50_00 },
+    { travelerId: "theo", amount: 200_00 },
+  ]);
+  expect(body).not.toHaveProperty("evenAmong");
+});
+
+test("the API's reason is shown when an Expense can't be saved", async () => {
+  fakeApi();
+  render(<App />);
+  await startAdding();
+  fill("Total", "0");
+
+  fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("total must be a positive whole number of cents");
+});
+
+test("the Conductor's list shows every Share, the booking reference, the private note and when it was last updated", async () => {
+  fakeApi({
+    travelers: [OLIVIA, { ...MAX, active: false }, THEO],
+    expenses: [expense({ bookingRef: "https://example.com/b/123", privateNote: "Travel card", lastUpdated: "2027-01-11T09:00:00+00:00" })],
+  });
+  render(<App />);
+
+  const row = await screen.findByRole("listitem", { name: "Hotel in Lisbon" });
+
+  const shares = within(row).getByRole("list", { name: "Shares of Hotel in Lisbon" });
+  expect(within(shares).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    "Olivia33.34",
+    "Max (deactivated)33.33",
+    "Theo33.33",
+  ]);
+  expect(within(row).getByRole("link", { name: "https://example.com/b/123" })).toHaveAttribute("href", "https://example.com/b/123");
+  expect(within(row).getByText("Private note: Travel card")).toBeInTheDocument();
+  expect(within(row).getByText(/Updated Jan 11, 2027/)).toBeInTheDocument();
+  expect(within(row).getByText(/Lodging · charged Jan 10, 2027/)).toBeInTheDocument();
+});
+
+test("a booking reference that isn't a web address is shown as text, not a link", async () => {
+  fakeApi({ expenses: [expense({ bookingRef: "Conf. ABC123" })] });
+  render(<App />);
+
+  const row = await screen.findByRole("listitem", { name: "Hotel in Lisbon" });
+
+  expect(within(row).getByText("Conf. ABC123")).toBeInTheDocument();
+  expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+});
+
+test("the Conductor edits an Expense, starting from its saved Shares", async () => {
+  const { sent } = fakeApi({ expenses: [expense({ privateNote: "Travel card" })] });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Hotel in Lisbon" }));
+
+  expect(screen.getByLabelText("Description")).toHaveValue("Hotel in Lisbon");
+  expect(screen.getByLabelText("Total")).toHaveValue("100.00");
+  expect(screen.getByLabelText("Private note (only you see this)")).toHaveValue("Travel card");
+  expect(screen.getByRole("checkbox", { name: "Custom amounts" })).toBeChecked();
+  expect(screen.getByLabelText("Amount for Olivia")).toHaveValue("33.34");
+  fill("Description", "Hotel in Porto");
+  fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+
+  expect(await screen.findByRole("listitem", { name: "Hotel in Porto" })).toHaveTextContent("Updated Feb 1, 2027");
+  expect(sent.find((c) => c.method === "PUT")).toEqual({
+    method: "PUT",
+    url: "/api/trips/europe/expenses/e1",
+    body: {
+      description: "Hotel in Porto",
+      dateCharged: "2027-01-10",
+      total: 100_00,
+      category: "Lodging",
+      bookingRef: "",
+      privateNote: "Travel card",
+      shares: [
+        { travelerId: "olivia", amount: 33_34 },
+        { travelerId: "max", amount: 33_33 },
+        { travelerId: "theo", amount: 33_33 },
+      ],
+    },
+  });
+});
+
+test("a deactivated Traveler appears only when editing an Expense they already have a Share in", async () => {
+  const sharedWithMax = expense();
+  const withoutMax = expense({ id: "e2", description: "Train", shares: [{ travelerId: "olivia", name: "Olivia", amount: 100_00 }] });
+  fakeApi({ travelers: [OLIVIA, { ...MAX, active: false }, THEO], expenses: [sharedWithMax, withoutMax] });
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
+  expect(screen.queryByRole("checkbox", { name: /Max/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit Train" }));
+  expect(screen.queryByRole("checkbox", { name: /Max/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit Hotel in Lisbon" }));
+  expect(screen.getByRole("checkbox", { name: "Max (deactivated)" })).toBeChecked();
+});
+
+test("the Conductor deletes an Expense after confirming", async () => {
+  const { sent } = fakeApi({ expenses: [expense(), expense({ id: "e2", description: "Train" })] });
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  vi.stubGlobal("confirm", confirm);
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Hotel in Lisbon" }));
+  expect(sent.filter((c) => c.method === "DELETE")).toEqual([]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Delete Hotel in Lisbon" }));
+
+  await waitFor(() => expect(screen.queryByRole("listitem", { name: "Hotel in Lisbon" })).not.toBeInTheDocument());
+  expect(confirm).toHaveBeenCalledWith("Delete Hotel in Lisbon? Its Shares go too.");
+  expect(sent.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual(["/api/trips/europe/expenses/e1"]);
+  expect(screen.getByRole("listitem", { name: "Train" })).toBeInTheDocument();
+});

@@ -237,12 +237,60 @@ def _expense(expense_id: str, details: expense_details.Details) -> store.Expense
 
 
 @on_trip
-@conductor_only
 def list_expenses(event: Event, viewer: Viewer) -> Response:
-    """Every Expense on the Trip with all of its Shares and its private note: the Conductor's view."""
+    """The Conductor gets every Expense with all of its Shares and its private note.
+    Anyone else gets only the Expenses they have a Share in, showing only their own Share."""
     # Newest charge first; among Expenses charged the same day, the most recently updated first.
     expenses = sorted(store.expenses(viewer.trip.id), key=lambda e: (e.date_charged, e.last_updated), reverse=True)
-    return _json(200, {"expenses": [_expense_view(e, viewer.trip) for e in expenses]})
+    if viewer.is_conductor:
+        return _json(200, {"expenses": [_expense_view(e, viewer.trip) for e in expenses]})
+    mine = [e for e in expenses if _share_of(e, viewer.traveler) is not None]
+    by_category = {c: 0 for c in expense_details.CATEGORIES}
+    for expense in mine:
+        by_category[expense.category] += _share_of(expense, viewer.traveler).amount
+    return _json(
+        200,
+        {
+            "expenses": [_traveler_expense_view(e, viewer.traveler) for e in mine],
+            # The Traveler's own Shares per Category, in the fixed Category order; Categories they have none in are left out.
+            "byCategory": [{"category": c, "amount": a} for c, a in by_category.items() if a],
+        },
+    )
+
+
+@on_trip
+def get_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
+    """One Expense: in full for the Conductor. A Traveler gets it only if they have a Share
+    in it; otherwise not-found, exactly as if it didn't exist."""
+    expense = store.get_expense(viewer.trip.id, expense_id)
+    if expense is None:
+        return NOT_FOUND
+    if viewer.is_conductor:
+        return _json(200, _expense_view(expense, viewer.trip))
+    if _share_of(expense, viewer.traveler) is None:
+        return NOT_FOUND
+    return _json(200, _traveler_expense_view(expense, viewer.traveler))
+
+
+def _share_of(expense: store.Expense, traveler: store.Traveler) -> store.Share | None:
+    return next((s for s in expense.shares if s.traveler_id == traveler.id), None)
+
+
+def _traveler_expense_view(expense: store.Expense, traveler: store.Traveler) -> dict:
+    """An Expense as a Traveler with a Share in it sees it. Every field is listed by hand:
+    there is deliberately no field for other Travelers' Shares or the private note."""
+    share = _share_of(expense, traveler)
+    assert share is not None, "only for an Expense the Traveler has a Share in"
+    return {
+        "id": expense.id,
+        "description": expense.description,
+        "dateCharged": expense.date_charged,
+        "category": expense.category,
+        "total": expense.total,
+        "myShare": share.amount,
+        "bookingRef": expense.booking_ref,
+        "lastUpdated": expense.last_updated,
+    }
 
 
 def _expense_view(expense: store.Expense, trip: store.Trip) -> dict:
@@ -302,6 +350,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("PATCH", r"/api/trips/(?P<trip_id>[^/]+)/travelers/(?P<traveler_id>[^/]+)", change_traveler),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/expenses", list_expenses),
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/expenses", add_expense),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", get_expense),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", edit_expense),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", delete_expense),
     ]

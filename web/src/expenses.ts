@@ -18,6 +18,18 @@ export type Expense = {
   shares: Share[];
 };
 
+/** An Expense as a Traveler who isn't the Conductor sees it: the total and their own Share only.
+ * The API has no field for anyone else's Share or the private note. */
+export type TravelerExpense = Pick<Expense, "id" | "description" | "dateCharged" | "total" | "category" | "bookingRef" | "lastUpdated"> & {
+  myShare: number;
+};
+
+/** What a Traveler gets from GET .../expenses: their Expenses, and their own Shares added up per Category. */
+export type MyExpenses = {
+  expenses: TravelerExpense[];
+  byCategory: { category: string; amount: number }[];
+};
+
 /** What the app sends to add or edit an Expense: the details, and either an even split or the Shares. */
 export type ExpenseRequest = Omit<Expense, "id" | "lastUpdated" | "shares"> &
   ({ evenAmong: string[] } | { shares: { travelerId: string; amount: number }[] });

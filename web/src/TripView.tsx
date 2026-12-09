@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { apiGet, apiSend, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { TripForm, type TripFields } from "./TripForm";
-import { Expenses } from "./ExpenseList";
+import { Expenses, MyExpenses } from "./ExpenseList";
 import { Roster } from "./Roster";
 import { dateRange, type Trip } from "./trips";
 
@@ -57,7 +57,11 @@ export function TripView({
         onChanged={(changed) => setState({ kind: "ok", trip: changed, editing: false })}
       />
 
-      {trip.viewer.isConductor && <Expenses auth={auth} trip={trip} onSignedOut={onSignedOut} />}
+      {trip.viewer.isConductor ? (
+        <Expenses auth={auth} trip={trip} onSignedOut={onSignedOut} />
+      ) : (
+        <MyExpenses auth={auth} trip={trip} onSignedOut={onSignedOut} />
+      )}
 
       {trip.viewer.isConductor && (
         <button

@@ -1,7 +1,14 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { apiDelete, apiGet, apiSend, Refused, SignedOut } from "./api";
 import type { Auth } from "./auth";
-import { CATEGORIES, type Expense, type ExpenseRequest, formatAmount, parseAmount } from "./expenses";
+import {
+  CATEGORIES,
+  type Expense,
+  type ExpenseRequest,
+  formatAmount,
+  type MyExpenses as MyExpensesData,
+  parseAmount,
+} from "./expenses";
 import { formatDate, formatMoment, type RosterTraveler, type Trip } from "./trips";
 
 const input = "mt-1 w-full rounded border border-gray-300 px-3 py-2";
@@ -91,6 +98,62 @@ export function Expenses({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; 
               onEdit={() => setState({ ...state, editing: expense.id })}
               onDelete={() => remove(expense)}
             />
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** A Traveler's own Expenses: only those they have a Share in, each with its total and their Share. Read-only. */
+export function MyExpenses({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; onSignedOut: () => void }) {
+  const [state, setState] = useState<{ kind: "loading" } | { kind: "error" } | ({ kind: "ok" } & MyExpensesData)>({
+    kind: "loading",
+  });
+  const path = `/api/trips/${trip.id}/expenses`;
+
+  useEffect(() => {
+    apiGet<MyExpensesData>(auth, path)
+      .then((data) => setState({ kind: "ok", ...data }))
+      .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
+  }, [auth, path, onSignedOut]);
+
+  if (state.kind === "loading") return <p role="status" className="mt-6">Loading Expenses…</p>;
+  if (state.kind === "error") return <p role="alert" className="mt-6">Couldn't load your Expenses.</p>;
+
+  return (
+    <>
+      <h3 className="mt-6 text-sm font-medium">Your Expenses</h3>
+      {state.byCategory.length > 0 && (
+        <ul aria-label="Your Shares by Category" className="mt-2 rounded border border-gray-200 p-3 text-sm">
+          {state.byCategory.map(({ category, amount }) => (
+            <li key={category} className="flex justify-between">
+              <span>{category}</span>
+              <span>{formatAmount(amount)}</span>
+            </li>
+          ))}
+          <li className="mt-1 flex justify-between border-t border-gray-200 pt-1 font-medium">
+            <span>Total</span>
+            <span>{formatAmount(state.byCategory.reduce((sum, c) => sum + c.amount, 0))}</span>
+          </li>
+        </ul>
+      )}
+      {state.expenses.length === 0 ? (
+        <p className="mt-2 text-sm text-gray-600">Nothing for you yet.</p>
+      ) : (
+        <ul aria-label="Expenses" className="mt-2 divide-y divide-gray-200">
+          {state.expenses.map((expense) => (
+            <li key={expense.id} aria-label={expense.description} className="py-3">
+              <div className="flex justify-between gap-2">
+                <span className="font-medium">{expense.description}</span>
+                <span>Your Share {formatAmount(expense.myShare)}</span>
+              </div>
+              <p className="text-xs text-gray-600">
+                {expense.category} · charged {formatDate(expense.dateCharged)} · Total {formatAmount(expense.total)}
+              </p>
+              {expense.bookingRef && <BookingRef value={expense.bookingRef} />}
+              <p className="mt-1 text-xs text-gray-500">Updated {formatMoment(expense.lastUpdated)}</p>
+            </li>
           ))}
         </ul>
       )}

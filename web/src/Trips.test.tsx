@@ -74,7 +74,10 @@ function fakeApi({ trips = [] as Trip[], isConductor = true } = {}) {
         trips.unshift(created);
         return Response.json(created, { status: 201 });
       }
-      if (url.endsWith("/expenses") && method === "GET") return Response.json({ expenses: [] });
+      if (url.endsWith("/expenses") && method === "GET") {
+        // Like the real API: a Traveler who isn't the Conductor also gets their by-Category breakdown.
+        return Response.json(isConductor ? { expenses: [] } : { expenses: [], byCategory: [] });
+      }
       const onTrip = trips.find((t) => url.startsWith(`/api/trips/${t.id}/travelers`));
       if (onTrip) {
         const travelers = onTrip.travelers!;

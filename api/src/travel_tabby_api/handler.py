@@ -8,7 +8,7 @@ import json
 import os
 import re
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from functools import cache
 from typing import Any
@@ -16,7 +16,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
-from travel_tabby_api import access, accounts, expense_details, roster, store, trip_details
+from travel_tabby_api import access, accounts, expense_details, money, repayment_details, roster, store, trip_details
 from travel_tabby_api.access import Viewer
 from travel_tabby_api.identity import Caller, caller_from
 from travel_tabby_api.trip_details import BadRequest
@@ -312,6 +312,128 @@ def _expense_view(expense: store.Expense, trip: store.Trip) -> dict:
     }
 
 
+@on_trip
+@conductor_only
+def add_repayment(event: Event, viewer: Viewer) -> Response:
+    """The Conductor records money a Traveler sent them outside the app."""
+    repayment = _repayment(_new_id(), repayment_details.repayment(_body(event), viewer.trip.travelers))
+    store.add_repayment(viewer.trip.id, repayment)
+    return _json(201, _conductor_repayment_view(repayment, _names(viewer.trip)))
+
+
+@on_trip
+@conductor_only
+def edit_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
+    """The Conductor changes a Repayment, sending all of it again (to fix 1,330.00 typed for 133.00, say)."""
+    repayment = _repayment(repayment_id, repayment_details.repayment(_body(event), viewer.trip.travelers))
+    try:
+        store.replace_repayment(viewer.trip.id, repayment)
+    except store.NoSuchRepayment:
+        return NOT_FOUND
+    return _json(200, _conductor_repayment_view(repayment, _names(viewer.trip)))
+
+
+@on_trip
+@conductor_only
+def delete_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
+    try:
+        store.delete_repayment(viewer.trip.id, repayment_id)
+    except store.NoSuchRepayment:
+        return NOT_FOUND
+    return _json(200, {"deleted": repayment_id})
+
+
+def _repayment(repayment_id: str, details: repayment_details.Details) -> store.Repayment:
+    """A Repayment to save, stamped with the time it was last updated: now."""
+    return store.Repayment(
+        id=repayment_id,
+        traveler_id=details.traveler_id,
+        amount=details.amount,
+        date=details.date,
+        method=details.method,
+        note=details.note,
+        last_updated=datetime.now(UTC).isoformat(),
+    )
+
+
+def _repayment_view(repayment: store.Repayment) -> dict:
+    """A Repayment as the Traveler it was from sees it. Every field is listed by hand."""
+    return {
+        "id": repayment.id,
+        "amount": repayment.amount,
+        "date": repayment.date,
+        "method": repayment.method,
+        "note": repayment.note,
+        "lastUpdated": repayment.last_updated,
+    }
+
+
+@on_trip
+def list_repayments(event: Event, viewer: Viewer) -> Response:
+    """The Conductor gets every Repayment, each with who it was from. Anyone else gets only their own."""
+    if viewer.is_conductor:
+        names = _names(viewer.trip)
+        repayments = _newest_first(store.repayments(viewer.trip.id))
+        return _json(200, {"repayments": [_conductor_repayment_view(r, names) for r in repayments]})
+    return _json(200, {"repayments": [_repayment_view(r) for r in _own_repayments(viewer)]})
+
+
+@on_trip
+def get_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
+    """One Repayment: any of them for the Conductor. A Traveler gets only their own;
+    for anyone else's, not-found, exactly as if it didn't exist."""
+    repayment = store.get_repayment(viewer.trip.id, repayment_id)
+    if repayment is None:
+        return NOT_FOUND
+    if viewer.is_conductor:
+        return _json(200, _conductor_repayment_view(repayment, _names(viewer.trip)))
+    if repayment.traveler_id != viewer.traveler.id:
+        return NOT_FOUND
+    return _json(200, _repayment_view(repayment))
+
+
+@on_trip
+def my_balance(event: Event, viewer: Viewer) -> Response:
+    """The viewer's own Balance, worked out now from their Shares and Repayments: never stored.
+    The Conductor has no Balance, so gets not-found."""
+    if viewer.is_conductor:
+        return NOT_FOUND
+    me = viewer.traveler
+    shares = [s.amount for e in store.expenses(viewer.trip.id) for s in e.shares if s.traveler_id == me.id]
+    mine = _own_repayments(viewer)
+    repaid = [r.amount for r in mine]
+    status = money.repayment_status(shares, repaid)
+    return _json(
+        200,
+        {
+            "totalShares": sum(shares),
+            "totalRepaid": sum(repaid),
+            "balance": money.balance(shares, repaid),
+            "status": status and status.value,  # None (null) until they have a Share or a Repayment
+            "howToPay": viewer.trip.how_to_pay,
+            "repayments": [_repayment_view(r) for r in mine],
+        },
+    )
+
+
+def _own_repayments(viewer: Viewer) -> list[store.Repayment]:
+    return _newest_first(r for r in store.repayments(viewer.trip.id) if r.traveler_id == viewer.traveler.id)
+
+
+def _newest_first(repayments: Iterable[store.Repayment]) -> list[store.Repayment]:
+    """Newest first; among Repayments on the same day, the most recently updated first."""
+    return sorted(repayments, key=lambda r: (r.date, r.last_updated), reverse=True)
+
+
+def _names(trip: store.Trip) -> dict[str, str]:
+    return {t.id: t.name for t in trip.travelers}
+
+
+def _conductor_repayment_view(repayment: store.Repayment, names: dict[str, str]) -> dict:
+    """A Repayment as the Conductor sees it: also who it was from."""
+    return _repayment_view(repayment) | {"travelerId": repayment.traveler_id, "name": names[repayment.traveler_id]}
+
+
 EMAIL_TAKEN = "someone with that email is already on this Trip"
 
 
@@ -353,6 +475,12 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", get_expense),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", edit_expense),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", delete_expense),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/repayments", list_repayments),
+        ("POST", r"/api/trips/(?P<trip_id>[^/]+)/repayments", add_repayment),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/repayments/(?P<repayment_id>[^/]+)", get_repayment),
+        ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/repayments/(?P<repayment_id>[^/]+)", edit_repayment),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/repayments/(?P<repayment_id>[^/]+)", delete_repayment),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/balance", my_balance),
     ]
 ]
 

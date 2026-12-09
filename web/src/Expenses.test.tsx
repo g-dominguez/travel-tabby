@@ -80,6 +80,7 @@ function fakeApi({ travelers = [OLIVIA, MAX, THEO] as Traveler[], expenses = [] 
       if (url === "/api/trips") return Response.json({ trips: [trip] });
       if (url === "/api/trips/europe") return Response.json(trip);
       if (url === "/api/trips/europe/expenses" && method === "GET") return Response.json({ expenses });
+      if (url === "/api/trips/europe/repayments") return Response.json({ repayments: [] });
       if (url === "/api/trips/europe/expenses" && method === "POST") {
         if (body.total <= 0) return Response.json({ error: "total must be a positive whole number of cents" }, { status: 400 });
         const { evenAmong, shares, ...details } = body;

@@ -1,0 +1,123 @@
+import { render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { App } from "./App";
+
+const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
+
+type Repayment = { id: string; amount: number; date: string; method: string; note: string; lastUpdated: string };
+type Balance = {
+  totalShares: number;
+  totalRepaid: number;
+  balance: number;
+  status: string | null;
+  howToPay: string;
+  repayments: Repayment[];
+};
+
+const ZELLE: Repayment = {
+  id: "r2",
+  amount: 50_00,
+  date: "2027-02-10",
+  method: "Zelle",
+  note: "Train, thanks!",
+  lastUpdated: "2027-02-10T12:00:00+00:00",
+};
+const VENMO: Repayment = {
+  id: "r1",
+  amount: 70_00,
+  date: "2027-02-01",
+  method: "Venmo",
+  note: "",
+  lastUpdated: "2027-02-01T12:00:00+00:00",
+};
+
+const PARTLY_PAID: Balance = {
+  totalShares: 250_00,
+  totalRepaid: 120_00,
+  balance: 130_00,
+  status: "Partially paid",
+  howToPay: "Venmo @olivia",
+  repayments: [ZELLE, VENMO],
+};
+
+/** Signed in as Theo, a Traveler (not the Conductor) on one Trip. Stands in for our API. */
+function fakeApi(balance: Balance) {
+  const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
+  localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
+  const trip = {
+    id: "europe",
+    name: "Europe 2027",
+    startDate: "2027-06-01",
+    endDate: "2027-06-15",
+    currency: "USD",
+    howToPay: balance.howToPay,
+    roster: [{ name: "Olivia" }, { name: "Theo" }],
+    viewer: { isConductor: false },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url === "/config.json") return Response.json(CONFIG);
+      if (url === "/api/me") return Response.json({ email: "theo@example.com", isConductor: false });
+      if (url === "/api/trips") return Response.json({ trips: [trip] });
+      if (url === "/api/trips/europe") return Response.json(trip);
+      if (url === "/api/trips/europe/expenses") return Response.json({ expenses: [], byCategory: [] });
+      if (url === "/api/trips/europe/balance") return Response.json(balance);
+      return Response.json({ error: "not found" }, { status: 404 });
+    }),
+  );
+}
+
+beforeEach(() => localStorage.clear());
+afterEach(() => vi.unstubAllGlobals());
+
+test("a Traveler sees their Shares, what they've repaid, their Balance and Repayment Status", async () => {
+  fakeApi(PARTLY_PAID);
+  render(<App />);
+
+  const summary = await screen.findByRole("list", { name: "Your Balance" });
+  expect(within(summary).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    "Your Shares250.00",
+    "Repaid120.00",
+    "You owe130.00",
+  ]);
+  expect(screen.getByText("Partially paid")).toBeInTheDocument();
+});
+
+test("a Traveler sees their Repayments newest first, and how to pay the Conductor", async () => {
+  fakeApi(PARTLY_PAID);
+  render(<App />);
+
+  const history = await screen.findByRole("list", { name: "Your Repayments" });
+  const rows = within(history).getAllByRole("listitem");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toHaveTextContent("50.00");
+  expect(rows[0]).toHaveTextContent("Zelle");
+  expect(rows[0]).toHaveTextContent("Train, thanks!");
+  expect(rows[0]).toHaveTextContent(/Updated/);
+  expect(rows[1]).toHaveTextContent("70.00");
+  expect(rows[1]).toHaveTextContent("Venmo");
+  expect(screen.getByRole("region", { name: "My Balance" })).toHaveTextContent("Venmo @olivia");
+});
+
+test("an overpayment shows as a Credit, not a negative amount owed", async () => {
+  fakeApi({ ...PARTLY_PAID, totalRepaid: 267_00, balance: -17_00, status: "Credit" });
+  render(<App />);
+
+  const summary = await screen.findByRole("list", { name: "Your Balance" });
+  expect(within(summary).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    "Your Shares250.00",
+    "Repaid267.00",
+    "Your Credit17.00",
+  ]);
+  expect(summary).not.toHaveTextContent("-");
+});
+
+test("before anything is owed or repaid there is no status, and no empty history", async () => {
+  fakeApi({ totalShares: 0, totalRepaid: 0, balance: 0, status: null, howToPay: "", repayments: [] });
+  render(<App />);
+
+  await screen.findByRole("list", { name: "Your Balance" });
+  expect(screen.getByText("No Repayments yet.")).toBeInTheDocument();
+  expect(screen.queryByText(/Unpaid|Paid|Credit/)).not.toBeInTheDocument();
+});

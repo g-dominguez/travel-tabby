@@ -8,6 +8,7 @@ with everything in it:
     TRIP#<trip id>   TRAVELER#<id>       a Traveler on it: name, email, Conductor or not, active or not
     TRIP#<trip id>   EMAIL#<email>       a guard: this email is taken on this Trip
     TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together
+    TRIP#<trip id>   REPAYMENT#<id>      a Repayment: which Traveler, amount, date, method, note
 
 Each Traveler item is also copied into the ByEmail index (gsi1pk is the
 Traveler's email, gsi1sk the Trip's creation time), which answers
@@ -33,6 +34,10 @@ class EmailTaken(Exception):
 
 class NoSuchExpense(Exception):
     """The Expense isn't there (any more)."""
+
+
+class NoSuchRepayment(Exception):
+    """The Repayment isn't there (any more)."""
 
 
 @dataclass(frozen=True)
@@ -217,6 +222,83 @@ def _expense_from(item: dict) -> Expense:
         private_note=item["privateNote"],
         last_updated=item["lastUpdated"],
         shares=[Share(s["traveler"], int(s["amount"])) for s in item["shares"]],
+    )
+
+
+@dataclass(frozen=True)
+class Repayment:
+    id: str
+    traveler_id: str
+    amount: int
+    date: str
+    method: str
+    note: str
+    last_updated: str
+
+
+def add_repayment(trip_id: str, repayment: Repayment) -> None:
+    _table().put_item(Item=_repayment_item(trip_id, repayment), ConditionExpression="attribute_not_exists(pk)")
+
+
+def replace_repayment(trip_id: str, repayment: Repayment) -> None:
+    """Save an edited Repayment over the old one. Raises NoSuchRepayment if it
+    was deleted meanwhile, rather than bringing it back."""
+    try:
+        _table().put_item(Item=_repayment_item(trip_id, repayment), ConditionExpression="attribute_exists(pk)")
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchRepayment from None
+        raise
+
+
+def delete_repayment(trip_id: str, repayment_id: str) -> None:
+    """Delete a Repayment. Raises NoSuchRepayment if it isn't there."""
+    try:
+        _table().delete_item(
+            Key={"pk": _trip_pk(trip_id), "sk": f"REPAYMENT#{repayment_id}"}, ConditionExpression="attribute_exists(pk)"
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchRepayment from None
+        raise
+
+
+def get_repayment(trip_id: str, repayment_id: str) -> Repayment | None:
+    item = _table().get_item(Key={"pk": _trip_pk(trip_id), "sk": f"REPAYMENT#{repayment_id}"}, ConsistentRead=True)
+    return _repayment_from(item["Item"]) if "Item" in item else None
+
+
+def repayments(trip_id: str) -> list[Repayment]:
+    """Every Repayment on a Trip, in no particular order."""
+    items = _query_all(
+        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with("REPAYMENT#"),
+        ConsistentRead=True,
+    )
+    return [_repayment_from(item) for item in items]
+
+
+def _repayment_item(trip_id: str, repayment: Repayment) -> dict:
+    return {
+        "pk": _trip_pk(trip_id),
+        "sk": f"REPAYMENT#{repayment.id}",
+        "traveler": repayment.traveler_id,
+        "amount": repayment.amount,
+        "date": repayment.date,
+        "method": repayment.method,
+        "note": repayment.note,
+        "lastUpdated": repayment.last_updated,
+    }
+
+
+def _repayment_from(item: dict) -> Repayment:
+    return Repayment(
+        id=item["sk"].removeprefix("REPAYMENT#"),
+        traveler_id=item["traveler"],
+        amount=int(item["amount"]),  # DynamoDB hands numbers back as Decimal
+        date=item["date"],
+        method=item["method"],
+        note=item["note"],
+        last_updated=item["lastUpdated"],
     )
 
 

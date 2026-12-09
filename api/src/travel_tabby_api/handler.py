@@ -416,6 +416,50 @@ def my_balance(event: Event, viewer: Viewer) -> Response:
     )
 
 
+@on_trip
+@conductor_only
+def dashboard(event: Event, viewer: Viewer) -> Response:
+    """The Trip's overall position, worked out now from every Expense and Repayment: never stored."""
+    expenses = [
+        money.Expense(e.total, [money.Share(s.traveler_id, s.amount) for s in e.shares])
+        for e in store.expenses(viewer.trip.id)
+    ]
+    repayments = [money.Repayment(r.traveler_id, r.amount) for r in store.repayments(viewer.trip.id)]
+    totals = money.dashboard_totals(expenses, repayments, conductor=viewer.traveler.id)
+    rows = []
+    # Every Traveler but the Conductor, who has no Balance. Deactivated ones still owe or are owed.
+    for traveler in sorted(viewer.trip.travelers, key=roster.roster_order):
+        if traveler.is_conductor:
+            continue
+        shares = [s.amount for e in expenses for s in e.shares if s.traveler == traveler.id]
+        repaid = [r.amount for r in repayments if r.traveler == traveler.id]
+        status = money.repayment_status(shares, repaid)
+        rows.append(
+            {
+                "travelerId": traveler.id,
+                "name": traveler.name,
+                "active": traveler.active,
+                "shares": sum(shares),
+                "repaid": sum(repaid),
+                "balance": money.balance(shares, repaid),
+                "status": status and status.value,  # None (null) until they have a Share or a Repayment
+            }
+        )
+    return _json(
+        200,
+        {
+            "totals": {
+                "totalCharged": totals.total_charged,
+                "conductorShares": totals.conductor_shares,
+                "owedByOthers": totals.owed_by_others,
+                "received": totals.received,
+                "outstanding": totals.outstanding,
+            },
+            "travelers": rows,
+        },
+    )
+
+
 def _own_repayments(viewer: Viewer) -> list[store.Repayment]:
     return _newest_first(r for r in store.repayments(viewer.trip.id) if r.traveler_id == viewer.traveler.id)
 
@@ -481,6 +525,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/repayments/(?P<repayment_id>[^/]+)", edit_repayment),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/repayments/(?P<repayment_id>[^/]+)", delete_repayment),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/balance", my_balance),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/dashboard", dashboard),
     ]
 ]
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { apiGet, apiSend, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { TripForm, type TripFields } from "./TripForm";
+import { Dashboard } from "./Dashboard";
 import { Expenses, MyExpenses } from "./ExpenseList";
 import { MyBalance } from "./MyBalance";
 import { Repayments } from "./RepaymentList";
@@ -53,6 +54,7 @@ export function TripView({
       {/* A Traveler sees how to pay inside My Balance, next to what they owe. */}
       {trip.viewer.isConductor ? (
         <>
+          <Dashboard auth={auth} trip={trip} onSignedOut={onSignedOut} />
           <h3 className="mt-6 text-sm font-medium">How to pay</h3>
           <p className="mt-1 whitespace-pre-wrap">{trip.howToPay || "Not set yet."}</p>
         </>

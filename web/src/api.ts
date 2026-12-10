@@ -2,6 +2,15 @@ import type { Auth } from "./auth";
 
 export class SignedOut extends Error {}
 
+/**
+ * The same sign-in, previewing the app as one Traveler: every request through it asks
+ * the API to answer as that Traveler would see it. The API refuses every write in a
+ * preview, and refuses previews from anyone but the Trip's Conductor.
+ */
+export function previewing(auth: Auth, travelerId: string): Auth {
+  return { ...auth, previewAs: travelerId };
+}
+
 /** The API turned a request down (400 or 403). The message is its reason, in plain words. */
 export class Refused extends Error {}
 
@@ -24,6 +33,7 @@ async function request<T>(auth: Auth, method: string, path: string, body?: objec
   const token = await auth.idToken();
   if (!token) throw new SignedOut();
   const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+  if (auth.previewAs) headers["x-preview-as"] = auth.previewAs;
   if (body) headers["content-type"] = "application/json";
   const response = await fetch(path, { method, headers, body: body && JSON.stringify(body) });
   if (response.status === 401) throw new SignedOut();

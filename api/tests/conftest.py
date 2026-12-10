@@ -89,10 +89,17 @@ def table(dynamodb_local: None) -> Iterator[str]:
 
 @pytest.fixture
 def api(table: str) -> Api:
-    """Call the API: api("GET", "/api/health", claims={"sub": "..."})."""
+    """Call the API: api("GET", "/api/health", claims={"sub": "..."}, headers={"x-preview-as": "..."})."""
     from travel_tabby_api.handler import handler
 
-    def call(method: str, path: str, *, claims: dict[str, str] | None = None, body: Any = None) -> ApiResponse:
+    def call(
+        method: str,
+        path: str,
+        *,
+        claims: dict[str, str] | None = None,
+        body: Any = None,
+        headers: dict[str, str] | None = None,
+    ) -> ApiResponse:
         request_context: dict[str, Any] = {"http": {"method": method, "path": path}}
         if claims is not None:
             request_context["authorizer"] = {"jwt": {"claims": claims, "scopes": None}}
@@ -100,7 +107,8 @@ def api(table: str) -> Api:
             "version": "2.0",
             "routeKey": "ANY /api/{proxy+}",
             "rawPath": path,
-            "headers": {"content-type": "application/json"},
+            # API Gateway lowercases every header name before the handler sees it.
+            "headers": {"content-type": "application/json"} | {k.lower(): v for k, v in (headers or {}).items()},
             "requestContext": request_context,
             "body": None if body is None else json.dumps(body),
             "isBase64Encoded": False,

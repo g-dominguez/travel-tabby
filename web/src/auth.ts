@@ -24,7 +24,10 @@ export class CognitoError extends Error {
   }
 }
 
-export type Auth = ReturnType<typeof createAuth>;
+export type Auth = ReturnType<typeof createAuth> & {
+  /** Set only on a Conductor's preview (see previewing in api.ts): the Traveler's ID to answer as. */
+  readonly previewAs?: string;
+};
 
 export function createAuth(config: AuthConfig, storage: Storage = localStorage) {
   async function call(action: string, body: object): Promise<Record<string, any>> {

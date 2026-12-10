@@ -55,6 +55,9 @@ def signed_in(route: Route) -> Route:
         caller = caller_from(event)
         if caller is None:
             return _json(401, {"error": "unauthorized"})
+        # A preview is read-only, whoever is previewed and whatever the route allows them.
+        if _preview_as(event) is not None and event["requestContext"]["http"]["method"] != "GET":
+            return _json(403, {"error": "a preview is read-only"})
         return route(event, caller, **params)
 
     return wrapped
@@ -66,7 +69,10 @@ def on_trip(route: Route) -> Route:
 
     @signed_in
     def wrapped(event: Event, caller: Caller, trip_id: str, **params: str) -> Response:
-        viewer = access.viewer_for(caller, trip_id)
+        try:
+            viewer = access.viewer_for(caller, trip_id, preview_as=_preview_as(event))
+        except access.PreviewRefused:
+            return _json(403, {"error": "only the Conductor can preview as a Traveler"})
         if viewer is None:
             return NOT_FOUND
         return route(event, viewer, **params)
@@ -528,6 +534,11 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/dashboard", dashboard),
     ]
 ]
+
+
+def _preview_as(event: Event) -> str | None:
+    """The Traveler ID the Conductor is previewing as, from the X-Preview-As header, if any."""
+    return (event.get("headers") or {}).get("x-preview-as")
 
 
 def _body(event: Event) -> Any:

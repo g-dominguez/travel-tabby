@@ -76,7 +76,11 @@ export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => voi
           {state.creating ? (
             <TripForm onSubmit={create} onCancel={() => setOk({ creating: false })} />
           ) : state.openTripId ? (
-            <TripView auth={auth} tripId={state.openTripId} onSignedOut={onSignedOut} onChanged={onTripChanged} />
+            <TripView
+              // A new TripView per Trip, so switching Trips also ends any preview.
+              key={state.openTripId}
+              auth={auth}
+              tripId={state.openTripId} onSignedOut={onSignedOut} onChanged={onTripChanged} />
           ) : (
             <p className="mt-6 text-lg">No Trips yet.</p>
           )}

@@ -45,3 +45,7 @@ aws cognito-idp admin-create-user --region us-east-1 --user-pool-id <UserPoolId>
   --username friend@example.com --message-action SUPPRESS \
   --user-attributes Name=email,Value=friend@example.com Name=email_verified,Value=true
 ```
+
+## Credits
+
+The party-cats picture on the Balance screen (`web/src/assets/party-cats.webp`) is AI-generated, made with Google Gemini.

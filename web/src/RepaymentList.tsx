@@ -5,8 +5,8 @@ import { formatAmount, parseAmount } from "./expenses";
 import type { ConductorRepayment, RepaymentRequest } from "./repayments";
 import { formatDate, formatMoment, type RosterTraveler, type Trip } from "./trips";
 
-const input = "mt-1 w-full rounded border border-gray-300 px-3 py-2";
-const smallButton = "rounded border border-gray-300 px-2 py-1 text-xs";
+const input = "mt-1 w-full rounded border border-line bg-white px-3 py-2";
+const smallButton = "rounded border border-line bg-white px-2 py-1 text-xs";
 
 type State =
   | { kind: "loading" }
@@ -71,7 +71,7 @@ export function Repayments({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip
         <button
           type="button"
           onClick={() => setState({ ...state, editing: "new" })}
-          className="mt-2 rounded bg-teal-700 px-3 py-2 text-sm font-medium text-white"
+          className="mt-2 rounded bg-brand px-3 py-2 text-sm font-medium text-white"
         >
           Record a Repayment
         </button>
@@ -82,22 +82,22 @@ export function Repayments({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip
         </p>
       )}
       {repayments.length === 0 ? (
-        <p className="mt-2 text-sm text-gray-600">No Repayments yet.</p>
+        <p className="mt-2 text-sm text-muted">No Repayments yet.</p>
       ) : (
-        <ul aria-label="Repayments" className="mt-2 divide-y divide-gray-200">
+        <ul aria-label="Repayments" className="mt-2 divide-y divide-line">
           {repayments.map((repayment) => (
             <li key={repayment.id} className="py-3 text-sm">
               <div className="flex justify-between gap-2">
                 <span className="font-medium">{repayment.name}</span>
                 <span>{formatAmount(repayment.amount)}</span>
               </div>
-              <p className="text-xs text-gray-600">
+              <p className="text-xs text-muted">
                 paid {formatDate(repayment.date)}
                 {repayment.method && ` · ${repayment.method}`}
               </p>
-              {repayment.note && <p className="mt-1 whitespace-pre-wrap text-gray-700">{repayment.note}</p>}
+              {repayment.note && <p className="mt-1 whitespace-pre-wrap text-muted">{repayment.note}</p>}
               <div className="mt-1 flex items-center gap-2">
-                <p className="flex-1 text-xs text-gray-500">Updated {formatMoment(repayment.lastUpdated)}</p>
+                <p className="flex-1 text-xs text-muted">Updated {formatMoment(repayment.lastUpdated)}</p>
                 <button
                   type="button"
                   aria-label={`Edit ${label(repayment)}`}
@@ -173,7 +173,7 @@ function RepaymentForm({
   }
 
   return (
-    <form onSubmit={submit} className="mt-2 rounded border border-gray-200 p-3">
+    <form onSubmit={submit} className="mt-2 rounded border border-line bg-white p-3">
       <label className="block text-sm">
         From
         <select name="travelerId" defaultValue={initial?.travelerId ?? ""} className={input}>
@@ -195,7 +195,7 @@ function RepaymentForm({
           className={input}
         />
       </label>
-      <p className="mt-1 text-xs text-gray-600">
+      <p className="mt-1 text-xs text-muted">
         More than they owe is fine: the extra shows as a Credit.
       </p>
       <label className="mt-2 block text-sm">
@@ -227,7 +227,7 @@ function RepaymentForm({
         <button
           type="submit"
           disabled={busy}
-          className="flex-1 rounded bg-teal-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
+          className="flex-1 rounded bg-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
         >
           Save Repayment
         </button>

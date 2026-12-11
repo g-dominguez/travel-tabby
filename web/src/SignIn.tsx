@@ -1,8 +1,8 @@
 import { type FormEvent, useState } from "react";
 import type { Auth, PendingSignIn } from "./auth";
 
-const input = "mt-1 w-full rounded border border-gray-300 px-3 py-2";
-const button = "mt-4 w-full rounded bg-teal-700 px-3 py-2 font-medium text-white disabled:opacity-60";
+const input = "mt-1 w-full rounded border border-line bg-white px-3 py-2";
+const button = "mt-4 w-full rounded bg-brand px-3 py-2 font-medium text-white disabled:opacity-60";
 
 export function SignIn({ auth, onSignedIn }: { auth: Auth; onSignedIn: () => void }) {
   const [pending, setPending] = useState<PendingSignIn | null>(null);

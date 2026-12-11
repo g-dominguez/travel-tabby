@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 
@@ -109,6 +109,12 @@ function fakeApi({ trips = [] as Trip[], isConductor = true } = {}) {
   return { sent };
 }
 
+/** Waits for a Trip to open: its name in the header, and nothing left loading. */
+async function tripOpened(name: string) {
+  await screen.findByRole("heading", { name });
+  await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+}
+
 function fill(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
@@ -169,7 +175,7 @@ test("opens on the most recent Trip and shows its details and roster", async () 
   fakeApi({ trips: [trip("japan", "Japan 2028"), trip("europe", "Europe 2027")] });
   render(<App />);
 
-  expect(await screen.findByRole("heading", { name: "Japan 2028" })).toBeInTheDocument();
+  await tripOpened("Japan 2028");
   expect(screen.getByText("Jun 1 – Jun 15, 2027")).toBeInTheDocument();
   expect(screen.getByText("Venmo @olivia")).toBeInTheDocument();
   const roster = screen.getByRole("list", { name: "Travelers" });
@@ -189,7 +195,7 @@ test("no Trip switcher for someone on one Trip", async () => {
   fakeApi({ trips: [trip("europe", "Europe 2027")] });
   render(<App />);
 
-  await screen.findByRole("heading", { name: "Europe 2027" });
+  await tripOpened("Europe 2027");
   expect(screen.queryByLabelText("Trip")).not.toBeInTheDocument();
 });
 
@@ -221,7 +227,7 @@ test("a Traveler who isn't the Conductor sees no way to edit the Trip", async ()
   fakeApi({ trips: [trip("europe", "Europe 2027", { viewer: { isConductor: false } })], isConductor: false });
   render(<App />);
 
-  await screen.findByRole("heading", { name: "Europe 2027" });
+  await tripOpened("Europe 2027");
   expect(screen.queryByRole("button", { name: "Edit Trip" })).not.toBeInTheDocument();
 });
 
@@ -235,7 +241,7 @@ test("the Conductor sees each Traveler's email and status", async () => {
   fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Theo" }, { name: "Max", active: false }])] });
   render(<App />);
 
-  await screen.findByRole("heading", { name: "Europe 2027" });
+  await tripOpened("Europe 2027");
 
   expect(rosterRows()).toEqual([
     "Olivia | olivia@example.com · Conductor",
@@ -249,7 +255,7 @@ test("the Conductor sees each Traveler's email and status", async () => {
 test("the Conductor adds a Traveler by name and email", async () => {
   const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }])] });
   render(<App />);
-  await screen.findByRole("heading", { name: "Europe 2027" });
+  await tripOpened("Europe 2027");
 
   expect(screen.getByText(/No email is sent/)).toBeInTheDocument();
   fill("Name", "Theo");
@@ -269,7 +275,7 @@ test("the Conductor adds a Traveler by name and email", async () => {
 test("the API's reason is shown when a Traveler can't be added", async () => {
   fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Theo" }])] });
   render(<App />);
-  await screen.findByRole("heading", { name: "Europe 2027" });
+  await tripOpened("Europe 2027");
 
   fill("Name", "Theodore");
   fill("Email", "theo@example.com");
@@ -310,7 +316,8 @@ test("a Traveler sees only names, and no way to change the roster", async () => 
   fakeApi({ trips: [trip("europe", "Europe 2027", { viewer: { isConductor: false } })], isConductor: false });
   render(<App />);
 
-  await screen.findByRole("heading", { name: "Europe 2027" });
+  await tripOpened("Europe 2027");
+  fireEvent.click(await screen.findByRole("button", { name: "Trip" }));
   const roster = screen.getByRole("list", { name: "Travelers" });
   expect(within(roster).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Olivia", "Theo"]);
   expect(screen.queryByRole("button", { name: "Add Traveler" })).not.toBeInTheDocument();

@@ -1,1 +1,20 @@
 @import "tailwindcss";
+
+/*
+ * The "Midnight party" palette (see Look and feel in PROJECT_SUMMARY.md). These are the only
+ * colours in the app: each becomes Tailwind classes such as bg-brand, text-muted or border-line.
+ */
+@theme {
+  /* Header, text, selected chips, the how-to-pay card. */
+  --color-brand: #1d1442;
+  /* Large or decorative bits only: the logo tile, the active tab's bar. */
+  --color-accent: #e8338a;
+  /* Pink behind or as small text (status badge, active tab label): passes WCAG AA at 4.5:1. */
+  --color-accent-text: #c8216f;
+  /* Labels and secondary text. */
+  --color-muted: #6f6890;
+  /* Page background, behind white cards. */
+  --color-bg: #f1eef8;
+  /* Dividers, the ticket's perforation. */
+  --color-line: #e0daee;
+}

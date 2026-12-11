@@ -65,7 +65,7 @@ function DashboardDetails({ data: { totals, travelers } }: { data: DashboardData
   ];
   return (
     <>
-      <ul aria-label="Trip totals" className="mt-2 rounded border border-gray-200 p-3 text-sm">
+      <ul aria-label="Trip totals" className="mt-2 rounded border border-line bg-white p-3 text-sm">
         {lines.map(([label, cents]) => (
           <li key={label} className="flex justify-between">
             <span>{label}</span>
@@ -77,7 +77,7 @@ function DashboardDetails({ data: { totals, travelers } }: { data: DashboardData
       <div className="mt-4 overflow-x-auto">
         <table aria-label="Balances by Traveler" className="w-full text-sm">
           <thead>
-            <tr className="text-left text-gray-600">
+            <tr className="text-left text-muted">
               <th className="py-1 font-medium">Traveler</th>
               <th className="py-1 text-right font-medium">Shares</th>
               <th className="py-1 text-right font-medium">Repaid</th>
@@ -85,12 +85,12 @@ function DashboardDetails({ data: { totals, travelers } }: { data: DashboardData
               <th className="py-1 pl-3 font-medium">Status</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-200">
+          <tbody className="divide-y divide-line">
             {travelers.map((row) => (
               <tr key={row.travelerId}>
                 <td className="py-1">
                   {row.name}
-                  {!row.active && <span className="text-gray-500"> (deactivated)</span>}
+                  {!row.active && <span className="text-muted"> (deactivated)</span>}
                 </td>
                 <td className="py-1 text-right">{formatAmount(row.shares)}</td>
                 <td className="py-1 text-right">{formatAmount(row.repaid)}</td>

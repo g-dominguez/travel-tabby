@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 
@@ -67,6 +67,8 @@ test("the Conductor can preview the Trip as any Traveler, and sees exactly what 
   render(<App />);
 
   const picker = await screen.findByRole("combobox", { name: "Preview as" });
+  // Let the Conductor's own screens finish asking first, so only the preview's requests are counted below.
+  await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
   // Every Traveler but the Conductor, deactivated ones too: they can still sign in.
   expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose a Traveler", "Max", "Theo"]);
   const before = requests.length;
@@ -90,6 +92,8 @@ test("leaving the preview goes back to the Conductor's own view", async () => {
   fireEvent.change(await screen.findByRole("combobox", { name: "Preview as" }), { target: { value: "theo" } });
   const banner = await screen.findByRole("region", { name: "Preview" });
   await screen.findByRole("list", { name: "Your Balance" });
+  // The other tabs load too, while hidden: let them finish so only requests after the exit are counted.
+  await waitFor(() => expect(screen.queryAllByRole("status", { hidden: true })).toHaveLength(0));
 
   const before = requests.length;
   fireEvent.click(within(banner).getByRole("button", { name: "Exit preview" }));
@@ -105,4 +109,20 @@ test("a Traveler has no way to preview", async () => {
 
   await screen.findByRole("list", { name: "Your Balance" });
   expect(screen.queryByRole("combobox", { name: "Preview as" })).not.toBeInTheDocument();
+});
+
+test("a preview shows the Traveler's tabs, with the banner on every one", async () => {
+  fakeApi();
+  render(<App />);
+  fireEvent.change(await screen.findByRole("combobox", { name: "Preview as" }), { target: { value: "theo" } });
+  await screen.findByRole("list", { name: "Your Balance" });
+
+  const tabs = screen.getByRole("navigation", { name: "Screens" });
+  for (const name of ["Expenses", "Trip", "Balance"]) {
+    fireEvent.click(within(tabs).getByRole("button", { name }));
+    expect(screen.getByRole("region", { name: "Preview" })).toBeInTheDocument();
+  }
+  // The Conductor's own controls aren't part of what Theo sees.
+  fireEvent.click(within(tabs).getByRole("button", { name: "Trip" }));
+  expect(screen.queryByRole("button", { name: "New Trip" })).not.toBeInTheDocument();
 });

@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Full-bleed background, so the same art works as a maskable icon and an iOS home-screen icon. -->
-  <rect width="512" height="512" fill="#0f766e"/>
+  <!-- Colours: accent pink and brand midnight purple from web/src/index.css. Full-bleed background, so the same art works as a maskable icon and an iOS home-screen icon. -->
+  <rect width="512" height="512" fill="#e8338a"/>
   <!-- A tabby cat's head, kept inside the central safe zone that maskable icons may crop to. -->
-  <g fill="#fafaf9">
+  <g fill="#1d1442">
     <path d="M150 250 L160 130 L225 185 Z"/>
     <path d="M362 250 L352 130 L287 185 Z"/>
     <ellipse cx="256" cy="275" rx="125" ry="105"/>
   </g>
-  <g fill="#0f766e">
+  <g fill="#e8338a">
     <!-- Tabby forehead stripes -->
     <rect x="248" y="178" width="16" height="44" rx="8"/>
     <rect x="216" y="186" width="14" height="32" rx="7"/>

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 
@@ -75,13 +75,34 @@ test("a Traveler sees their Shares, what they've repaid, their Balance and Repay
   fakeApi(PARTLY_PAID);
   render(<App />);
 
+  // The ticket: what they owe on top, then the stub.
   const summary = await screen.findByRole("list", { name: "Your Balance" });
   expect(within(summary).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-    "Your Shares250.00",
-    "Repaid120.00",
     "You owe130.00",
+    "Shares250.00",
+    "Repaid120.00",
+    "StatusPartially paid",
   ]);
   expect(screen.getByText("Partially paid")).toBeInTheDocument();
+});
+
+test("the Balance tab opens first, under the party cats", async () => {
+  fakeApi(PARTLY_PAID);
+  render(<App />);
+
+  await screen.findByRole("list", { name: "Your Balance" });
+  const tabs = screen.getByRole("navigation", { name: "Screens" });
+  expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["Balance", "Expenses", "Trip"]);
+  expect(within(tabs).getByRole("button", { name: "Balance" })).toHaveAttribute("aria-current", "page");
+  // Decorative: empty alt text, so screen readers skip it.
+  const region = screen.getByRole("region", { name: "My Balance" });
+  expect(region.querySelector("img")).toHaveAttribute("alt", "");
+
+  fireEvent.click(within(tabs).getByRole("button", { name: "Trip" }));
+
+  expect(screen.queryByRole("region", { name: "My Balance" })).not.toBeInTheDocument();
+  expect(within(tabs).getByRole("button", { name: "Trip" })).toHaveAttribute("aria-current", "page");
+  expect(within(tabs).getByRole("button", { name: "Balance" })).not.toHaveAttribute("aria-current");
 });
 
 test("a Traveler sees their Repayments newest first, and how to pay the Conductor", async () => {
@@ -106,9 +127,10 @@ test("an overpayment shows as a Credit, not a negative amount owed", async () =>
 
   const summary = await screen.findByRole("list", { name: "Your Balance" });
   expect(within(summary).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-    "Your Shares250.00",
-    "Repaid267.00",
     "Your Credit17.00",
+    "Shares250.00",
+    "Repaid267.00",
+    "StatusCredit",
   ]);
   expect(summary).not.toHaveTextContent("-");
 });

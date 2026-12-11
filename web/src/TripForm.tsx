@@ -2,7 +2,7 @@ import { type FormEvent, useState } from "react";
 import { Refused } from "./api";
 import type { Trip } from "./trips";
 
-const input = "mt-1 w-full rounded border border-gray-300 px-3 py-2";
+const input = "mt-1 w-full rounded border border-line bg-white px-3 py-2";
 const label = "mt-4 block text-sm font-medium";
 
 export type TripFields = {
@@ -85,7 +85,7 @@ export function TripForm({
               className={`${input} uppercase`}
             />
           </label>
-          <p id="currency-hint" className="mt-1 text-xs text-gray-600">
+          <p id="currency-hint" className="mt-1 text-xs text-muted">
             Every amount on this Trip is in this currency. It can't be changed later.
           </p>
         </>
@@ -106,7 +106,7 @@ export function TripForm({
               className={input}
             />
           </label>
-          <p id="conductor-name-hint" className="mt-1 text-xs text-gray-600">
+          <p id="conductor-name-hint" className="mt-1 text-xs text-muted">
             As Travelers will see it.
           </p>
         </>
@@ -119,7 +119,7 @@ export function TripForm({
       <button
         type="submit"
         disabled={busy}
-        className="mt-4 w-full rounded bg-teal-700 px-3 py-2 font-medium text-white disabled:opacity-60"
+        className="mt-4 w-full rounded bg-brand px-3 py-2 font-medium text-white disabled:opacity-60"
       >
         {creating ? "Create Trip" : "Save"}
       </button>

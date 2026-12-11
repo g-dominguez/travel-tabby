@@ -3,13 +3,31 @@ import { apiSend, Refused } from "./api";
 import type { Auth } from "./auth";
 import type { RosterTraveler, Trip } from "./trips";
 
-const input = "mt-1 w-full rounded border border-gray-300 px-3 py-2";
-const smallButton = "rounded border border-gray-300 px-2 py-1 text-xs";
+const input = "mt-1 w-full rounded border border-line bg-white px-3 py-2";
+const smallButton = "rounded border border-line bg-white px-2 py-1 text-xs";
+
+/** Who is on the Trip, as a Traveler sees it: the names of active Travelers, each under their initial. */
+export function TravelerRoster({ trip }: { trip: Trip }) {
+  return (
+    <ul aria-label="Travelers" className="mt-3 grid grid-cols-3 gap-3">
+      {trip.roster.map((traveler, i) => (
+        <li
+          key={i}
+          // The initial is drawn by CSS from data-initial, so it isn't read out or counted as part of the name.
+          data-initial={traveler.name.charAt(0).toUpperCase()}
+          className="flex flex-col items-center gap-1 text-center text-sm before:flex before:h-12 before:w-12 before:items-center before:justify-center before:rounded-full before:bg-brand before:text-lg before:font-bold before:text-white before:content-[attr(data-initial)]"
+        >
+          {traveler.name}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /**
- * Who is on the Trip. Travelers see the names of active Travelers. The
- * Conductor sees everyone with their email and status, and can add, rename,
- * deactivate and reactivate them. Nobody can be removed.
+ * Who is on the Trip, as its Conductor sees it: everyone with their email and
+ * status. The Conductor can add, rename, deactivate and reactivate them.
+ * Nobody can be removed.
  */
 export function Roster({ auth, trip, onChanged }: { auth: Auth; trip: Trip; onChanged: (trip: Trip) => void }) {
   const [problem, setProblem] = useState<string | null>(null);
@@ -18,14 +36,11 @@ export function Roster({ auth, trip, onChanged }: { auth: Auth; trip: Trip; onCh
     return (
       <>
         <h3 className="mt-6 text-sm font-medium">Travelers</h3>
-        <ul aria-label="Travelers" className="mt-1 list-disc pl-5">
-          {trip.roster.map((traveler, i) => (
-            <li key={i}>{traveler.name}</li>
-          ))}
-        </ul>
+        <TravelerRoster trip={trip} />
       </>
     );
   }
+  const { travelers } = trip;
 
   /** Send a change; show the API's reason if it's refused. Resolves true when it worked. */
   async function send(method: "POST" | "PATCH", path: string, body: object): Promise<boolean> {
@@ -42,8 +57,8 @@ export function Roster({ auth, trip, onChanged }: { auth: Auth; trip: Trip; onCh
   return (
     <>
       <h3 className="mt-6 text-sm font-medium">Travelers</h3>
-      <ul aria-label="Travelers" className="mt-1 divide-y divide-gray-200">
-        {trip.travelers.map((traveler) => (
+      <ul aria-label="Travelers" className="mt-1 divide-y divide-line">
+        {travelers.map((traveler) => (
           <TravelerRow key={traveler.id} traveler={traveler} send={send} />
         ))}
       </ul>
@@ -81,7 +96,7 @@ function TravelerRow({
             New name for {traveler.name}
             <input name="name" defaultValue={traveler.name} maxLength={100} autoFocus className={input} />
           </label>
-          <button type="submit" className="rounded bg-teal-700 px-3 py-2 text-sm text-white">
+          <button type="submit" className="rounded bg-brand px-3 py-2 text-sm text-white">
             Save name
           </button>
           <button type="button" onClick={() => setRenaming(false)} className="py-2 text-sm underline">
@@ -94,9 +109,9 @@ function TravelerRow({
 
   return (
     <li className="flex items-center gap-2 py-2">
-      <div className={`flex-1 ${traveler.active ? "" : "text-gray-500"}`}>
+      <div className={`flex-1 ${traveler.active ? "" : "text-muted"}`}>
         <span data-name>{traveler.name}</span>
-        <span data-detail className="block text-xs text-gray-600">
+        <span data-detail className="block text-xs text-muted">
           {detail.filter(Boolean).join(" · ")}
         </span>
       </div>
@@ -132,7 +147,7 @@ function AddTraveler({ add }: { add: (name: string, email: string) => Promise<bo
   }
 
   return (
-    <form onSubmit={submit} className="mt-4 rounded border border-gray-200 p-3">
+    <form onSubmit={submit} className="mt-4 rounded border border-line bg-white p-3">
       <h4 className="text-sm font-medium">Add a Traveler</h4>
       <label className="mt-2 block text-sm">
         Name
@@ -142,13 +157,13 @@ function AddTraveler({ add }: { add: (name: string, email: string) => Promise<bo
         Email
         <input name="email" type="email" autoComplete="off" className={input} />
       </label>
-      <p className="mt-2 text-xs text-gray-600">
+      <p className="mt-2 text-xs text-muted">
         No email is sent. Share the app link with them yourself; they sign in with a code sent to this address.
       </p>
       <button
         type="submit"
         disabled={busy}
-        className="mt-3 w-full rounded bg-teal-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
+        className="mt-3 w-full rounded bg-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
       >
         Add Traveler
       </button>

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 
@@ -73,14 +73,21 @@ function fakeApi({
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
 
+/** Opens the Expenses tab, once the Trip has loaded. */
+async function openExpenses() {
+  const tabs = await screen.findByRole("navigation", { name: "Screens" });
+  fireEvent.click(within(tabs).getByRole("button", { name: "Expenses" }));
+}
+
 test("a Traveler sees each Expense they're in with its total, their Share, booking link and last update", async () => {
   fakeApi();
   render(<App />);
+  await openExpenses();
 
   const hotel = await screen.findByRole("listitem", { name: "Hotel in Lisbon" });
   expect(hotel).toHaveTextContent("Total 300.00");
   expect(hotel).toHaveTextContent("Your Share 100.00");
-  expect(hotel).toHaveTextContent("Lodging");
+  expect(screen.getByRole("region", { name: /^Lodging/ })).toContainElement(hotel);
   expect(within(hotel).getByRole("link", { name: "https://example.com/booking/123" })).toBeInTheDocument();
   expect(hotel).toHaveTextContent(/Updated/);
   expect(screen.getByRole("listitem", { name: "Train to Porto" })).toHaveTextContent("Your Share 40.50");
@@ -93,11 +100,36 @@ test("a Traveler sees each Expense they're in with its total, their Share, booki
 test("a Traveler sees their own Shares added up by Category, and their total", async () => {
   fakeApi();
   render(<App />);
+  await openExpenses();
 
-  const breakdown = await screen.findByRole("list", { name: "Your Shares by Category" });
-  expect(within(breakdown).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-    "Lodging100.00",
-    "Trains40.50",
-    "Total140.50",
-  ]);
+  // With "All", one group per Category, in the usual Category order, each headed by its subtotal.
+  const groups = await screen.findAllByRole("region", { name: /^(Lodging|Flights|Trains|Activities|Other)/ });
+  expect(groups.map((g) => within(g).getByRole("heading").textContent)).toEqual(["Lodging100.00", "Trains40.50"]);
+  expect(screen.getByText("Your Shares")).toHaveTextContent("Your Shares 140.50");
+});
+
+test("a Category chip shows only that Category's Expenses", async () => {
+  fakeApi();
+  render(<App />);
+  await openExpenses();
+  const chips = await screen.findByRole("group", { name: "Category" });
+  expect(within(chips).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+
+  fireEvent.click(within(chips).getByRole("button", { name: "Trains" }));
+
+  expect(within(chips).getByRole("button", { name: "Trains" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("listitem", { name: "Train to Porto" })).toBeInTheDocument();
+  expect(screen.queryByRole("listitem", { name: "Hotel in Lisbon" })).not.toBeInTheDocument();
+  expect(screen.getByText("Your Shares")).toHaveTextContent("Your Shares 40.50");
+
+  fireEvent.click(within(chips).getByRole("button", { name: "Flights" }));
+  expect(screen.getByText("Nothing in Flights yet.")).toBeInTheDocument();
+});
+
+test("a Traveler with no Expenses is told so", async () => {
+  fakeApi({ expenses: [], byCategory: [] });
+  render(<App />);
+  await openExpenses();
+
+  expect(await screen.findByText("Nothing for you yet.")).toBeInTheDocument();
 });

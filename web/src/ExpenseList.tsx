@@ -6,13 +6,12 @@ import {
   type Expense,
   type ExpenseRequest,
   formatAmount,
-  type MyExpenses as MyExpensesData,
   parseAmount,
 } from "./expenses";
 import { formatDate, formatMoment, type RosterTraveler, type Trip } from "./trips";
 
-const input = "mt-1 w-full rounded border border-gray-300 px-3 py-2";
-const smallButton = "rounded border border-gray-300 px-2 py-1 text-xs";
+const input = "mt-1 w-full rounded border border-line bg-white px-3 py-2";
+const smallButton = "rounded border border-line bg-white px-2 py-1 text-xs";
 
 type State =
   | { kind: "loading" }
@@ -76,7 +75,7 @@ export function Expenses({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; 
         <button
           type="button"
           onClick={() => setState({ ...state, editing: "new" })}
-          className="mt-2 rounded bg-teal-700 px-3 py-2 text-sm font-medium text-white"
+          className="mt-2 rounded bg-brand px-3 py-2 text-sm font-medium text-white"
         >
           Add an Expense
         </button>
@@ -87,9 +86,9 @@ export function Expenses({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; 
         </p>
       )}
       {expenses.length === 0 ? (
-        <p className="mt-2 text-sm text-gray-600">No Expenses yet.</p>
+        <p className="mt-2 text-sm text-muted">No Expenses yet.</p>
       ) : (
-        <ul aria-label="Expenses" className="mt-2 divide-y divide-gray-200">
+        <ul aria-label="Expenses" className="mt-2 divide-y divide-line">
           {expenses.map((expense) => (
             <ExpenseRow
               key={expense.id}
@@ -98,62 +97,6 @@ export function Expenses({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; 
               onEdit={() => setState({ ...state, editing: expense.id })}
               onDelete={() => remove(expense)}
             />
-          ))}
-        </ul>
-      )}
-    </>
-  );
-}
-
-/** A Traveler's own Expenses: only those they have a Share in, each with its total and their Share. Read-only. */
-export function MyExpenses({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; onSignedOut: () => void }) {
-  const [state, setState] = useState<{ kind: "loading" } | { kind: "error" } | ({ kind: "ok" } & MyExpensesData)>({
-    kind: "loading",
-  });
-  const path = `/api/trips/${trip.id}/expenses`;
-
-  useEffect(() => {
-    apiGet<MyExpensesData>(auth, path)
-      .then((data) => setState({ kind: "ok", ...data }))
-      .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
-  }, [auth, path, onSignedOut]);
-
-  if (state.kind === "loading") return <p role="status" className="mt-6">Loading Expenses…</p>;
-  if (state.kind === "error") return <p role="alert" className="mt-6">Couldn't load your Expenses.</p>;
-
-  return (
-    <>
-      <h3 className="mt-6 text-sm font-medium">Your Expenses</h3>
-      {state.byCategory.length > 0 && (
-        <ul aria-label="Your Shares by Category" className="mt-2 rounded border border-gray-200 p-3 text-sm">
-          {state.byCategory.map(({ category, amount }) => (
-            <li key={category} className="flex justify-between">
-              <span>{category}</span>
-              <span>{formatAmount(amount)}</span>
-            </li>
-          ))}
-          <li className="mt-1 flex justify-between border-t border-gray-200 pt-1 font-medium">
-            <span>Total</span>
-            <span>{formatAmount(state.byCategory.reduce((sum, c) => sum + c.amount, 0))}</span>
-          </li>
-        </ul>
-      )}
-      {state.expenses.length === 0 ? (
-        <p className="mt-2 text-sm text-gray-600">Nothing for you yet.</p>
-      ) : (
-        <ul aria-label="Expenses" className="mt-2 divide-y divide-gray-200">
-          {state.expenses.map((expense) => (
-            <li key={expense.id} aria-label={expense.description} className="py-3">
-              <div className="flex justify-between gap-2">
-                <span className="font-medium">{expense.description}</span>
-                <span>Your Share {formatAmount(expense.myShare)}</span>
-              </div>
-              <p className="text-xs text-gray-600">
-                {expense.category} · charged {formatDate(expense.dateCharged)} · Total {formatAmount(expense.total)}
-              </p>
-              {expense.bookingRef && <BookingRef value={expense.bookingRef} />}
-              <p className="mt-1 text-xs text-gray-500">Updated {formatMoment(expense.lastUpdated)}</p>
-            </li>
           ))}
         </ul>
       )}
@@ -185,7 +128,7 @@ function ExpenseRow({
         <span className="font-medium">{expense.description}</span>
         <span>{formatAmount(expense.total)}</span>
       </div>
-      <p className="text-xs text-gray-600">
+      <p className="text-xs text-muted">
         {expense.category} · charged {formatDate(expense.dateCharged)}
       </p>
       <ul aria-label={`Shares of ${expense.description}`} className="mt-1 text-sm">
@@ -201,10 +144,10 @@ function ExpenseRow({
       </ul>
       {expense.bookingRef && <BookingRef value={expense.bookingRef} />}
       {expense.privateNote && (
-        <p className="mt-1 whitespace-pre-wrap text-sm text-gray-700">Private note: {expense.privateNote}</p>
+        <p className="mt-1 whitespace-pre-wrap text-sm text-muted">Private note: {expense.privateNote}</p>
       )}
       <div className="mt-1 flex items-center gap-2">
-        <p className="flex-1 text-xs text-gray-500">Updated {formatMoment(expense.lastUpdated)}</p>
+        <p className="flex-1 text-xs text-muted">Updated {formatMoment(expense.lastUpdated)}</p>
         <button type="button" aria-label={`Edit ${expense.description}`} onClick={onEdit} className={smallButton}>
           Edit
         </button>
@@ -218,12 +161,12 @@ function ExpenseRow({
 
 /** A booking link becomes a link only if it's a web address. Anything else, such as a
  * "javascript:" address that would run code when tapped, is shown as plain text. */
-function BookingRef({ value }: { value: string }) {
+export function BookingRef({ value }: { value: string }) {
   const isWebAddress = /^https?:\/\//i.test(value);
   return (
     <p className="mt-1 break-all text-sm">
       {isWebAddress ? (
-        <a href={value} target="_blank" rel="noopener noreferrer" className="text-teal-700 underline">
+        <a href={value} target="_blank" rel="noopener noreferrer" className="text-accent-text underline">
           {value}
         </a>
       ) : (
@@ -308,7 +251,7 @@ function ExpenseForm({
   }
 
   return (
-    <form onSubmit={submit} className="mt-2 rounded border border-gray-200 p-3">
+    <form onSubmit={submit} className="mt-2 rounded border border-line bg-white p-3">
       <label className="block text-sm">
         Description
         <input name="description" defaultValue={initial?.description} maxLength={200} className={input} />
@@ -365,7 +308,7 @@ function ExpenseForm({
                 onChange={(event) => setAmounts({ ...amounts, [traveler.id]: event.target.value })}
                 inputMode="decimal"
                 autoComplete="off"
-                className="w-28 rounded border border-gray-300 px-2 py-1"
+                className="w-28 rounded border border-line bg-white px-2 py-1"
               />
             )}
           </div>
@@ -374,7 +317,7 @@ function ExpenseForm({
           <input type="checkbox" checked={custom} onChange={() => setCustom(!custom)} />
           Custom amounts
         </label>
-        <p className="mt-1 text-xs text-gray-600">
+        <p className="mt-1 text-xs text-muted">
           {custom
             ? "Set what each ticked Traveler owes. Together they must add up to the total."
             : "Split evenly among everyone ticked. Leftover cents go to the Conductor's Share."}
@@ -395,7 +338,7 @@ function ExpenseForm({
         <button
           type="submit"
           disabled={busy}
-          className="flex-1 rounded bg-teal-700 px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
+          className="flex-1 rounded bg-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
         >
           Save Expense
         </button>

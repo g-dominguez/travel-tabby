@@ -84,6 +84,29 @@ Deactivated Travelers can still sign in to see their own Balance and Repayments.
 - Sign-in is a one-time code by email (Cognito passwordless, Essentials plan, sent through SES from the app's domain; see [ADR 0004](docs/adr/0004-cognito-essentials-and-ses-for-email-codes.md)). Sessions last 1 year per device.
 - Each stage has a Conductor allow-list (who may create Trips), kept in SSM Parameter Store rather than the repo.
 
+## Look and feel
+
+Chosen in #32 from three prototypes (kept on the `32-prototype-look-and-feel` branch): the **"Boarding pass"** direction with **"Midnight party"** colours. Playful in its picture and its cat, calm where the money is.
+
+- **Layout:** app-like, with a bottom tab bar instead of one long scroll. A Traveler gets **Balance**, **Expenses** and **Trip** tabs. The Conductor gets **Dashboard**, **Expenses**, **Repayments** and **Trip**, where Trip holds the roster, How to pay, Edit Trip and Preview as Traveler. A preview shows the Traveler's tabs, with the preview banner always visible. A dark header holds the cat logo, the Trip's name and dates, and who's signed in.
+- **Balance:** a ticket card. The amount is large on top, then a perforated line, then a stub with Shares, Repaid and Repayment Status.
+- **Expenses:** Category chips filter the list. With "All", the list is grouped by Category, each heading with its subtotal.
+- **Colours:** set once as theme colours in `index.css`, never written into a screen.
+
+  | Name | Colour | Used for |
+  |---|---|---|
+  | brand | `#1d1442` midnight purple | header, text, selected chips, the how-to-pay card |
+  | accent | `#e8338a` party pink | large or decorative bits only: the logo tile, the active tab's bar |
+  | accent-text | `#c8216f` deeper pink | the pink behind or as small text (status badge, active tab label) |
+  | muted | `#6f6890` | labels and secondary text |
+  | bg | `#f1eef8` | page background, behind white cards |
+  | line | `#e0daee` | dividers, the ticket's perforation |
+
+  The prototype's lighter pink and grey (`#e8338a` and `#8b84a6`) fall short of the WCAG AA contrast of 4.5:1 for small text, hence accent-text and the darker muted.
+- **Type:** system fonts only. Amounts use fixed-width (monospace) figures so columns of numbers line up.
+- **Imagery:** one picture, six tabby cats dancing at a beach party, shown as a short banner above the Balance on the Balance tab. It's cropped to the cats, shipped as a ~160 KB WebP, and purely decorative (empty `alt`). Nothing is ever written on it, and amounts never sit on any picture. It's AI-generated (Google Gemini) and credited as such in the README.
+- **The cat:** the app icon's tabby head is the header logo, on a pink tile, and appears greyed out on empty lists. The app icon and the browser's theme colour follow the palette.
+
 ## Architecture (hand-built AWS serverless)
 
 | Layer | Choice |

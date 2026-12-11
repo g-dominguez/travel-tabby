@@ -6,7 +6,8 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prototype:look": "vite --open /prototype-look.html?variant=C"
   },
   "dependencies": {
     "react": "19.3.1",

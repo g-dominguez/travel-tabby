@@ -235,11 +235,14 @@ test("'Try as Traveler' signs in as the demo Traveler", async () => {
   expect(await screen.findByText(`Signed in as ${DEMO_USERS.traveler}`)).toBeInTheDocument();
 });
 
-test("the demo stage still offers the emailed code", async () => {
+test("the demo stage offers no emailed code: the demo pool can't send one", async () => {
   fakeBackend({ demo: true });
   render(<App />);
 
-  await signIn();
+  await screen.findByRole("button", { name: "Try as Conductor" });
+
+  expect(screen.queryByLabelText("Email")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Email me a sign-in code" })).not.toBeInTheDocument();
 });
 
 test("without demo users (prod) there are no 'Try as' buttons", async () => {

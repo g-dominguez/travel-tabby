@@ -59,3 +59,42 @@ def test_any_other_cognito_failure_is_raised(cognito: Stubber):
 
     with pytest.raises(Exception, match="TooManyRequestsException"):
         accounts.account_for("theo@example.com")
+
+
+def user(username: str, email: str) -> dict:
+    """A user as ListUsers returns it. With email sign-in, the username is an ID, not the email."""
+    return {"Username": username, "Attributes": [{"Name": "sub", "Value": username}, {"Name": "email", "Value": email}]}
+
+
+def test_delete_all_except_removes_every_other_account_on_every_page(cognito: Stubber):
+    cognito.add_response(
+        "list_users",
+        {"Users": [user("id-1", "conductor@demo.example.com"), user("id-2", "stranger@example.org")], "PaginationToken": "next"},
+        expected_params={"UserPoolId": POOL},
+    )
+    cognito.add_response(
+        "list_users",
+        {"Users": [user("id-3", "Traveler@Demo.example.com"), user("id-4", "someone@example.net")]},
+        expected_params={"UserPoolId": POOL, "PaginationToken": "next"},
+    )
+    for username in ("id-2", "id-4"):
+        cognito.add_response("admin_delete_user", {}, expected_params={"UserPoolId": POOL, "Username": username})
+
+    deleted = accounts.delete_all_except({"conductor@demo.example.com", "traveler@demo.example.com"})
+
+    assert deleted == 2
+
+
+def test_delete_all_except_deletes_nothing_when_only_the_kept_accounts_are_there(cognito: Stubber):
+    cognito.add_response(
+        "list_users", {"Users": [user("id-1", "conductor@demo.example.com")]}, expected_params={"UserPoolId": POOL}
+    )
+
+    assert accounts.delete_all_except({"conductor@demo.example.com"}) == 0
+
+
+def test_delete_all_except_tolerates_an_account_already_gone(cognito: Stubber):
+    cognito.add_response("list_users", {"Users": [user("id-2", "stranger@example.org")]}, expected_params={"UserPoolId": POOL})
+    cognito.add_client_error("admin_delete_user", service_error_code="UserNotFoundException")
+
+    assert accounts.delete_all_except(set()) == 0

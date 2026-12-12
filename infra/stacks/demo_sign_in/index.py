@@ -5,8 +5,8 @@ function: Define decides what happens next, Create makes the challenge, and
 Verify checks the answer. Here there's one challenge with nothing to prove:
 it lets in the fixed demo users, and nobody else, without an email code.
 
-Deployed in the demo stage only. Anyone with an account in the demo pool
-other than the demo users (the owner trying it out, say) still needs a code.
+Deployed in the demo stage only, where it's the only way in: the demo pool
+sends no email codes (#43), so nobody but the demo users can sign in.
 """
 
 import json

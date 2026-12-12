@@ -34,6 +34,35 @@ def account_for(email: str) -> str:
         return _sub(cognito.admin_get_user(UserPoolId=pool, Username=email)["UserAttributes"])
 
 
+def delete_all_except(keep: set[str]) -> int:
+    """Delete every user in the pool whose email isn't in `keep`; return how many went.
+
+    For the demo's nightly reset only: visitors add Travelers with real emails,
+    and their accounts shouldn't outlive the night. Emails compare without case.
+    """
+    cognito = _cognito()
+    pool = os.environ["USER_POOL_ID"]
+    kept = {email.lower() for email in keep}
+    doomed = [
+        user["Username"]
+        for page in cognito.get_paginator("list_users").paginate(UserPoolId=pool)
+        for user in page["Users"]
+        if _email(user["Attributes"]) not in kept
+    ]
+    deleted = 0
+    for username in doomed:
+        try:
+            cognito.admin_delete_user(UserPoolId=pool, Username=username)
+            deleted += 1
+        except cognito.exceptions.UserNotFoundException:
+            pass  # already gone (deleted by its owner since the listing)
+    return deleted
+
+
+def _email(attributes: list[dict]) -> str:
+    return next((a["Value"].lower() for a in attributes if a["Name"] == "email"), "")
+
+
 def _sub(attributes: list[dict]) -> str:
     return next(a["Value"] for a in attributes if a["Name"] == "sub")
 

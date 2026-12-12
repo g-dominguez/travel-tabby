@@ -37,25 +37,40 @@ class Seed:
     repayments: list[store.Repayment]
 
 
+@dataclass(frozen=True)
+class Reset:
+    seed: Seed
+    accounts_deleted: int
+    """Sign-in accounts visitors made (by adding Travelers) that the reset removed."""
+
+
 def handler(event: object, context: object) -> dict:
     """Lambda entry point: run nightly by a schedule, or by hand with `make reset-demo`."""
-    seed = reset(datetime.now(UTC).date())
+    done = reset(datetime.now(UTC).date())
+    seed = done.seed
     summary = {
         "reset": "done",
         "trip": seed.trip.name,
         "travelers": len(seed.trip.travelers),
         "expenses": len(seed.expenses),
         "repayments": len(seed.repayments),
+        "accountsDeleted": done.accounts_deleted,
     }
     print(json.dumps(summary))  # one line in CloudWatch Logs per reset
     return summary
 
 
-def reset(today: date) -> Seed:
-    """Put the demo table back to the seed, wiping whatever visitors did.
+def reset(today: date) -> Reset:
+    """Put the demo table back to the seed, wiping whatever visitors did, and
+    delete every sign-in account in the demo pool but the two demo users.
+
+    A visitor signed in as the demo Conductor can add a Traveler with any real
+    email, which gives that person an account in the demo pool. The demo pool
+    can't email codes, but those accounts shouldn't outlive the night either.
 
     The seed is built and checked before anything is deleted, so a seed that
-    breaks a rule leaves the demo as it was rather than empty.
+    breaks a rule leaves the demo as it was rather than empty. Building it
+    also makes sure both demo users have an account.
 
     Only ever deployed to the demo stage; the check here is a second lock.
     """
@@ -68,7 +83,8 @@ def reset(today: date) -> Seed:
         store.add_expense(seed.trip.id, expense)
     for repayment in seed.repayments:
         store.add_repayment(seed.trip.id, repayment)
-    return seed
+    demo_users = {os.environ["DEMO_CONDUCTOR_EMAIL"], os.environ["DEMO_TRAVELER_EMAIL"]}
+    return Reset(seed=seed, accounts_deleted=accounts.delete_all_except(demo_users))
 
 
 def build(today: date) -> Seed:

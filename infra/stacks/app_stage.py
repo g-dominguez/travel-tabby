@@ -25,6 +25,7 @@ from constructs import Construct
 
 LOG_RETENTION = logs.RetentionDays.ONE_MONTH
 SENDER_VERIFIED_SRC = Path(__file__).resolve().parent / "sender_verified"
+DEMO_SIGN_IN_SRC = Path(__file__).resolve().parent / "demo_sign_in"
 REFRESH_TOKEN_VALIDITY = Duration.days(365)
 """How long a device stays signed in."""
 
@@ -42,6 +43,19 @@ class Domain:
 
 
 @dataclass(frozen=True)
+class DemoUsers:
+    """The demo stage's two fixed users, signed in by the "Try as" buttons.
+
+    Their addresses are on the demo stage's own host, so they belong to no
+    real person. The app never emails them (the buttons need no code), though
+    a code requested for one by hand goes to a host with no mailbox.
+    """
+
+    conductor: str
+    traveler: str
+
+
+@dataclass(frozen=True)
 class StageConfig:
     name: str
     """Lowercase stage name, e.g. "prod". Reported by the health check."""
@@ -49,6 +63,8 @@ class StageConfig:
     """Protect the table and user pool: keep them if the stack is deleted, block deletes, keep backups."""
     subdomain: str | None
     """This stage's part of the domain: None for the domain itself, "demo" for demo.<domain>."""
+    try_as_buttons: bool = False
+    """Deploy the demo users and the "Try as" sign-in that skips the email code (#13)."""
 
     @property
     def conductor_emails_parameter(self) -> str:
@@ -62,9 +78,23 @@ class StageConfig:
     def host(self, domain: Domain) -> str:
         return domain.name if self.subdomain is None else f"{self.subdomain}.{domain.name}"
 
+    def demo_users(self, domain: Domain) -> DemoUsers | None:
+        if not self.try_as_buttons:
+            return None
+        host = self.host(domain)
+        return DemoUsers(conductor=f"conductor@{host}", traveler=f"traveler@{host}")
+
 
 PROD = StageConfig(name="prod", keep_data=True, subdomain=None)
-DEMO = StageConfig(name="demo", keep_data=False, subdomain="demo")
+DEMO = StageConfig(name="demo", keep_data=False, subdomain="demo", try_as_buttons=True)
+
+
+def site_config(*, region: str, user_pool_id: str, client_id: str, demo_users: DemoUsers | None) -> dict:
+    """What the web app reads from /config.json. "demoUsers" is there only on a stage with "Try as" buttons."""
+    config = {"region": region, "userPoolId": user_pool_id, "userPoolClientId": client_id}
+    if demo_users:
+        config["demoUsers"] = {"conductor": demo_users.conductor, "traveler": demo_users.traveler}
+    return config
 
 
 class TravelTabbyStage(cdk.Stage):
@@ -104,7 +134,8 @@ class AppStack(Stack):
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
-        user_pool, web_client = _sign_in(self, config, domain)
+        demo_users = config.demo_users(domain)
+        user_pool, web_client = _sign_in(self, config, domain, demo_users)
 
         table = dynamodb.TableV2(
             self,
@@ -129,6 +160,16 @@ class AppStack(Stack):
             removal_policy=RemovalPolicy.RETAIN if config.keep_data else RemovalPolicy.DESTROY,
         )
 
+        conductor_emails = ssm.StringParameter.from_string_parameter_attributes(
+            self,
+            "ConductorEmails",
+            parameter_name=config.conductor_emails_parameter,
+            force_dynamic_reference=True,
+        ).string_value
+        if demo_users:
+            # The demo Conductor may create Trips like any allow-listed Conductor.
+            conductor_emails = cdk.Fn.join(",", [conductor_emails, demo_users.conductor])
+
         api_function = lambda_.Function(
             self,
             "ApiFunction",
@@ -145,12 +186,7 @@ class AppStack(Stack):
                 "USER_POOL_ID": user_pool.user_pool_id,
                 # A dynamic reference: CloudFormation reads the parameter while it
                 # deploys, so the allow-list never appears in the repo or template.
-                "CONDUCTOR_EMAILS": ssm.StringParameter.from_string_parameter_attributes(
-                    self,
-                    "ConductorEmails",
-                    parameter_name=config.conductor_emails_parameter,
-                    force_dynamic_reference=True,
-                ).string_value,
+                "CONDUCTOR_EMAILS": conductor_emails,
             },
             log_group=_log_group(self, "ApiFunctionLogs"),
         )
@@ -226,11 +262,12 @@ class AppStack(Stack):
                 # What the web app needs to talk to Cognito, filled in at deploy time.
                 s3deploy.Source.json_data(
                     "config.json",
-                    {
-                        "region": self.region,
-                        "userPoolId": user_pool.user_pool_id,
-                        "userPoolClientId": web_client.user_pool_client_id,
-                    },
+                    site_config(
+                        region=self.region,
+                        user_pool_id=user_pool.user_pool_id,
+                        client_id=web_client.user_pool_client_id,
+                        demo_users=demo_users,
+                    ),
                 ),
             ],
             destination_bucket=site_bucket,
@@ -244,12 +281,16 @@ class AppStack(Stack):
         cdk.CfnOutput(self, "UserPoolId", value=user_pool.user_pool_id)
 
 
-def _sign_in(scope: Construct, config: StageConfig, domain: Domain) -> tuple[cognito.UserPool, cognito.UserPoolClient]:
+def _sign_in(
+    scope: Construct, config: StageConfig, domain: Domain, demo_users: DemoUsers | None
+) -> tuple[cognito.UserPool, cognito.UserPoolClient]:
     """Invite-only, passwordless sign-in: a one-time code by email.
 
     Email codes need Cognito's Essentials feature plan and an SES identity to
     send from (see docs/adr/0004). The identity is this stage's host, verified
     with DKIM records in the hosted zone.
+
+    With demo users, the pool also lets them, and only them, in without a code.
     """
     host = config.host(domain)
     zone = route53.PublicHostedZone.from_public_hosted_zone_attributes(
@@ -308,7 +349,9 @@ def _sign_in(scope: Construct, config: StageConfig, domain: Domain) -> tuple[cog
     web_client = user_pool.add_client(
         "WebClient",
         generate_secret=False,  # a browser can't keep a secret
-        auth_flows=cognito.AuthFlow(user=True),  # choice-based sign-in (USER_AUTH); refresh is always allowed
+        # Choice-based sign-in (USER_AUTH); refresh is always allowed. Custom
+        # sign-in (CUSTOM_AUTH) is the demo's "Try as": without it, Cognito refuses that flow.
+        auth_flows=cognito.AuthFlow(user=True, custom=demo_users is not None),
         disable_o_auth=True,  # the app has its own sign-in screens, not Cognito's hosted pages
         prevent_user_existence_errors=True,
         refresh_token_validity=REFRESH_TOKEN_VALIDITY,
@@ -318,7 +361,49 @@ def _sign_in(scope: Construct, config: StageConfig, domain: Domain) -> tuple[cog
         # People can read their profile but not change it, email included.
         write_attributes=cognito.ClientAttributes().with_standard_attributes(fullname=True),
     )
+    if demo_users:
+        _demo_sign_in(scope, user_pool, demo_users)
     return user_pool, web_client
+
+
+def _demo_sign_in(scope: Construct, user_pool: cognito.UserPool, demo_users: DemoUsers) -> None:
+    """The demo users, and the custom sign-in steps that let only them in without a code.
+
+    Everything here is named DemoSignIn*, so a test can tell it apart from
+    what every stage has.
+    """
+    for role, email in (("Conductor", demo_users.conductor), ("Traveler", demo_users.traveler)):
+        # Like a Traveler the Conductor adds (api/.../accounts.py): no password,
+        # no invite email, the email already verified.
+        cognito.CfnUserPoolUser(
+            scope,
+            f"DemoSignIn{role}",
+            user_pool_id=user_pool.user_pool_id,
+            username=email,
+            message_action="SUPPRESS",
+            user_attributes=[
+                cognito.CfnUserPoolUser.AttributeTypeProperty(name="email", value=email),
+                cognito.CfnUserPoolUser.AttributeTypeProperty(name="email_verified", value="true"),
+            ],
+        )
+
+    steps = lambda_.Function(
+        scope,
+        "DemoSignInSteps",
+        runtime=lambda_.Runtime.PYTHON_3_13,
+        architecture=lambda_.Architecture.ARM_64,
+        handler="index.handler",
+        code=lambda_.Code.from_asset(str(DEMO_SIGN_IN_SRC), exclude=["**/__pycache__"]),
+        timeout=Duration.seconds(5),
+        environment={"DEMO_EMAILS": f"{demo_users.conductor},{demo_users.traveler}"},
+        log_group=_log_group(scope, "DemoSignInStepsLogs"),
+    )
+    for operation in (
+        cognito.UserPoolOperation.DEFINE_AUTH_CHALLENGE,
+        cognito.UserPoolOperation.CREATE_AUTH_CHALLENGE,
+        cognito.UserPoolOperation.VERIFY_AUTH_CHALLENGE_RESPONSE,
+    ):
+        user_pool.add_trigger(operation, steps)
 
 
 def _log_group(scope: Construct, construct_id: str) -> logs.LogGroup:

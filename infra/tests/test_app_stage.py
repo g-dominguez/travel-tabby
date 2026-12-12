@@ -4,7 +4,7 @@ import aws_cdk as cdk
 import pytest
 from aws_cdk.assertions import Match, Template
 
-from stacks.app_stage import DEMO, PROD, AppStack, Domain, StageConfig
+from stacks.app_stage import DEMO, PROD, AppStack, DemoUsers, Domain, StageConfig, site_config
 
 API_SRC = Path(__file__).resolve().parents[2] / "api" / "src"
 DOMAIN = Domain(name="example.com", hosted_zone_id="Z0TEST")
@@ -42,11 +42,24 @@ def demo(web_dist) -> Template:
     return synth(DEMO, web_dist)
 
 
-def test_prod_and_demo_have_the_same_resources(prod: Template, demo: Template):
+def test_demo_has_prods_resources_plus_only_its_demo_sign_in(prod: Template, demo: Template):
     def shape(template: Template) -> set[tuple[str, str]]:
         return {(logical_id, r["Type"]) for logical_id, r in template.to_json()["Resources"].items()}
 
-    assert shape(prod) == shape(demo)
+    def is_demo_sign_in(logical_id: str) -> bool:
+        if logical_id.startswith("DemoSignIn"):
+            return True
+        # The permissions that let Cognito run the demo sign-in steps.
+        resource = resources[logical_id]
+        return resource["Type"] == "AWS::Lambda::Permission" and str(
+            resource["Properties"]["FunctionName"]
+        ).startswith("{'Fn::GetAtt': ['DemoSignIn")
+
+    resources = demo.to_json()["Resources"]
+    extra = shape(demo) - shape(prod)
+    assert shape(prod) <= shape(demo)
+    assert extra, "expected the demo sign-in resources"
+    assert all(is_demo_sign_in(logical_id) for logical_id, _ in extra), extra
 
 
 def test_table_uses_pk_and_sk_keys(prod: Template):
@@ -99,8 +112,9 @@ def test_api_function_runs_the_python_handler_with_table_and_stage(prod: Templat
     )
 
 
-def test_every_function_logs_to_a_group_with_limited_retention(prod: Template):
-    resources = prod.to_json()["Resources"]
+@pytest.mark.parametrize("stage", ["prod", "demo"])
+def test_every_function_logs_to_a_group_with_limited_retention(stage: str, request):
+    resources = request.getfixturevalue(stage).to_json()["Resources"]
     functions = {i: r for i, r in resources.items() if r["Type"] == "AWS::Lambda::Function"}
     log_groups = {i: r for i, r in resources.items() if r["Type"] == "AWS::Logs::LogGroup"}
 
@@ -221,18 +235,28 @@ def test_api_routes_need_a_token_except_health(prod: Template):
     prod.has_resource_properties("AWS::ApiGatewayV2::Route", {"RouteKey": "GET /api/health", "AuthorizationType": "NONE"})
 
 
-def test_conductor_allow_list_comes_from_ssm_not_the_repo(prod: Template, demo: Template):
-    for template, stage in ((prod, "prod"), (demo, "demo")):
-        template.has_resource_properties(
-            "AWS::Lambda::Function",
-            {
-                "Environment": {
-                    "Variables": Match.object_like(
-                        {"CONDUCTOR_EMAILS": f"{{{{resolve:ssm:/travel-tabby/{stage}/conductor-emails}}}}"}
-                    )
-                }
-            },
-        )
+def test_conductor_allow_list_comes_from_ssm_not_the_repo(prod: Template):
+    prod.has_resource_properties(
+        "AWS::Lambda::Function",
+        {
+            "Environment": {
+                "Variables": Match.object_like({"CONDUCTOR_EMAILS": "{{resolve:ssm:/travel-tabby/prod/conductor-emails}}"})
+            }
+        },
+    )
+
+
+def test_demo_allow_list_is_ssms_plus_the_demo_conductor(demo: Template):
+    demo.has_resource_properties(
+        "AWS::Lambda::Function",
+        {
+            "Environment": {
+                "Variables": Match.object_like(
+                    {"CONDUCTOR_EMAILS": "{{resolve:ssm:/travel-tabby/demo/conductor-emails}},conductor@demo.example.com"}
+                )
+            }
+        },
+    )
 
 
 def test_each_stage_sends_codes_from_its_own_verified_host(prod: Template, demo: Template):
@@ -319,6 +343,79 @@ def test_api_function_knows_its_user_pool(prod: Template):
         "AWS::Lambda::Function",
         {"Handler": "travel_tabby_api.handler.handler", "Environment": {"Variables": {"USER_POOL_ID": {"Ref": pool_id}}}},
     )
+
+
+# Demo sign-in ("Try as" buttons): demo stage only.
+
+DEMO_USERS = DemoUsers(conductor="conductor@demo.example.com", traveler="traveler@demo.example.com")
+
+
+def test_only_demo_has_demo_users():
+    assert PROD.demo_users(DOMAIN) is None
+    assert DEMO.demo_users(DOMAIN) == DEMO_USERS
+
+
+def test_demo_users_exist_with_verified_emails_and_no_invite(demo: Template):
+    for email in (DEMO_USERS.conductor, DEMO_USERS.traveler):
+        demo.has_resource_properties(
+            "AWS::Cognito::UserPoolUser",
+            {
+                "Username": email,
+                "MessageAction": "SUPPRESS",
+                "UserAttributes": [{"Name": "email", "Value": email}, {"Name": "email_verified", "Value": "true"}],
+            },
+        )
+
+
+def test_demo_pool_runs_the_demo_sign_in_steps_for_the_demo_users_only(demo: Template):
+    functions = demo.find_resources(
+        "AWS::Lambda::Function",
+        {"Properties": {"Handler": "index.handler", "Environment": {"Variables": {"DEMO_EMAILS": Match.any_value()}}}},
+    )
+    ((function_id, function),) = functions.items()
+    assert function["Properties"]["Environment"]["Variables"]["DEMO_EMAILS"] == (
+        "conductor@demo.example.com,traveler@demo.example.com"
+    )
+    arn = {"Fn::GetAtt": [function_id, "Arn"]}
+    demo.has_resource_properties(
+        "AWS::Cognito::UserPool",
+        {
+            "LambdaConfig": {
+                "DefineAuthChallenge": arn,
+                "CreateAuthChallenge": arn,
+                "VerifyAuthChallengeResponse": arn,
+            }
+        },
+    )
+
+
+def test_demo_web_client_also_allows_the_custom_sign_in(demo: Template):
+    demo.has_resource_properties(
+        "AWS::Cognito::UserPoolClient",
+        {"ExplicitAuthFlows": ["ALLOW_CUSTOM_AUTH", "ALLOW_USER_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]},
+    )
+
+
+def test_prod_neither_deploys_nor_accepts_the_demo_sign_in(prod: Template):
+    resources = prod.to_json()["Resources"]
+    (pool,) = prod.find_resources("AWS::Cognito::UserPool").values()
+    (client,) = prod.find_resources("AWS::Cognito::UserPoolClient").values()
+
+    assert "LambdaConfig" not in pool["Properties"]  # no custom sign-in steps to run
+    assert "ALLOW_CUSTOM_AUTH" not in client["Properties"]["ExplicitAuthFlows"]  # and Cognito refuses the flow
+    assert not prod.find_resources("AWS::Cognito::UserPoolUser")
+    assert not [i for i in resources if i.startswith("DemoSignIn")]
+    assert "DEMO_EMAILS" not in str(resources)
+
+
+def test_site_config_lists_the_demo_users_only_when_there_are_some():
+    base = {"region": "us-east-1", "userPoolId": "pool", "userPoolClientId": "client"}
+
+    assert site_config(region="us-east-1", user_pool_id="pool", client_id="client", demo_users=None) == base
+    assert site_config(region="us-east-1", user_pool_id="pool", client_id="client", demo_users=DEMO_USERS) == {
+        **base,
+        "demoUsers": {"conductor": "conductor@demo.example.com", "traveler": "traveler@demo.example.com"},
+    }
 
 
 def _list(value) -> list:

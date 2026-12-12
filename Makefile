@@ -5,7 +5,7 @@ DYNAMODB_IMAGE := amazon/dynamodb-local:3.3.2
 DYNAMODB_CONTAINER := travel-tabby-dynamodb
 CDK := cd infra && npx cdk
 
-.PHONY: install test test-api test-infra test-web dynamodb dynamodb-stop build-web synth deploy
+.PHONY: install test test-api test-infra test-web dynamodb dynamodb-stop build-web synth deploy reset-demo
 
 ## Install Python (uv) and JavaScript (npm) dependencies from the lock files.
 install:
@@ -46,3 +46,11 @@ synth: build-web
 ## Deploy both stages. CI runs this on pushes to main.
 deploy: build-web
 	$(CDK) deploy "Prod/*" "Demo/*" --require-approval never
+
+## Reset the deployed demo to its seed data now, instead of waiting for the nightly run.
+## Needs AWS credentials for the account. Prints the reset's one-line summary.
+DEMO_RESET_FUNCTION = aws cloudformation describe-stacks --region us-east-1 --stack-name Demo-TravelTabby \
+	--query "Stacks[0].Outputs[?OutputKey=='DemoResetFunctionName'].OutputValue" --output text
+reset-demo:
+	aws lambda invoke --region us-east-1 --cli-read-timeout 90 \
+		--function-name "$(shell $(DEMO_RESET_FUNCTION))" /dev/stdout

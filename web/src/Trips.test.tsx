@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { openTab } from "./testing";
@@ -310,16 +310,37 @@ test("the Conductor renames a Traveler", async () => {
   });
 });
 
-test("the Conductor deactivates and reactivates a Traveler", async () => {
+test("the Conductor deactivates a Traveler once they confirm, and reactivates them without asking", async () => {
   const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Theo" }])] });
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
   render(<App />);
   await openTab("Trip");
   fireEvent.click(await screen.findByRole("button", { name: "Deactivate Theo" }));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(confirm.mock.calls[0]).toEqual([
+    "Deactivate Theo? They keep their Shares and can still sign in, but can't be added to new Expenses. You can reactivate them later.",
+  ]);
 
   fireEvent.click(await screen.findByRole("button", { name: "Reactivate Theo" }));
 
   expect(await screen.findByRole("button", { name: "Deactivate Theo" })).toBeInTheDocument();
+  expect(confirm).toHaveBeenCalledOnce(); // reactivating didn't ask
   expect(sent.filter((c) => c.method === "PATCH").map((c) => c.body)).toEqual([{ active: false }, { active: true }]);
+});
+
+test("cancelling a deactivation keeps the Traveler active and sends nothing", async () => {
+  const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Theo" }])] });
+  vi.stubGlobal("confirm", vi.fn(() => false));
+  render(<App />);
+  await openTab("Trip");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Deactivate Theo" }));
+  // Give a request, had one been started, time to go out and come back.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+  expect(screen.getByRole("button", { name: "Deactivate Theo" })).toBeInTheDocument();
+  expect(sent.some((c) => c.method === "PATCH")).toBe(false);
 });
 
 test("a Traveler sees only names, and no way to change the roster", async () => {

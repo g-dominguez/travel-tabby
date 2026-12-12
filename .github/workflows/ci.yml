@@ -53,6 +53,11 @@ jobs:
       # Smoke tests (#15): a real browser signs in to the demo just deployed and uses it.
       # A failure fails the workflow. The deploy role can't read stacks itself, so the
       # demo's address comes from the outputs file `make deploy` wrote.
+      # The runner image ships with Microsoft's apt repository, which the browser's
+      # system packages don't need; when it fails (a 403 on 2026-12-12), apt-get
+      # update fails and so does the install. Drop it so only Ubuntu's mirrors are used.
+      - name: Remove the Microsoft apt repository
+        run: grep -l packages.microsoft.com /etc/apt/sources.list.d/* | xargs -r sudo rm -f
       - run: npx --workspace web playwright install --with-deps chromium
       - name: Smoke tests against the demo
         run: |

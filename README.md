@@ -1,22 +1,77 @@
 # Travel Tabby 🐱🧳
 
-A small web app for tracking shared group-trip expenses. The trip organizer (the **Conductor**) fronts the costs and logs each expense and its split; each member signs in to see what they owe, what they've paid, and what's left.
+A phone-first web app for the person who books a group trip on their own card and then has to track who owes what.
 
-**Status:** early build. See [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) for the design.
+**[Try the demo →](https://demo.travel-tabby.com)** Tap "Try as Conductor" or "Try as Traveler". You don't need an account or an email, and the demo resets every night.
 
-**Stack:** React + Tailwind (TypeScript) · S3 + CloudFront · Cognito · API Gateway + Lambda (Python) · DynamoDB · AWS CDK (Python) · GitHub Actions
+<p>
+  <img src="docs/screenshots/conductor-dashboard.png" width="200" alt="The Conductor's dashboard: what's outstanding, and each Traveler's Shares, Repayments, Balance and status">
+  <img src="docs/screenshots/conductor-expenses.png" width="200" alt="The Conductor's Expenses: every booking, with every Traveler's Share">
+  <img src="docs/screenshots/traveler-balance.png" width="200" alt="A Traveler's Balance: what they owe, what they've repaid, and how to pay">
+  <img src="docs/screenshots/traveler-expenses.png" width="200" alt="A Traveler's Expenses: only the bookings they're in, with only their own Share">
+</p>
 
-## Layout
+*Left to right: the Conductor's dashboard and Expenses, then a Traveler's Balance and Expenses. The Traveler sees only the bookings they're part of, and only their own Share of each.*
 
+## The problem
+
+The **Conductor** of a group trip books the lodging, flights and trains ahead of time, then has to track what each **Traveler** owes and has paid back. This used to live in two linked Google Sheets: a private master tracker and a sheet the group could see. Keeping them in sync was manual. Even splits drifted by a cent or two, totals and per-person rows disagreed, and bookings that belonged to one person had to be hidden from the shared sheet by hand.
+
+Travel Tabby replaces both. The Conductor logs each **Expense** and how it's split into **Shares**, and records **Repayments** as people pay back by Venmo, Zelle or cash. The app never moves money. Each Traveler signs in with a one-time email code and sees only their own **Balance**. Terms in bold are defined in the [glossary](GLOSSARY.md).
+
+## Features
+
+- **Trips** with their own Travelers, Expenses and Repayments. One person can be on many Trips with one login.
+- **Exact splits.** An even split of $1,000.00 six ways gives each Traveler $166.66 and the Conductor $166.70, so the Shares always add up to the total. Custom amounts are checked against the total too.
+- **Balances that can't drift.** Balances and Repayment Status (Unpaid, Partially paid, Paid, Credit) are calculated from the Shares and Repayments every time, never stored.
+- **Private by design.** A Traveler never sees anyone else's Shares, Repayments or Balance, Expenses they aren't part of, or the Conductor's private notes.
+- **Preview as Traveler.** The Conductor can see the app exactly as any Traveler will before inviting them, read-only.
+- **Invite-only, passwordless sign-in.** The Conductor adds Travelers by email, and Travelers sign in with an emailed code. A device stays signed in for a year.
+- **Installable** on a phone's home screen.
+- **A public demo** that's completely separate from the real app, with made-up data that resets nightly.
+
+## Architecture
+
+Serverless on AWS, defined in code with the AWS CDK and deployed as two identical stages, **prod** and **demo**, that differ only in configuration.
+
+```mermaid
+flowchart LR
+    Browser["Phone or browser<br/>(React app)"] -->|"sign in: email code"| Cognito["Amazon Cognito<br/>user pool"]
+    Cognito -.->|codes sent via| SES["Amazon SES"]
+    Browser -->|"https://travel-tabby.com"| CF["Amazon CloudFront<br/>(Route 53 + ACM certificate)"]
+    CF -->|"/ (the app)"| S3["Amazon S3<br/>(private bucket)"]
+    CF -->|"/api/*"| APIGW["API Gateway<br/>checks the sign-in token"]
+    APIGW --> Lambda["AWS Lambda<br/>(Python API)"]
+    Lambda --> DDB["Amazon DynamoDB<br/>(one table)"]
 ```
-api/     Lambda handlers (Python)
-infra/   AWS CDK app: prod and demo stages, GitHub deploy role
-web/     React frontend (Vite + Tailwind)
-```
 
-## Development
+- **One address for the site and the API.** CloudFront sends `/api/*` to API Gateway and everything else to S3, so the browser never makes cross-origin requests (no CORS) and the app needs no API URL baked in.
+- **Two checks on every request.** API Gateway verifies each request's Cognito sign-in token before any code runs. The API then decides what that person may see, from the identity in the token.
+- **The demo is a separate copy** with its own user pool, table and subdomain (`demo.travel-tabby.com`), so a visitor can never reach real data.
 
-Needs [uv](https://docs.astral.sh/uv/), Node.js, and Docker (for example [Colima](https://github.com/abiosoft/colima): `colima start`).
+**Stack:** React 19, Vite and Tailwind (TypeScript) · Python 3.13 on Lambda · DynamoDB · Cognito with SES · API Gateway (HTTP API) · S3 and CloudFront · Route 53 and ACM · AWS CDK (Python) · GitHub Actions · Vitest, pytest and Playwright
+
+## Design highlights
+
+- **Privacy enforced by the API, not hidden in the UI.** Every request goes through an access module that works out who's asking and as whom. A Traveler's view of an Expense is a separate response shape, with every field listed by hand, and it has no field for other people's Shares or the private note. Leaking them would mean adding a field, not forgetting to hide one. Asking about a Trip you're not on returns "not found", so the API doesn't even reveal that the Trip exists.
+- **Preview uses the real rules.** "Preview as Traveler" runs the same code path as that Traveler's own requests, with every write refused, so what the Conductor previews is what the Traveler gets.
+- **Money in whole cents.** All money logic lives in one pure module (`api/src/travel_tabby_api/money.py`) and works in integer cents, so there's no floating-point rounding. Each Trip has one currency ([ADR 0001](docs/adr/0001-one-currency-per-trip.md)).
+- **One DynamoDB table.** A Trip with everything in it is one query. An email index finds a person's Trips and recognizes someone added to a second Trip ([ADR 0005](docs/adr/0005-travelers-found-by-verified-email-single-table.md)). An Expense stores its Shares inside it, so the two are always saved together.
+- **No stored AWS keys.** GitHub Actions deploys through OpenID Connect: each run gets short-lived credentials for a role that only trusts runs on `main` of this repository.
+- **Cheap to run.** Everything is pay-per-use, with log retention limits and a budget alert. It costs about $0.50 a month, for the DNS hosted zone.
+
+## Testing
+
+- **API:** the handlers run in-process against DynamoDB Local, with each request carrying already-verified sign-in claims, which is exactly what the code receives in production. The tests cover the money rules and every access rule, for example that a Traveler can't read another Traveler's Balance or an Expense they're not in. Money, access and privacy rules were built test-first.
+- **Infrastructure:** CDK assertion tests check the synthesized templates. For example, the prod table is protected and backed up, API routes need a token, the demo is prod plus only its demo extras, and browsers cache files correctly.
+- **Frontend:** Vitest and Testing Library tests drive the React app through a fake API, the way a person would use it.
+- **Smoke tests:** after every deploy, Playwright signs in to the live demo on a phone-sized screen. The Conductor adds an Expense and a Repayment, and the Traveler checks that their Balance moved by exactly that much.
+
+Every push runs the tests. Every push to `main` also deploys both stages and then runs the smoke tests.
+
+## Running it locally
+
+You need [uv](https://docs.astral.sh/uv/), Node.js, and Docker (for example [Colima](https://github.com/abiosoft/colima): `colima start`).
 
 ```sh
 make install   # Python and npm dependencies
@@ -24,38 +79,25 @@ make test      # all tests; starts DynamoDB Local in Docker for the API tests
 make synth     # build the frontend and synthesize the CloudFormation templates
 ```
 
-Pushes to `main` deploy both stages from GitHub Actions, then run the smoke tests.
-
-**Smoke tests.** A few [Playwright](https://playwright.dev/) tests (`web/e2e/`) drive the deployed demo in a real browser on a phone-sized screen: the demo Conductor adds Expenses and records a Repayment, then the demo Traveler checks their Balance and Expenses. They sign in with the "Try as" buttons, name everything they add "Smoke test …" and delete it afterwards, so they're safe to run any time. To run them yourself (AWS credentials let it look up the demo's address; or set `DEMO_URL`):
-
-```sh
-npx --workspace web playwright install chromium   # once
-make smoke
+```
+api/     the API: Lambda handlers, money and access rules (Python)
+infra/   the AWS CDK app: prod and demo stages, GitHub deploy role (Python)
+web/     the React app (TypeScript, Vite, Tailwind), plus the Playwright smoke tests
+docs/    design decisions (adr/), operations, screenshots
 ```
 
-## Sign-in setup
+Deploying your own copy, sign-in setup, and looking after the demo: see [docs/operations.md](docs/operations.md).
 
-Sign-in is invite-only: a one-time code by email ([ADR 0004](docs/adr/0004-cognito-essentials-and-ses-for-email-codes.md)). Two things live outside the repo.
+## Design docs
 
-**Conductor allow-list.** Each stage reads who may create Trips from SSM Parameter Store at deploy time, so no email address is committed. Set it once per stage before the first deploy (comma-separate several):
-
-```sh
-aws ssm put-parameter --region us-east-1 --type String --name /travel-tabby/prod/conductor-emails --value 'you@example.com'
-```
-
-Changing it later takes effect on the next deploy.
-
-**People.** Travelers get their sign-in account when the Conductor adds them to a Trip in the app: no password, and no invite email. Only the Conductor themselves needs one made by hand, once per stage, before they can sign in and create the first Trip (the stage's `UserPoolId` is a stack output). It's the same call the app makes:
-
-```sh
-aws cognito-idp admin-create-user --region us-east-1 --user-pool-id <UserPoolId> \
-  --username friend@example.com --message-action SUPPRESS \
-  --user-attributes Name=email,Value=friend@example.com Name=email_verified,Value=true
-```
-
-**Demo sign-in.** The demo stage also has two made-up users, `conductor@demo.<domain>` and `traveler@demo.<domain>`, created by the deploy. Its sign-in screen has "Try as Conductor" and "Try as Traveler" buttons that sign in as them without an email code, through Cognito's custom sign-in (`infra/stacks/demo_sign_in/`). They're the only way in: a visitor can add any real email as a Traveler, so the demo pool doesn't allow email codes at all, and its sign-in screen doesn't offer one. The demo Conductor is added to the demo allow-list automatically. Prod has none of this: no demo users, no buttons, and its Cognito app client refuses the custom sign-in flow.
-
-**Demo data.** The demo is filled with a made-up Trip (`api/src/travel_tabby_api/demo_seed.py`) that goes through the API's own checks. Every night at 3 a.m. Pacific, a scheduled function wipes the demo table, recreates either demo user if a visitor deleted it, writes the seed again, and deletes every other account in the demo's user pool (the ones visitors made by adding Travelers). To reset it now, after a first deploy for example, run `make reset-demo` with AWS credentials. The reset refuses to run on any stage but demo, and prod doesn't deploy it.
+- [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md): the agreed v1 design, with roles, money rules and scope.
+- [GLOSSARY.md](GLOSSARY.md): the domain language (Conductor, Traveler, Share, Balance and so on), used the same way in the code, UI and docs.
+- Architecture decision records:
+  1. [One currency per Trip](docs/adr/0001-one-currency-per-trip.md)
+  2. [Pre-trip scope: the Conductor fronts every Expense](docs/adr/0002-pre-trip-scope-conductor-fronts-everything.md)
+  3. [Python for the API and infrastructure, TypeScript only for the frontend](docs/adr/0003-python-backend-and-infra-typescript-frontend.md)
+  4. [Email sign-in codes: Cognito Essentials, sent through our own SES domain](docs/adr/0004-cognito-essentials-and-ses-for-email-codes.md)
+  5. [Travelers are found by verified email, in one table with an email index](docs/adr/0005-travelers-found-by-verified-email-single-table.md)
 
 ## Credits
 

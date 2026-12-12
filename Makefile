@@ -5,7 +5,7 @@ DYNAMODB_IMAGE := amazon/dynamodb-local:3.3.2
 DYNAMODB_CONTAINER := travel-tabby-dynamodb
 CDK := cd infra && npx cdk
 
-.PHONY: install test test-api test-infra test-web dynamodb dynamodb-stop build-web synth deploy reset-demo smoke
+.PHONY: install test test-api test-infra test-web dynamodb dynamodb-stop build-web synth deploy reset-demo smoke screenshots
 
 ## Install Python (uv) and JavaScript (npm) dependencies from the lock files.
 install:
@@ -63,3 +63,8 @@ DEMO_SITE_URL = aws cloudformation describe-stacks --region us-east-1 --stack-na
 	--query "Stacks[0].Outputs[?OutputKey=='SiteUrl'].OutputValue" --output text
 smoke:
 	DEMO_URL="$${DEMO_URL:-$$($(DEMO_SITE_URL))}" npm run smoke --workspace web
+
+## Retake the README's screenshots (docs/screenshots/) from the deployed demo. Read-only.
+## Run `make reset-demo` first so they show the seed data, not what visitors added.
+screenshots:
+	cd web && DEMO_URL="$${DEMO_URL:-$$($(DEMO_SITE_URL))}" node scripts/readme-screenshots.mjs

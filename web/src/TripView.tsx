@@ -22,6 +22,8 @@ type TripViewProps = {
   tripId: string;
   onSignedOut: () => void;
   onChanged: (trip: Trip) => void;
+  /** Told when a preview starts or ends (and that it ended, if this Trip is closed mid-preview). */
+  onPreviewing: (previewing: boolean) => void;
   /** Switching Trips and starting a new one, from Home. */
   tripControls: ReactNode;
 };
@@ -34,6 +36,11 @@ type TripViewProps = {
  */
 export function TripView(props: TripViewProps) {
   const [preview, setPreview] = useState<Preview | null>(null);
+  const { onPreviewing } = props;
+  useEffect(() => {
+    onPreviewing(preview !== null);
+    return () => onPreviewing(false);
+  }, [preview, onPreviewing]);
   // Everything in the Trip asks the API through this: during a preview, as the previewed Traveler.
   const viewAuth = useMemo(
     () => (preview ? previewing(props.auth, preview.travelerId) : props.auth),

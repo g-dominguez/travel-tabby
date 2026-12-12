@@ -32,9 +32,11 @@ export function Shell({
           {email && (
             <div className="mt-3 flex items-center gap-3 text-xs text-white/70">
               <p className="min-w-0 flex-1 truncate">Signed in as {email}</p>
-              <button type="button" onClick={onSignOut} className="shrink-0 rounded-full bg-white/10 px-3 py-1 text-white">
-                Sign out
-              </button>
+              {onSignOut && (
+                <button type="button" onClick={onSignOut} className="shrink-0 rounded-full bg-white/10 px-3 py-1 text-white">
+                  Sign out
+                </button>
+              )}
             </div>
           )}
         </div>

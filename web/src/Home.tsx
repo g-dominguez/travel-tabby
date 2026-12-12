@@ -18,6 +18,8 @@ type State =
 /** The signed-in home: opens on the most recent Trip, with a switcher only when there's more than one. */
 export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => void }) {
   const [state, setState] = useState<State>({ kind: "loading" });
+  // While the Conductor previews as a Traveler, the header offers no Sign out: Exit preview is the only control there.
+  const [previewing, setPreviewing] = useState(false);
 
   useEffect(() => {
     Promise.all([apiGet<Me>(auth, "/api/me"), apiGet<{ trips: TripSummary[] }>(auth, "/api/trips")])
@@ -40,6 +42,8 @@ export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => voi
   );
 
   async function signOut() {
+    // Signing back in takes a new code from email, so a stray tap mustn't be enough (#47).
+    if (!window.confirm("Sign out of Travel Tabby? You'll need a new code from your email to sign back in.")) return;
     await auth.signOut();
     onSignedOut();
   }
@@ -105,7 +109,7 @@ export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => voi
       title={open?.name ?? "Travel Tabby"}
       subtitle={open && dateRange(open.startDate, open.endDate)}
       email={state.me.email}
-      onSignOut={signOut}
+      onSignOut={previewing ? undefined : signOut}
     >
       {state.creating ? (
         <Content>
@@ -119,6 +123,7 @@ export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => voi
           tripId={open.id}
           onSignedOut={onSignedOut}
           onChanged={onTripChanged}
+          onPreviewing={setPreviewing}
           tripControls={tripControls}
         />
       ) : (

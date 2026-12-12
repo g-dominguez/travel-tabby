@@ -1,11 +1,14 @@
 node_modules/
 dist/
 cdk.out/
+cdk-outputs.json
 .env*
 !.env.example
 .DS_Store
 *.log
 coverage/
+test-results/
+playwright-report/
 .venv/
 __pycache__/
 .pytest_cache/

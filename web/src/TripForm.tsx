@@ -1,9 +1,9 @@
 import { type FormEvent, useState } from "react";
 import { Refused } from "./api";
 import type { Trip } from "./trips";
+import { card, fieldLabel, hint, input, primaryButton, Problem, textButton } from "./ui";
 
-const input = "mt-1 w-full rounded border border-line bg-white px-3 py-2";
-const label = "mt-4 block text-sm font-medium";
+const label = `mt-4 ${fieldLabel}`;
 
 export type TripFields = {
   name: string;
@@ -57,8 +57,8 @@ export function TripForm({
   }
 
   return (
-    <form onSubmit={submit} className="mt-6">
-      <h2 className="text-lg font-semibold">{creating ? "New Trip" : "Edit Trip"}</h2>
+    <form onSubmit={submit} className={card}>
+      <h2 className="text-lg font-bold">{creating ? "New Trip" : "Edit Trip"}</h2>
       <label className={label}>
         Trip name
         <input name="name" defaultValue={trip?.name} maxLength={100} className={input} />
@@ -85,7 +85,7 @@ export function TripForm({
               className={`${input} uppercase`}
             />
           </label>
-          <p id="currency-hint" className="mt-1 text-xs text-muted">
+          <p id="currency-hint" className={hint}>
             Every amount on this Trip is in this currency. It can't be changed later.
           </p>
         </>
@@ -106,28 +106,22 @@ export function TripForm({
               className={input}
             />
           </label>
-          <p id="conductor-name-hint" className="mt-1 text-xs text-muted">
+          <p id="conductor-name-hint" className={hint}>
             As Travelers will see it.
           </p>
         </>
       )}
-      {problem && (
-        <p role="alert" className="mt-3 text-sm text-red-700">
-          {problem}
-        </p>
-      )}
-      <button
-        type="submit"
-        disabled={busy}
-        className="mt-4 w-full rounded bg-brand px-3 py-2 font-medium text-white disabled:opacity-60"
-      >
-        {creating ? "Create Trip" : "Save"}
-      </button>
-      {onCancel && (
-        <button type="button" onClick={onCancel} className="mt-3 text-sm underline">
-          Cancel
+      {problem && <Problem>{problem}</Problem>}
+      <div className="mt-5 flex items-center gap-2">
+        <button type="submit" disabled={busy} className={`flex-1 ${primaryButton}`}>
+          {creating ? "Create Trip" : "Save"}
         </button>
-      )}
+        {onCancel && (
+          <button type="button" onClick={onCancel} className={textButton}>
+            Cancel
+          </button>
+        )}
+      </div>
     </form>
   );
 }

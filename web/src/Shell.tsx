@@ -2,8 +2,8 @@ import { type ReactNode, useState } from "react";
 import { Logo } from "./Cat";
 
 /**
- * The signed-in page: a dark header with the cat logo, the open Trip's name and dates (or the
- * app's name), and who's signed in, over the page's content.
+ * Every page: a dark header with the cat logo, the open Trip's name and dates (or the app's
+ * name) and, once someone's signed in, who it is, over the page's content.
  */
 export function Shell({
   title,
@@ -14,8 +14,8 @@ export function Shell({
 }: {
   title: string;
   subtitle?: string;
-  email: string;
-  onSignOut: () => void;
+  email?: string;
+  onSignOut?: () => void;
   children: ReactNode;
 }) {
   return (
@@ -29,12 +29,14 @@ export function Shell({
               {subtitle && <p className="text-xs text-white/70">{subtitle}</p>}
             </div>
           </div>
-          <div className="mt-3 flex items-center gap-3 text-xs text-white/70">
-            <p className="min-w-0 flex-1 truncate">Signed in as {email}</p>
-            <button type="button" onClick={onSignOut} className="shrink-0 rounded-full bg-white/10 px-3 py-1 text-white">
-              Sign out
-            </button>
-          </div>
+          {email && (
+            <div className="mt-3 flex items-center gap-3 text-xs text-white/70">
+              <p className="min-w-0 flex-1 truncate">Signed in as {email}</p>
+              <button type="button" onClick={onSignOut} className="shrink-0 rounded-full bg-white/10 px-3 py-1 text-white">
+                Sign out
+              </button>
+            </div>
+          )}
         </div>
       </header>
       {children}
@@ -46,9 +48,6 @@ export function Shell({
 export function Content({ children }: { children: ReactNode }) {
   return <main className="mx-auto max-w-md px-5 pb-28 pt-5">{children}</main>;
 }
-
-/** Small capitals over a figure or a card: "SHARES", "TRAVELERS". */
-export const label = "text-[11px] font-bold uppercase tracking-[0.18em] text-muted";
 
 export type Tab = { name: string; content: ReactNode };
 

@@ -1,8 +1,8 @@
 import { type FormEvent, useState } from "react";
 import type { Auth, PendingSignIn } from "./auth";
+import { card, fieldLabel, input, primaryButton, Problem, textButton } from "./ui";
 
-const input = "mt-1 w-full rounded border border-line bg-white px-3 py-2";
-const button = "mt-4 w-full rounded bg-brand px-3 py-2 font-medium text-white disabled:opacity-60";
+const button = `mt-4 w-full ${primaryButton}`;
 
 export function SignIn({ auth, onSignedIn }: { auth: Auth; onSignedIn: () => void }) {
   const [pending, setPending] = useState<PendingSignIn | null>(null);
@@ -40,38 +40,40 @@ export function SignIn({ auth, onSignedIn }: { auth: Auth; onSignedIn: () => voi
 
   if (!pending) {
     return (
-      <form onSubmit={sendCode} className="mt-6">
-        <label className="block text-sm font-medium">
+      <form onSubmit={sendCode} className={card}>
+        <h2 className="text-lg font-bold">Sign in</h2>
+        <p className="mt-1 text-sm text-muted">We'll email you a one-time code. No password needed.</p>
+        <label className={`mt-4 ${fieldLabel}`}>
           Email
           <input name="email" type="email" required autoComplete="email" className={input} />
         </label>
         <button type="submit" disabled={busy} className={button}>
           Email me a sign-in code
         </button>
-        {problem && <p role="alert" className="mt-3 text-sm text-red-700">{problem}</p>}
+        {problem && <Problem>{problem}</Problem>}
       </form>
     );
   }
 
   return (
-    <form onSubmit={confirm} className="mt-6">
+    <form onSubmit={confirm} className={card}>
       {/* Worded the same whether or not the email has an account. */}
       <p className="text-sm">If {pending.email} is on a Trip, we've emailed it a sign-in code.</p>
-      <label className="mt-4 block text-sm font-medium">
+      <label className={`mt-4 ${fieldLabel}`}>
         Code
         <input
           name="code"
           required
           inputMode="numeric"
           autoComplete="one-time-code"
-          className={input}
+          className={`${input} font-mono tracking-[0.3em]`}
         />
       </label>
       <button type="submit" disabled={busy} className={button}>
         Sign in
       </button>
-      {problem && <p role="alert" className="mt-3 text-sm text-red-700">{problem}</p>}
-      <button type="button" onClick={() => setPending(null)} className="mt-3 text-sm underline">
+      {problem && <Problem>{problem}</Problem>}
+      <button type="button" onClick={() => setPending(null)} className={`mt-2 ${textButton}`}>
         Start again
       </button>
     </form>

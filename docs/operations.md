@@ -1,0 +1,58 @@
+# Operating Travel Tabby
+
+How to deploy the app from scratch, set up sign-in, and look after the demo. For what the app is and how it's built, see the [README](../README.md).
+
+Everything runs in one AWS account, in `us-east-1` (CloudFront only takes certificates from there).
+
+## First-time deploy
+
+Only these steps are done by hand. Everything else is in the CDK app (`infra/`).
+
+1. **Buy the domain in Route 53.** Route 53 creates its hosted zone. Put the domain and the zone's ID in `DOMAIN` in `infra/app.py` (`aws route53 list-hosted-zones` shows the ID). Each stage then gets its own host (`travel-tabby.com` and `demo.travel-tabby.com`), certificate and DNS records from CDK.
+2. **Bootstrap CDK** in the account, once: `cd infra && npx cdk bootstrap`.
+3. **Deploy the GitHub deploy role**, by hand, because CI can't create the role it deploys with: `cd infra && npx cdk deploy GitHubOidc`. It only trusts workflow runs on `main` of this repository.
+4. **Set two GitHub repository variables:** `AWS_DEPLOY_ROLE_ARN`, from the `GitHubOidc` stack's `DeployRoleArn` output, and `AWS_REGION` (`us-east-1`).
+5. **Set each stage's Conductor allow-list** in SSM (below).
+6. **Push to `main`.** CI tests, deploys both stages, then runs the [smoke tests](#smoke-tests) against the demo.
+7. **Create the first Conductor's sign-in account** on prod (below), and run `make reset-demo` once to fill the demo.
+
+Costs: the account's own AWS Budget alert (about $5 a month, managed outside this repo) watches spending. Every function's logs are kept for a month. In a normal month the app costs about $0.50, for the hosted zone. The domain renews once a year.
+
+## Sign-in
+
+Sign-in is invite-only: a one-time code by email ([ADR 0004](adr/0004-cognito-essentials-and-ses-for-email-codes.md)). Two things live outside the repo.
+
+**Conductor allow-list.** Each stage reads who may create Trips from SSM Parameter Store at deploy time, so no email address is committed. Set it once per stage before the first deploy (comma-separate several):
+
+```sh
+aws ssm put-parameter --region us-east-1 --type String --name /travel-tabby/prod/conductor-emails --value 'you@example.com'
+```
+
+Changing it later takes effect on the next deploy.
+
+**People.** Travelers get their sign-in account when the Conductor adds them to a Trip in the app: no password, and no invite email. Only the Conductor needs one made by hand, once per stage, before they can sign in and create the first Trip (the stage's `UserPoolId` is a stack output). It's the same call the app makes:
+
+```sh
+aws cognito-idp admin-create-user --region us-east-1 --user-pool-id <UserPoolId> \
+  --username you@example.com --message-action SUPPRESS \
+  --user-attributes Name=email,Value=you@example.com Name=email_verified,Value=true
+```
+
+## The demo
+
+**Demo sign-in.** The demo stage also has two made-up users, `conductor@demo.<domain>` and `traveler@demo.<domain>`, created by the deploy. Its sign-in screen has "Try as Conductor" and "Try as Traveler" buttons that sign in as them without an email code, through Cognito's custom sign-in (`infra/stacks/demo_sign_in/`). They're the only way in: a visitor can add any real email as a Traveler, so the demo pool doesn't allow email codes at all, and its sign-in screen doesn't offer one. The demo Conductor is added to the demo allow-list automatically. Prod has none of this: no demo users, no buttons, and its Cognito app client refuses the custom sign-in flow.
+
+**Demo data.** The demo is filled with a made-up Trip (`api/src/travel_tabby_api/demo_seed.py`) that goes through the API's own checks. Every night at 3 a.m. Pacific, a scheduled function wipes the demo table, recreates either demo user if a visitor deleted it, writes the seed again, and deletes every other account in the demo's user pool (the ones visitors made by adding Travelers). To reset it now, run `make reset-demo` with AWS credentials. The reset refuses to run on any stage but demo, and prod doesn't deploy it.
+
+## Smoke tests
+
+A few [Playwright](https://playwright.dev/) tests (`web/e2e/`) drive the deployed demo in a real browser on a phone-sized screen: the demo Conductor adds Expenses and records a Repayment, then the demo Traveler checks their Balance and Expenses. They sign in with the "Try as" buttons, name everything they add "Smoke test …" and delete it afterwards, so they're safe to run any time. CI runs them after every deploy. To run them yourself (AWS credentials let it look up the demo's address; or set `DEMO_URL`):
+
+```sh
+npx --workspace web playwright install chromium   # once
+make smoke
+```
+
+## README screenshots
+
+`make screenshots` retakes the README's screenshots (`docs/screenshots/`) from the deployed demo, on a phone-sized screen. It only opens screens and saves nothing. Run `make reset-demo` first, so they show the seed data rather than whatever visitors added.

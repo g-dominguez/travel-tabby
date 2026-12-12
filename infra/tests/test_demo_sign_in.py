@@ -111,3 +111,37 @@ def test_with_no_demo_users_configured_nobody_gets_in(trigger, monkeypatch):
     response = trigger.handler(event("DefineAuthChallenge", email=""), None)["response"]
 
     assert response["failAuthentication"] is True
+
+
+# Logging: each step says what it saw and decided, so a failed sign-in can be explained
+# from the logs. It never logs an email address or anything a client sent.
+
+
+def logged(capsys) -> list[dict]:
+    import json
+
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+
+def test_each_step_logs_what_it_saw_and_decided(trigger, capsys):
+    trigger.handler(event("DefineAuthChallenge", session=[passed(True)]), None)
+
+    (line,) = logged(capsys)
+    assert line == {
+        "step": "DefineAuthChallenge_Authentication",
+        "demoUser": True,
+        "emailVerified": "true",
+        "userNotFound": None,
+        "session": [{"challengeName": "CUSTOM_CHALLENGE", "challengeResult": True, "challengeMetadata": None}],
+        "requestKeys": ["session", "userAttributes"],
+        "response": {"issueTokens": True, "failAuthentication": False},
+    }
+
+
+def test_logs_never_hold_an_email_or_the_answer(trigger, capsys):
+    trigger.handler(event("DefineAuthChallenge", email="someone@example.com"), None)
+    trigger.handler(event("VerifyAuthChallengeResponse", challengeAnswer="secret-answer"), None)
+
+    out = capsys.readouterr().out
+    assert "@" not in out
+    assert "secret-answer" not in out

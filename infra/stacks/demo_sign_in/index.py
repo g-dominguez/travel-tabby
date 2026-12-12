@@ -9,6 +9,7 @@ Deployed in the demo stage only. Anyone with an account in the demo pool
 other than the demo users (the owner trying it out, say) still needs a code.
 """
 
+import json
 import os
 
 
@@ -32,7 +33,30 @@ def handler(event: dict, context) -> dict:
         response.update(answerCorrect=is_demo_user)
     else:
         raise ValueError(f"Not a demo sign-in step: {step}")
+    _log(step, request, is_demo_user, response)
     return event
+
+
+def _log(step: str, request: dict, is_demo_user: bool, response: dict) -> None:
+    """One line per step: what Cognito sent and what we answered, so a refused
+    sign-in can be explained from the logs. No email address (anyone in the demo
+    pool, a real person included, passes through here) and no answer."""
+    print(
+        json.dumps(
+            {
+                "step": step,
+                "demoUser": is_demo_user,
+                "emailVerified": (request.get("userAttributes") or {}).get("email_verified"),
+                "userNotFound": request.get("userNotFound"),
+                "session": [
+                    {key: entry.get(key) for key in ("challengeName", "challengeResult", "challengeMetadata")}
+                    for entry in request.get("session") or []
+                ],
+                "requestKeys": sorted(request),
+                "response": response,
+            }
+        )
+    )
 
 
 def _is_demo_user(request: dict) -> bool:

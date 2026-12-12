@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { openTab } from "./testing";
 
 const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
 
@@ -109,9 +110,9 @@ function fill(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
-/** Each listed Expense's visible text, one string per Expense. */
+/** Each listed Expense's visible text, one string per Expense, across the Category groups. */
 function listed() {
-  return within(screen.getByRole("list", { name: "Expenses" }))
+  return within(screen.getByRole("region", { name: "Expenses" }))
     .getAllByRole("listitem", { name: /.+/ })
     .map((li) => li.textContent);
 }
@@ -122,6 +123,7 @@ afterEach(() => vi.unstubAllGlobals());
 test("the Conductor adds an Expense split evenly among everyone in one step", async () => {
   const { sent } = fakeApi();
   render(<App />);
+  await openTab("Expenses");
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
 
   fill("Description", "Hotel in Lisbon");
@@ -159,6 +161,7 @@ async function startAdding() {
 test("unticking a Traveler splits evenly among the rest", async () => {
   const { sent } = fakeApi();
   render(<App />);
+  await openTab("Expenses");
   await startAdding();
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Max" }));
@@ -171,6 +174,7 @@ test("unticking a Traveler splits evenly among the rest", async () => {
 test("custom amounts that don't add up are explained and not sent; once they do, they're sent", async () => {
   const { sent } = fakeApi();
   render(<App />);
+  await openTab("Expenses");
   await startAdding();
   fireEvent.click(screen.getByRole("checkbox", { name: "Max" }));
 
@@ -200,6 +204,7 @@ test("custom amounts that don't add up are explained and not sent; once they do,
 test("the API's reason is shown when an Expense can't be saved", async () => {
   fakeApi();
   render(<App />);
+  await openTab("Expenses");
   await startAdding();
   fill("Total", "0");
 
@@ -214,6 +219,7 @@ test("the Conductor's list shows every Share, the booking reference, the private
     expenses: [expense({ bookingRef: "https://example.com/b/123", privateNote: "Travel card", lastUpdated: "2027-01-11T09:00:00+00:00" })],
   });
   render(<App />);
+  await openTab("Expenses");
 
   const row = await screen.findByRole("listitem", { name: "Hotel in Lisbon" });
 
@@ -232,6 +238,7 @@ test("the Conductor's list shows every Share, the booking reference, the private
 test("a booking reference that isn't a web address is shown as text, not a link", async () => {
   fakeApi({ expenses: [expense({ bookingRef: "Conf. ABC123" })] });
   render(<App />);
+  await openTab("Expenses");
 
   const row = await screen.findByRole("listitem", { name: "Hotel in Lisbon" });
 
@@ -242,6 +249,7 @@ test("a booking reference that isn't a web address is shown as text, not a link"
 test("the Conductor edits an Expense, starting from its saved Shares", async () => {
   const { sent } = fakeApi({ expenses: [expense({ privateNote: "Travel card" })] });
   render(<App />);
+  await openTab("Expenses");
   fireEvent.click(await screen.findByRole("button", { name: "Edit Hotel in Lisbon" }));
 
   expect(screen.getByLabelText("Description")).toHaveValue("Hotel in Lisbon");
@@ -277,6 +285,7 @@ test("a deactivated Traveler appears only when editing an Expense they already h
   const withoutMax = expense({ id: "e2", description: "Train", shares: [{ travelerId: "olivia", name: "Olivia", amount: 100_00 }] });
   fakeApi({ travelers: [OLIVIA, { ...MAX, active: false }, THEO], expenses: [sharedWithMax, withoutMax] });
   render(<App />);
+  await openTab("Expenses");
 
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
   expect(screen.queryByRole("checkbox", { name: /Max/ })).not.toBeInTheDocument();
@@ -295,6 +304,7 @@ test("the Conductor deletes an Expense after confirming", async () => {
   const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
   vi.stubGlobal("confirm", confirm);
   render(<App />);
+  await openTab("Expenses");
 
   fireEvent.click(await screen.findByRole("button", { name: "Delete Hotel in Lisbon" }));
   expect(sent.filter((c) => c.method === "DELETE")).toEqual([]);

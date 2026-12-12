@@ -2,9 +2,7 @@ import { type FormEvent, useState } from "react";
 import { apiSend, Refused } from "./api";
 import type { Auth } from "./auth";
 import type { RosterTraveler, Trip } from "./trips";
-
-const input = "mt-1 w-full rounded border border-line bg-white px-3 py-2";
-const smallButton = "rounded border border-line bg-white px-2 py-1 text-xs";
+import { card, fieldLabel, hint, input, label, primaryButton, Problem, smallButton, textButton } from "./ui";
 
 /** Who is on the Trip, as a Traveler sees it: the names of active Travelers, each under their initial. */
 export function TravelerRoster({ trip }: { trip: Trip }) {
@@ -25,8 +23,8 @@ export function TravelerRoster({ trip }: { trip: Trip }) {
 }
 
 /**
- * Who is on the Trip, as its Conductor sees it: everyone with their email and
- * status. The Conductor can add, rename, deactivate and reactivate them.
+ * Who is on the Trip, as its Conductor sees it: a card with everyone's email and status, then a
+ * card to add a Traveler. The Conductor can add, rename, deactivate and reactivate them.
  * Nobody can be removed.
  */
 export function Roster({ auth, trip, onChanged }: { auth: Auth; trip: Trip; onChanged: (trip: Trip) => void }) {
@@ -34,10 +32,12 @@ export function Roster({ auth, trip, onChanged }: { auth: Auth; trip: Trip; onCh
 
   if (!trip.travelers) {
     return (
-      <>
-        <h3 className="mt-6 text-sm font-medium">Travelers</h3>
+      <section aria-labelledby="travelers" className={card}>
+        <h2 id="travelers" className={label}>
+          Travelers
+        </h2>
         <TravelerRoster trip={trip} />
-      </>
+      </section>
     );
   }
   const { travelers } = trip;
@@ -56,17 +56,17 @@ export function Roster({ auth, trip, onChanged }: { auth: Auth; trip: Trip; onCh
 
   return (
     <>
-      <h3 className="mt-6 text-sm font-medium">Travelers</h3>
-      <ul aria-label="Travelers" className="mt-1 divide-y divide-line">
-        {travelers.map((traveler) => (
-          <TravelerRow key={traveler.id} traveler={traveler} send={send} />
-        ))}
-      </ul>
-      {problem && (
-        <p role="alert" className="mt-3 text-sm text-red-700">
-          {problem}
-        </p>
-      )}
+      <section aria-labelledby="travelers" className={card}>
+        <h2 id="travelers" className={label}>
+          Travelers
+        </h2>
+        <ul aria-label="Travelers" className="mt-2 divide-y divide-line">
+          {travelers.map((traveler) => (
+            <TravelerRow key={traveler.id} traveler={traveler} send={send} />
+          ))}
+        </ul>
+        {problem && <Problem>{problem}</Problem>}
+      </section>
       <AddTraveler add={(name, email) => send("POST", "", { name, email })} />
     </>
   );
@@ -90,28 +90,32 @@ function TravelerRow({
       if (await change({ name })) setRenaming(false);
     }
     return (
-      <li className="py-2">
-        <form onSubmit={save} className="flex items-end gap-2">
-          <label className="flex-1 text-sm">
+      <li className="py-3">
+        <form onSubmit={save}>
+          <label className={fieldLabel}>
             New name for {traveler.name}
             <input name="name" defaultValue={traveler.name} maxLength={100} autoFocus className={input} />
           </label>
-          <button type="submit" className="rounded bg-brand px-3 py-2 text-sm text-white">
-            Save name
-          </button>
-          <button type="button" onClick={() => setRenaming(false)} className="py-2 text-sm underline">
-            Cancel
-          </button>
+          <div className="mt-2 flex items-center gap-2">
+            <button type="submit" className={`flex-1 ${primaryButton}`}>
+              Save name
+            </button>
+            <button type="button" onClick={() => setRenaming(false)} className={textButton}>
+              Cancel
+            </button>
+          </div>
         </form>
       </li>
     );
   }
 
   return (
-    <li className="flex items-center gap-2 py-2">
-      <div className={`flex-1 ${traveler.active ? "" : "text-muted"}`}>
-        <span data-name>{traveler.name}</span>
-        <span data-detail className="block text-xs text-muted">
+    <li className="flex items-center gap-2 py-3 text-sm">
+      <div className={`min-w-0 flex-1 ${traveler.active ? "" : "text-muted"}`}>
+        <span data-name className="font-semibold">
+          {traveler.name}
+        </span>
+        <span data-detail className="block break-words text-xs text-muted">
           {detail.filter(Boolean).join(" · ")}
         </span>
       </div>
@@ -147,24 +151,20 @@ function AddTraveler({ add }: { add: (name: string, email: string) => Promise<bo
   }
 
   return (
-    <form onSubmit={submit} className="mt-4 rounded border border-line bg-white p-3">
-      <h4 className="text-sm font-medium">Add a Traveler</h4>
-      <label className="mt-2 block text-sm">
+    <form onSubmit={submit} className={`mt-4 ${card}`}>
+      <h2 className={label}>Add a Traveler</h2>
+      <label className={`mt-3 ${fieldLabel}`}>
         Name
         <input name="name" maxLength={100} autoComplete="off" className={input} />
       </label>
-      <label className="mt-2 block text-sm">
+      <label className={`mt-4 ${fieldLabel}`}>
         Email
         <input name="email" type="email" autoComplete="off" className={input} />
       </label>
-      <p className="mt-2 text-xs text-muted">
+      <p className={hint}>
         No email is sent. Share the app link with them yourself; they sign in with a code sent to this address.
       </p>
-      <button
-        type="submit"
-        disabled={busy}
-        className="mt-3 w-full rounded bg-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
-      >
+      <button type="submit" disabled={busy} className={`mt-4 w-full ${primaryButton}`}>
         Add Traveler
       </button>
     </form>

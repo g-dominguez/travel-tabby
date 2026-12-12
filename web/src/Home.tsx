@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiGet, apiSend, SignedOut } from "./api";
 import type { Auth } from "./auth";
-import { Logo } from "./Cat";
+import { EmptyCat } from "./Cat";
 import { Content, Shell } from "./Shell";
 import { TripForm, type TripFields } from "./TripForm";
+import { card, fieldLabel, input, label, Loading, primaryButton, Problem, secondaryButton } from "./ui";
 import { dateRange, type Trip, type TripSummary } from "./trips";
 import { TripView } from "./TripView";
 
@@ -50,13 +51,12 @@ export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => voi
 
   if (state.kind !== "ok") {
     return (
-      <main className="min-h-screen bg-bg text-brand">
-        <div className="mx-auto flex max-w-md items-center gap-3 p-6">
-          <Logo />
-          {state.kind === "loading" && <p role="status">Loading…</p>}
-          {state.kind === "error" && <p role="alert">Travel Tabby isn't reachable right now.</p>}
-        </div>
-      </main>
+      <Shell title="Travel Tabby">
+        <Content>
+          {state.kind === "loading" && <Loading>Loading…</Loading>}
+          {state.kind === "error" && <Problem className="mt-0">Travel Tabby isn't reachable right now.</Problem>}
+        </Content>
+      </Shell>
     );
   }
 
@@ -64,16 +64,29 @@ export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => voi
     setState((s) => (s.kind === "ok" ? { ...s, ...change } : s));
   const open = state.creating ? undefined : state.trips.find((t) => t.id === state.openTripId);
 
-  // Switching Trips and starting a new one: shown on the Trip's own screen, or alone if there's no Trip.
-  const tripControls = (
-    <>
-      {state.trips.length > 1 && (
-        <label className="mt-6 block text-sm font-medium">
+  // Switching Trips and starting a new one: shown on the Trip tab, or alone if there's no Trip.
+  const switcher = state.trips.length > 1;
+  const newTrip = state.me.isConductor && (
+    <button
+      type="button"
+      onClick={() => setOk({ creating: true })}
+      className={`w-full ${state.trips.length === 0 ? primaryButton : secondaryButton}`}
+    >
+      {state.trips.length === 0 ? "Create a Trip" : "New Trip"}
+    </button>
+  );
+  const tripControls = (switcher || newTrip) && (
+    <section aria-labelledby="your-trips" className={`mt-4 ${card}`}>
+      <h2 id="your-trips" className={label}>
+        Your Trips
+      </h2>
+      {switcher && (
+        <label className={`mt-3 ${fieldLabel}`}>
           Trip
           <select
             value={state.openTripId ?? ""}
             onChange={(event) => setOk({ openTripId: event.target.value })}
-            className="mt-1 w-full rounded border border-line bg-white px-3 py-2"
+            className={input}
           >
             {state.trips.map((trip) => (
               <option key={trip.id} value={trip.id}>
@@ -83,16 +96,8 @@ export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => voi
           </select>
         </label>
       )}
-      {state.me.isConductor && (
-        <button
-          type="button"
-          onClick={() => setOk({ creating: true })}
-          className="mt-6 block rounded bg-brand px-3 py-2 text-sm font-medium text-white"
-        >
-          {state.trips.length === 0 ? "Create a Trip" : "New Trip"}
-        </button>
-      )}
-    </>
+      {newTrip && <div className={switcher ? "mt-4" : "mt-3"}>{newTrip}</div>}
+    </section>
   );
 
   return (
@@ -118,8 +123,8 @@ export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => voi
         />
       ) : (
         <Content>
-          <p className="text-lg">No Trips yet.</p>
-          {tripControls}
+          <EmptyCat>No Trips yet.</EmptyCat>
+          {newTrip && <div className="mt-6">{newTrip}</div>}
         </Content>
       )}
     </Shell>

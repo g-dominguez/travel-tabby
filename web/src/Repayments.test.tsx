@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { openTab } from "./testing";
 
 const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
 
@@ -64,7 +65,10 @@ function fakeApi({ travelers = [OLIVIA, MAX, THEO] as Traveler[], repayments = [
       if (url === "/api/trips") return Response.json({ trips: [trip] });
       if (url === "/api/trips/europe") return Response.json(trip);
       if (url === "/api/trips/europe/expenses") return Response.json({ expenses: [] });
-      if (url === "/api/trips/europe/dashboard") return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 }, travelers: [] });
+      if (url === "/api/trips/europe/dashboard") {
+        const received = repayments.reduce((sum, r) => sum + r.amount, 0);
+        return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received, outstanding: 0 }, travelers: [] });
+      }
       if (url === path && method === "GET") return Response.json({ repayments });
       if (url === path && method === "POST") {
         if (body.amount <= 0) return Response.json({ error: "amount must be a positive whole number of cents" }, { status: 400 });
@@ -104,6 +108,7 @@ afterEach(() => vi.unstubAllGlobals());
 test("the Conductor records a Repayment from a Traveler", async () => {
   const { sent } = fakeApi();
   render(<App />);
+  await openTab("Repayments");
 
   fireEvent.click(await screen.findByRole("button", { name: "Record a Repayment" }));
   fill("From", "theo");
@@ -131,6 +136,7 @@ test("the Conductor records a Repayment from a Traveler", async () => {
 test("Repayments can come from any Traveler but the Conductor, deactivated ones included", async () => {
   fakeApi({ travelers: [OLIVIA, MAX, { ...THEO, active: false }] });
   render(<App />);
+  await openTab("Repayments");
 
   fireEvent.click(await screen.findByRole("button", { name: "Record a Repayment" }));
 
@@ -141,6 +147,7 @@ test("Repayments can come from any Traveler but the Conductor, deactivated ones 
 test("the Conductor fixes a mistyped amount", async () => {
   const { sent } = fakeApi({ repayments: [repayment()] });
   render(<App />);
+  await openTab("Repayments");
 
   fireEvent.click(await screen.findByRole("button", { name: "Edit Theo's Repayment of 1,330.00" }));
   expect(screen.getByLabelText("From")).toHaveValue("theo");
@@ -160,6 +167,7 @@ test("the Conductor deletes a Repayment after confirming", async () => {
   fakeApi({ repayments: [repayment({ id: "r2", amount: 20_00 }), repayment({ id: "r1", amount: 10_00, name: "Max", travelerId: "max" })] });
   vi.spyOn(window, "confirm").mockReturnValue(true);
   render(<App />);
+  await openTab("Repayments");
 
   fireEvent.click(await screen.findByRole("button", { name: "Delete Theo's Repayment of 20.00" }));
 
@@ -170,6 +178,7 @@ test("the Conductor deletes a Repayment after confirming", async () => {
 test("an amount that isn't one is caught before sending, and the API's reason is shown", async () => {
   const { sent } = fakeApi();
   render(<App />);
+  await openTab("Repayments");
 
   fireEvent.click(await screen.findByRole("button", { name: "Record a Repayment" }));
   fill("From", "theo");
@@ -182,4 +191,24 @@ test("an amount that isn't one is caught before sending, and the API's reason is
   fill("Amount", "0");
   fireEvent.submit(screen.getByRole("button", { name: "Save Repayment" }));
   expect(await screen.findByText("amount must be a positive whole number of cents")).toBeInTheDocument();
+});
+
+test("the Dashboard shows a Repayment as soon as it's recorded", async () => {
+  fakeApi();
+  render(<App />);
+  // The Dashboard tab loads first, before the Repayment.
+  const totals = await screen.findByRole("list", { name: "Trip totals" });
+  expect(within(totals).getByText("Received").parentElement).toHaveTextContent("0.00");
+  await openTab("Repayments");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Record a Repayment" }));
+  fill("From", "theo");
+  fill("Amount", "50");
+  fill("Date paid", "2027-02-10");
+  fireEvent.submit(screen.getByRole("button", { name: "Save Repayment" }));
+  await waitFor(() => expect(listed()).toHaveLength(1));
+  await openTab("Dashboard");
+
+  const updated = await screen.findByRole("list", { name: "Trip totals" });
+  expect(within(updated).getByText("Received").parentElement).toHaveTextContent("50.00");
 });

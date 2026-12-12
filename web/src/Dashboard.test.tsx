@@ -67,11 +67,12 @@ test("the Conductor sees the Trip's totals", async () => {
 
   const totals = await screen.findByRole("list", { name: "Trip totals" });
   expect(within(totals).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    // What's still owed is the ticket's large amount, on top.
+    "Outstanding40.00",
     "Total charged340.00",
     "Your Shares140.00",
     "Owed by others200.00",
     "Received190.00",
-    "Outstanding40.00",
   ]);
 });
 
@@ -97,6 +98,7 @@ test("a Traveler gets no dashboard and never asks for one", async () => {
   render(<App />);
 
   await screen.findByRole("region", { name: "My Balance" });
-  expect(screen.queryByRole("region", { name: "Dashboard" })).not.toBeInTheDocument();
+  // On any tab, shown or not.
+  expect(screen.queryByRole("region", { name: "Dashboard", hidden: true })).not.toBeInTheDocument();
   expect(requested).not.toContain("/api/trips/europe/dashboard");
 });

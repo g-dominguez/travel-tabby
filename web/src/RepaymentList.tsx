@@ -1,12 +1,11 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import { apiDelete, apiGet, apiSend, Refused, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { formatAmount, parseAmount } from "./expenses";
 import type { ConductorRepayment, RepaymentRequest } from "./repayments";
+import { EmptyCat } from "./Cat";
 import { formatDate, formatMoment, type RosterTraveler, type Trip } from "./trips";
-
-const input = "mt-1 w-full rounded border border-line bg-white px-3 py-2";
-const smallButton = "rounded border border-line bg-white px-2 py-1 text-xs";
+import { card, fieldLabel, hint, input, Loading, primaryButton, Problem, smallButton, textButton } from "./ui";
 
 type State =
   | { kind: "loading" }
@@ -14,9 +13,24 @@ type State =
   /** editing: "new" while recording a Repayment, or the ID of the one being edited. */
   | { kind: "ok"; repayments: ConductorRepayment[]; editing: string | null };
 
-/** The Conductor's Repayments: every one recorded on the Trip, with who it was from. */
-export function Repayments({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; onSignedOut: () => void }) {
+/**
+ * The Conductor's Repayments tab: every one recorded on the Trip, with who it was from. Recording
+ * or editing one shows its form in place of the list.
+ */
+export function Repayments({
+  auth,
+  trip,
+  onSignedOut,
+  onChanged,
+}: {
+  auth: Auth;
+  trip: Trip;
+  onSignedOut: () => void;
+  /** After a Repayment is recorded, edited or deleted: the Dashboard's figures have changed. */
+  onChanged: () => void;
+}) {
   const [state, setState] = useState<State>({ kind: "loading" });
+  const headingId = useId();
   const [problem, setProblem] = useState<string | null>(null);
   const path = `/api/trips/${trip.id}/repayments`;
   // The Conductor has no Balance, so never repays themselves. A deactivated Traveler may still pay back.
@@ -28,11 +42,14 @@ export function Repayments({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
   }, [auth, path, onSignedOut]);
 
-  if (state.kind === "loading") return <p role="status" className="mt-6">Loading Repayments…</p>;
-  if (state.kind === "error") return <p role="alert" className="mt-6">Couldn't load the Repayments.</p>;
+  if (state.kind === "loading") return <Loading>Loading Repayments…</Loading>;
+  if (state.kind === "error") return <Problem>Couldn't load the Repayments.</Problem>;
 
   const { repayments, editing } = state;
-  const show = (next: ConductorRepayment[]) => setState({ kind: "ok", repayments: newestFirst(next), editing: null });
+  const show = (next: ConductorRepayment[]) => {
+    setState({ kind: "ok", repayments: newestFirst(next), editing: null });
+    onChanged();
+  };
   const editingRepayment = repayments.find((r) => r.id === editing);
 
   async function save(request: RepaymentRequest) {
@@ -57,8 +74,10 @@ export function Repayments({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip
   }
 
   return (
-    <>
-      <h3 className="mt-6 text-sm font-medium">Repayments</h3>
+    <section aria-labelledby={headingId}>
+      <h2 id={headingId} className="sr-only">
+        Repayments
+      </h2>
       {editing ? (
         <RepaymentForm
           key={editing}
@@ -68,58 +87,73 @@ export function Repayments({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip
           onCancel={() => setState({ ...state, editing: null })}
         />
       ) : (
-        <button
-          type="button"
-          onClick={() => setState({ ...state, editing: "new" })}
-          className="mt-2 rounded bg-brand px-3 py-2 text-sm font-medium text-white"
+        <>
+          <button
+            type="button"
+            onClick={() => setState({ ...state, editing: "new" })}
+            className={`w-full ${primaryButton}`}
+          >
+            Record a Repayment
+          </button>
+          {problem && <Problem>{problem}</Problem>}
+          {repayments.length === 0 ? (
+            <EmptyCat>No Repayments yet.</EmptyCat>
+          ) : (
+            <ul aria-label="Repayments" className="mt-4 space-y-2">
+              {repayments.map((repayment) => (
+                <RepaymentRow
+                  key={repayment.id}
+                  repayment={repayment}
+                  onEdit={() => setState({ ...state, editing: repayment.id })}
+                  onDelete={() => remove(repayment)}
+                />
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function RepaymentRow({
+  repayment,
+  onEdit,
+  onDelete,
+}: {
+  repayment: ConductorRepayment;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <li className="rounded-2xl bg-white p-4 text-sm">
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden="true"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand font-bold text-white"
         >
-          Record a Repayment
+          {repayment.name.charAt(0).toUpperCase()}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold">{repayment.name}</p>
+          <p className="text-xs text-muted">
+            paid {formatDate(repayment.date)}
+            {repayment.method && ` · ${repayment.method}`}
+          </p>
+        </div>
+        <span className="shrink-0 font-mono font-bold tabular-nums">{formatAmount(repayment.amount)}</span>
+      </div>
+      {repayment.note && <p className="mt-2 whitespace-pre-wrap text-muted">{repayment.note}</p>}
+      <div className="mt-3 flex items-center gap-2">
+        <p className="flex-1 text-xs text-muted">Updated {formatMoment(repayment.lastUpdated)}</p>
+        <button type="button" aria-label={`Edit ${label(repayment)}`} onClick={onEdit} className={smallButton}>
+          Edit
         </button>
-      )}
-      {problem && (
-        <p role="alert" className="mt-3 text-sm text-red-700">
-          {problem}
-        </p>
-      )}
-      {repayments.length === 0 ? (
-        <p className="mt-2 text-sm text-muted">No Repayments yet.</p>
-      ) : (
-        <ul aria-label="Repayments" className="mt-2 divide-y divide-line">
-          {repayments.map((repayment) => (
-            <li key={repayment.id} className="py-3 text-sm">
-              <div className="flex justify-between gap-2">
-                <span className="font-medium">{repayment.name}</span>
-                <span>{formatAmount(repayment.amount)}</span>
-              </div>
-              <p className="text-xs text-muted">
-                paid {formatDate(repayment.date)}
-                {repayment.method && ` · ${repayment.method}`}
-              </p>
-              {repayment.note && <p className="mt-1 whitespace-pre-wrap text-muted">{repayment.note}</p>}
-              <div className="mt-1 flex items-center gap-2">
-                <p className="flex-1 text-xs text-muted">Updated {formatMoment(repayment.lastUpdated)}</p>
-                <button
-                  type="button"
-                  aria-label={`Edit ${label(repayment)}`}
-                  onClick={() => setState({ ...state, editing: repayment.id })}
-                  className={smallButton}
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Delete ${label(repayment)}`}
-                  onClick={() => remove(repayment)}
-                  className={smallButton}
-                >
-                  Delete
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
+        <button type="button" aria-label={`Delete ${label(repayment)}`} onClick={onDelete} className={smallButton}>
+          Delete
+        </button>
+      </div>
+    </li>
   );
 }
 
@@ -173,8 +207,9 @@ function RepaymentForm({
   }
 
   return (
-    <form onSubmit={submit} className="mt-2 rounded border border-line bg-white p-3">
-      <label className="block text-sm">
+    <form onSubmit={submit} className={card}>
+      <h3 className="text-lg font-bold">{initial ? "Edit Repayment" : "New Repayment"}</h3>
+      <label className={`mt-4 ${fieldLabel}`}>
         From
         <select name="travelerId" defaultValue={initial?.travelerId ?? ""} className={input}>
           <option value="">Choose a Traveler</option>
@@ -185,7 +220,7 @@ function RepaymentForm({
           ))}
         </select>
       </label>
-      <label className="mt-2 block text-sm">
+      <label className={`mt-4 ${fieldLabel}`}>
         Amount
         <input
           name="amount"
@@ -195,14 +230,14 @@ function RepaymentForm({
           className={input}
         />
       </label>
-      <p className="mt-1 text-xs text-muted">
+      <p className={hint}>
         More than they owe is fine: the extra shows as a Credit.
       </p>
-      <label className="mt-2 block text-sm">
+      <label className={`mt-4 ${fieldLabel}`}>
         Date paid
         <input name="date" type="date" defaultValue={initial?.date} className={input} />
       </label>
-      <label className="mt-2 block text-sm">
+      <label className={`mt-4 ${fieldLabel}`}>
         Method
         <input
           name="method"
@@ -213,25 +248,17 @@ function RepaymentForm({
           className={input}
         />
       </label>
-      <label className="mt-2 block text-sm">
+      <label className={`mt-4 ${fieldLabel}`}>
         Note
         <textarea name="note" defaultValue={initial?.note} maxLength={2000} rows={2} className={input} />
       </label>
 
-      {problem && (
-        <p role="alert" className="mt-3 text-sm text-red-700">
-          {problem}
-        </p>
-      )}
-      <div className="mt-3 flex gap-2">
-        <button
-          type="submit"
-          disabled={busy}
-          className="flex-1 rounded bg-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
-        >
+      {problem && <Problem>{problem}</Problem>}
+      <div className="mt-5 flex items-center gap-2">
+        <button type="submit" disabled={busy} className={`flex-1 ${primaryButton}`}>
           Save Repayment
         </button>
-        <button type="button" onClick={onCancel} className="px-3 py-2 text-sm underline">
+        <button type="button" onClick={onCancel} className={textButton}>
           Cancel
         </button>
       </div>

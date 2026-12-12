@@ -1,6 +1,7 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import { apiDelete, apiGet, apiSend, Refused, SignedOut } from "./api";
 import type { Auth } from "./auth";
+import { CategoryGroups } from "./CategoryGroups";
 import {
   CATEGORIES,
   type Expense,
@@ -9,9 +10,18 @@ import {
   parseAmount,
 } from "./expenses";
 import { formatDate, formatMoment, type RosterTraveler, type Trip } from "./trips";
-
-const input = "mt-1 w-full rounded border border-line bg-white px-3 py-2";
-const smallButton = "rounded border border-line bg-white px-2 py-1 text-xs";
+import {
+  card,
+  fieldLabel,
+  hint,
+  input,
+  label,
+  Loading,
+  primaryButton,
+  Problem,
+  smallButton,
+  textButton,
+} from "./ui";
 
 type State =
   | { kind: "loading" }
@@ -19,9 +29,25 @@ type State =
   /** editing: "new" while adding an Expense, or the ID of the one being edited. */
   | { kind: "ok"; expenses: Expense[]; editing: string | null };
 
-/** The Conductor's Expenses: every one, with all of its Shares and its private note. */
-export function Expenses({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; onSignedOut: () => void }) {
+/**
+ * The Conductor's Expenses tab: every Expense, with all of its Shares and its private note, behind
+ * the same Category chips as a Traveler's. Each Category's heading adds up its Expenses' totals.
+ * Adding or editing one shows its form in place of the list.
+ */
+export function Expenses({
+  auth,
+  trip,
+  onSignedOut,
+  onChanged,
+}: {
+  auth: Auth;
+  trip: Trip;
+  onSignedOut: () => void;
+  /** After an Expense is added, edited or deleted: the Dashboard's figures have changed. */
+  onChanged: () => void;
+}) {
   const [state, setState] = useState<State>({ kind: "loading" });
+  const headingId = useId();
   const [problem, setProblem] = useState<string | null>(null);
   const path = `/api/trips/${trip.id}/expenses`;
   const travelers = trip.travelers ?? [];
@@ -32,11 +58,14 @@ export function Expenses({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; 
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
   }, [auth, path, onSignedOut]);
 
-  if (state.kind === "loading") return <p role="status" className="mt-6">Loading Expenses…</p>;
-  if (state.kind === "error") return <p role="alert" className="mt-6">Couldn't load the Expenses.</p>;
+  if (state.kind === "loading") return <Loading>Loading Expenses…</Loading>;
+  if (state.kind === "error") return <Problem>Couldn't load the Expenses.</Problem>;
 
   const { expenses, editing } = state;
-  const show = (next: Expense[]) => setState({ kind: "ok", expenses: newestFirst(next), editing: null });
+  const show = (next: Expense[]) => {
+    setState({ kind: "ok", expenses: newestFirst(next), editing: null });
+    onChanged();
+  };
   const editingExpense = expenses.find((e) => e.id === editing);
 
   async function save(request: ExpenseRequest) {
@@ -61,8 +90,10 @@ export function Expenses({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; 
   }
 
   return (
-    <>
-      <h3 className="mt-6 text-sm font-medium">Expenses</h3>
+    <section aria-labelledby={headingId}>
+      <h2 id={headingId} className="sr-only">
+        Expenses
+      </h2>
       {editing ? (
         <ExpenseForm
           key={editing}
@@ -72,35 +103,33 @@ export function Expenses({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; 
           onCancel={() => setState({ ...state, editing: null })}
         />
       ) : (
-        <button
-          type="button"
-          onClick={() => setState({ ...state, editing: "new" })}
-          className="mt-2 rounded bg-brand px-3 py-2 text-sm font-medium text-white"
-        >
-          Add an Expense
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={() => setState({ ...state, editing: "new" })}
+            className={`mb-4 w-full ${primaryButton}`}
+          >
+            Add an Expense
+          </button>
+          {problem && <Problem className="mb-4">{problem}</Problem>}
+          <CategoryGroups
+            expenses={expenses}
+            subtotal={(_, inCategory) => inCategory.reduce((sum, e) => sum + e.total, 0)}
+            totalName="Total"
+            nothingYet="No Expenses yet."
+            renderExpense={(expense) => (
+              <ExpenseRow
+                key={expense.id}
+                expense={expense}
+                travelers={travelers}
+                onEdit={() => setState({ ...state, editing: expense.id })}
+                onDelete={() => remove(expense)}
+              />
+            )}
+          />
+        </>
       )}
-      {problem && (
-        <p role="alert" className="mt-3 text-sm text-red-700">
-          {problem}
-        </p>
-      )}
-      {expenses.length === 0 ? (
-        <p className="mt-2 text-sm text-muted">No Expenses yet.</p>
-      ) : (
-        <ul aria-label="Expenses" className="mt-2 divide-y divide-line">
-          {expenses.map((expense) => (
-            <ExpenseRow
-              key={expense.id}
-              expense={expense}
-              travelers={travelers}
-              onEdit={() => setState({ ...state, editing: expense.id })}
-              onDelete={() => remove(expense)}
-            />
-          ))}
-        </ul>
-      )}
-    </>
+    </section>
   );
 }
 
@@ -123,30 +152,32 @@ function ExpenseRow({
 }) {
   const deactivated = new Set(travelers.filter((t) => !t.active).map((t) => t.id));
   return (
-    <li aria-label={expense.description} className="py-3">
-      <div className="flex justify-between gap-2">
-        <span className="font-medium">{expense.description}</span>
-        <span>{formatAmount(expense.total)}</span>
+    <li aria-label={expense.description} className="rounded-2xl bg-white p-4 text-sm">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="font-semibold">{expense.description}</p>
+          <p className="text-xs text-muted">
+            {expense.category} · charged {formatDate(expense.dateCharged)}
+          </p>
+        </div>
+        <span className="shrink-0 font-mono font-bold tabular-nums">{formatAmount(expense.total)}</span>
       </div>
-      <p className="text-xs text-muted">
-        {expense.category} · charged {formatDate(expense.dateCharged)}
-      </p>
-      <ul aria-label={`Shares of ${expense.description}`} className="mt-1 text-sm">
+      <ul aria-label={`Shares of ${expense.description}`} className="mt-3 space-y-1 border-t border-line pt-3">
         {expense.shares.map((share) => (
-          <li key={share.travelerId} className="flex justify-between">
+          <li key={share.travelerId} className="flex justify-between gap-3">
             <span>
               {share.name}
-              {deactivated.has(share.travelerId) && " (deactivated)"}
+              {deactivated.has(share.travelerId) && <span className="text-muted"> (deactivated)</span>}
             </span>
-            <span>{formatAmount(share.amount)}</span>
+            <span className="font-mono tabular-nums">{formatAmount(share.amount)}</span>
           </li>
         ))}
       </ul>
       {expense.bookingRef && <BookingRef value={expense.bookingRef} />}
       {expense.privateNote && (
-        <p className="mt-1 whitespace-pre-wrap text-sm text-muted">Private note: {expense.privateNote}</p>
+        <p className="mt-2 whitespace-pre-wrap rounded-xl bg-bg px-3 py-2 text-muted">Private note: {expense.privateNote}</p>
       )}
-      <div className="mt-1 flex items-center gap-2">
+      <div className="mt-3 flex items-center gap-2">
         <p className="flex-1 text-xs text-muted">Updated {formatMoment(expense.lastUpdated)}</p>
         <button type="button" aria-label={`Edit ${expense.description}`} onClick={onEdit} className={smallButton}>
           Edit
@@ -251,16 +282,17 @@ function ExpenseForm({
   }
 
   return (
-    <form onSubmit={submit} className="mt-2 rounded border border-line bg-white p-3">
-      <label className="block text-sm">
+    <form onSubmit={submit} className={card}>
+      <h3 className="text-lg font-bold">{initial ? "Edit Expense" : "New Expense"}</h3>
+      <label className={`mt-4 ${fieldLabel}`}>
         Description
         <input name="description" defaultValue={initial?.description} maxLength={200} className={input} />
       </label>
-      <label className="mt-2 block text-sm">
+      <label className={`mt-4 ${fieldLabel}`}>
         Date charged
         <input name="dateCharged" type="date" defaultValue={initial?.dateCharged} className={input} />
       </label>
-      <label className="mt-2 block text-sm">
+      <label className={`mt-4 ${fieldLabel}`}>
         Total
         <input
           value={total}
@@ -270,7 +302,7 @@ function ExpenseForm({
           className={input}
         />
       </label>
-      <label className="mt-2 block text-sm">
+      <label className={`mt-4 ${fieldLabel}`}>
         Category
         <select name="category" defaultValue={initial?.category} className={input}>
           {CATEGORIES.map((category) => (
@@ -278,7 +310,7 @@ function ExpenseForm({
           ))}
         </select>
       </label>
-      <label className="mt-2 block text-sm">
+      <label className={`mt-4 ${fieldLabel}`}>
         Booking link or reference
         <input
           name="bookingRef"
@@ -288,61 +320,57 @@ function ExpenseForm({
           className={input}
         />
       </label>
-      <label className="mt-2 block text-sm">
+      <label className={`mt-4 ${fieldLabel}`}>
         Private note (only you see this)
         <textarea name="privateNote" defaultValue={initial?.privateNote} maxLength={2000} rows={2} className={input} />
       </label>
 
-      <fieldset className="mt-3">
-        <legend className="text-sm font-medium">Who it's for</legend>
-        {choosable.map((traveler) => (
-          <div key={traveler.id} className="mt-1 flex items-center gap-2 text-sm">
-            <label className="flex flex-1 items-center gap-2">
-              <input type="checkbox" checked={included.has(traveler.id)} onChange={() => toggle(traveler.id)} />
-              {traveler.active ? traveler.name : `${traveler.name} (deactivated)`}
-            </label>
-            {custom && included.has(traveler.id) && (
-              <input
-                aria-label={`Amount for ${traveler.name}`}
-                value={amounts[traveler.id] ?? ""}
-                onChange={(event) => setAmounts({ ...amounts, [traveler.id]: event.target.value })}
-                inputMode="decimal"
-                autoComplete="off"
-                className="w-28 rounded border border-line bg-white px-2 py-1"
-              />
-            )}
-          </div>
-        ))}
-        <label className="mt-2 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={custom} onChange={() => setCustom(!custom)} />
-          Custom amounts
-        </label>
-        <p className="mt-1 text-xs text-muted">
-          {custom
-            ? "Set what each ticked Traveler owes. Together they must add up to the total."
-            : "Split evenly among everyone ticked. Leftover cents go to the Conductor's Share."}
-        </p>
-        {mismatch && (
-          <p role="alert" className="mt-1 text-sm text-red-700">
-            {mismatch}
+      {/* The divider is on a wrapper: a legend sits on its fieldset's border instead of below it. */}
+      <div className="mt-5 border-t border-line pt-4">
+        <fieldset>
+          <legend className={label}>Who it's for</legend>
+          {choosable.map((traveler) => (
+            <div key={traveler.id} className="mt-2 flex min-h-10 items-center gap-2 text-sm">
+              <label className="flex flex-1 items-center gap-3">
+                <input
+                  type="checkbox"
+                  checked={included.has(traveler.id)}
+                  onChange={() => toggle(traveler.id)}
+                  className="h-5 w-5 accent-brand"
+                />
+                {traveler.active ? traveler.name : `${traveler.name} (deactivated)`}
+              </label>
+              {custom && included.has(traveler.id) && (
+                <input
+                  aria-label={`Amount for ${traveler.name}`}
+                  value={amounts[traveler.id] ?? ""}
+                  onChange={(event) => setAmounts({ ...amounts, [traveler.id]: event.target.value })}
+                  inputMode="decimal"
+                  autoComplete="off"
+                  className="w-28 rounded-xl border border-line bg-white px-3 py-2 text-right font-mono tabular-nums focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                />
+              )}
+            </div>
+          ))}
+          <label className="mt-3 flex items-center gap-3 text-sm font-semibold">
+            <input type="checkbox" checked={custom} onChange={() => setCustom(!custom)} className="h-5 w-5 accent-brand" />
+            Custom amounts
+          </label>
+          <p className={hint}>
+            {custom
+              ? "Set what each ticked Traveler owes. Together they must add up to the total."
+              : "Split evenly among everyone ticked. Leftover cents go to the Conductor's Share."}
           </p>
-        )}
-      </fieldset>
+          {mismatch && <Problem className="mt-2">{mismatch}</Problem>}
+        </fieldset>
+      </div>
 
-      {problem && (
-        <p role="alert" className="mt-3 text-sm text-red-700">
-          {problem}
-        </p>
-      )}
-      <div className="mt-3 flex gap-2">
-        <button
-          type="submit"
-          disabled={busy}
-          className="flex-1 rounded bg-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-60"
-        >
+      {problem && <Problem>{problem}</Problem>}
+      <div className="mt-5 flex items-center gap-2">
+        <button type="submit" disabled={busy} className={`flex-1 ${primaryButton}`}>
           Save Expense
         </button>
-        <button type="button" onClick={onCancel} className="px-3 py-2 text-sm underline">
+        <button type="button" onClick={onCancel} className={textButton}>
           Cancel
         </button>
       </div>

@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { apiGet, apiSend, previewing, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { TripForm, type TripFields } from "./TripForm";
@@ -8,10 +8,11 @@ import { MyExpenses } from "./MyExpenses";
 import { MyBalance } from "./MyBalance";
 import { Repayments } from "./RepaymentList";
 import { Roster, TravelerRoster } from "./Roster";
-import { Content, label, Tabs } from "./Shell";
+import { Content, Tabs } from "./Shell";
 import { dateRange, type Trip } from "./trips";
+import { card, fieldLabel, hint, input, label, Loading, Problem, secondaryButton } from "./ui";
 
-type State = { kind: "loading" } | { kind: "error" } | { kind: "ok"; trip: Trip; editing: boolean };
+type State = { kind: "loading" } | { kind: "error" } | { kind: "ok"; trip: Trip };
 
 /** The Traveler the Conductor is previewing the Trip as. Kept in memory only: a reload ends it. */
 type Preview = { travelerId: string; name: string };
@@ -27,7 +28,7 @@ type TripViewProps = {
 
 /**
  * One Trip. A Traveler gets it as Balance, Expenses and Trip tabs; its Conductor gets
- * everything on one page, with an Edit button.
+ * Dashboard, Expenses, Repayments and Trip tabs.
  * The Conductor can also preview it as any Traveler: the same screens that
  * Traveler gets, fed by the API's answers for them, with every write refused.
  */
@@ -68,30 +69,21 @@ function TripContent({
   onPreview: (preview: Preview) => void;
 }) {
   const [state, setState] = useState<State>({ kind: "loading" });
+  /** Counts changes to Expenses and Repayments: the Dashboard loads again after each. */
+  const [moneyChanges, setMoneyChanges] = useState(0);
+  const moneyChanged = useCallback(() => setMoneyChanges((n) => n + 1), []);
 
   useEffect(() => {
     setState({ kind: "loading" });
     apiGet<Trip>(auth, `/api/trips/${tripId}`)
-      .then((trip) => setState({ kind: "ok", trip, editing: false }))
+      .then((trip) => setState({ kind: "ok", trip }))
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
   }, [auth, tripId, onSignedOut]);
 
-  if (state.kind === "loading") return <Content><p role="status">Loading…</p></Content>;
-  if (state.kind === "error") return <Content><p role="alert">Couldn't load this Trip.</p></Content>;
+  if (state.kind === "loading") return <Content><Loading>Loading…</Loading></Content>;
+  if (state.kind === "error") return <Content><Problem className="mt-0">Couldn't load this Trip.</Problem></Content>;
 
   const { trip } = state;
-  if (state.editing) {
-    async function save({ name, startDate, endDate, howToPay }: TripFields) {
-      const saved = await apiSend<Trip>(auth, "PATCH", `/api/trips/${trip.id}`, { name, startDate, endDate, howToPay });
-      setState({ kind: "ok", trip: saved, editing: false });
-      onChanged(saved);
-    }
-    return (
-      <Content>
-        <TripForm trip={trip} onSubmit={save} onCancel={() => setState({ ...state, editing: false })} />
-      </Content>
-    );
-  }
 
   if (!trip.viewer.isConductor) {
     return (
@@ -107,64 +99,138 @@ function TripContent({
     );
   }
 
+  const changed = (saved: Trip) => setState({ kind: "ok", trip: saved });
+  return (
+    <Content>
+      <Tabs
+        tabs={[
+          {
+            name: "Dashboard",
+            // A new Dashboard after each money change, so it never shows stale figures.
+            content: <Dashboard key={moneyChanges} auth={auth} trip={trip} onSignedOut={onSignedOut} />,
+          },
+          {
+            name: "Expenses",
+            content: <Expenses auth={auth} trip={trip} onSignedOut={onSignedOut} onChanged={moneyChanged} />,
+          },
+          {
+            name: "Repayments",
+            content: <Repayments auth={auth} trip={trip} onSignedOut={onSignedOut} onChanged={moneyChanged} />,
+          },
+          {
+            name: "Trip",
+            content: (
+              <ConductorTrip
+                auth={auth}
+                trip={trip}
+                onChanged={(saved) => {
+                  changed(saved);
+                  onChanged(saved);
+                }}
+                onRosterChanged={changed}
+                onPreview={onPreview}
+                tripControls={tripControls}
+              />
+            ),
+          },
+        ]}
+      />
+    </Content>
+  );
+}
+
+/**
+ * The Conductor's Trip tab: who's coming (and adding or deactivating them), how to pay, the
+ * Trip's details with Edit Trip, and Preview as Traveler. Editing shows the Trip form in place
+ * of the tab, so saving comes back here.
+ */
+function ConductorTrip({
+  auth,
+  trip,
+  onChanged,
+  onRosterChanged,
+  onPreview,
+  tripControls,
+}: {
+  auth: Auth;
+  trip: Trip;
+  /** After an edit: the Trip's name and dates are in the header too. */
+  onChanged: (trip: Trip) => void;
+  onRosterChanged: (trip: Trip) => void;
+  onPreview: (preview: Preview) => void;
+  tripControls: ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+
+  if (editing) {
+    async function save({ name, startDate, endDate, howToPay }: TripFields) {
+      const saved = await apiSend<Trip>(auth, "PATCH", `/api/trips/${trip.id}`, { name, startDate, endDate, howToPay });
+      setEditing(false);
+      onChanged(saved);
+    }
+    return <TripForm trip={trip} onSubmit={save} onCancel={() => setEditing(false)} />;
+  }
+
   // Everyone the Conductor can preview as: every Traveler but themselves, deactivated ones too (they can still sign in).
   const previewable = (trip.travelers ?? []).filter((t) => !t.isConductor);
 
-  // The Conductor's Trip, on one page for now: it gets its own tabs in a later ticket.
   return (
-    <Content>
-      <p className="text-xs text-muted">Amounts in {trip.currency}</p>
+    <>
+      <Roster auth={auth} trip={trip} onChanged={onRosterChanged} />
 
-      <Dashboard auth={auth} trip={trip} onSignedOut={onSignedOut} />
-      <h3 className="mt-6 text-sm font-medium">How to pay</h3>
-      <p className="mt-1 whitespace-pre-wrap">{trip.howToPay || "Not set yet."}</p>
+      <HowToPay howToPay={trip.howToPay} />
 
-      <Roster
-        auth={auth}
-        trip={trip}
-        onChanged={(changed) => setState({ kind: "ok", trip: changed, editing: false })}
-      />
-
-      <Expenses auth={auth} trip={trip} onSignedOut={onSignedOut} />
-      <Repayments auth={auth} trip={trip} onSignedOut={onSignedOut} />
-
-      <button
-        type="button"
-        onClick={() => setState({ ...state, editing: true })}
-        className="mt-6 rounded border border-line bg-white px-3 py-2 text-sm"
-      >
-        Edit Trip
-      </button>
+      <section className={`mt-4 ${card} text-sm`}>
+        <h2 className={label}>Dates</h2>
+        <p className="mt-1 font-semibold">{dateRange(trip.startDate, trip.endDate)}</p>
+        <h2 className={`mt-3 ${label}`}>Currency</h2>
+        <p className="mt-1 font-semibold">{trip.currency}</p>
+        <button type="button" onClick={() => setEditing(true)} className={`mt-4 w-full ${secondaryButton}`}>
+          Edit Trip
+        </button>
+      </section>
 
       {previewable.length > 0 && (
-        <div className="mt-6">
-          <label className="block text-sm font-medium">
-          Preview as
-          <select
-            aria-describedby="preview-help"
-            value=""
-            onChange={(event) => {
-              const traveler = previewable.find((t) => t.id === event.target.value);
-              if (traveler) onPreview({ travelerId: traveler.id, name: traveler.name });
-            }}
-            className="mt-1 w-full rounded border border-line bg-white px-3 py-2"
-          >
-            <option value="">Choose a Traveler</option>
-            {previewable.map((traveler) => (
-              <option key={traveler.id} value={traveler.id}>
-                {traveler.name}
-              </option>
-            ))}
-          </select>
+        <section className={`mt-4 ${card}`}>
+          <label className={fieldLabel}>
+            Preview as
+            <select
+              aria-describedby="preview-help"
+              value=""
+              onChange={(event) => {
+                const traveler = previewable.find((t) => t.id === event.target.value);
+                if (traveler) onPreview({ travelerId: traveler.id, name: traveler.name });
+              }}
+              className={input}
+            >
+              <option value="">Choose a Traveler</option>
+              {previewable.map((traveler) => (
+                <option key={traveler.id} value={traveler.id}>
+                  {traveler.name}
+                </option>
+              ))}
+            </select>
           </label>
-          <p id="preview-help" className="mt-1 text-xs text-muted">
+          <p id="preview-help" className={hint}>
             See exactly what they see, before you invite them. Nothing can be changed in a preview.
           </p>
-        </div>
+        </section>
       )}
 
       {tripControls}
-    </Content>
+    </>
+  );
+}
+
+/** How Travelers should pay the Conductor back: the dark card a Traveler sees on their Balance tab. */
+function HowToPay({ howToPay }: { howToPay: string }) {
+  return (
+    <section aria-labelledby="how-to-pay" className="mt-4 rounded-3xl bg-brand p-5 text-white">
+      <h2 id="how-to-pay" className="text-[11px] font-bold uppercase tracking-[0.18em] text-white/70">
+        How to pay
+      </h2>
+      <p className="mt-2 whitespace-pre-wrap text-sm">{howToPay || "Not set yet."}</p>
+    </section>
   );
 }
 
@@ -172,13 +238,13 @@ function TripContent({
 function TravelerTrip({ trip, tripControls }: { trip: Trip; tripControls: ReactNode }) {
   return (
     <>
-      <section aria-labelledby="travelers" className="rounded-3xl bg-white p-5">
+      <section aria-labelledby="travelers" className={card}>
         <h2 id="travelers" className={label}>
           Travelers
         </h2>
         <TravelerRoster trip={trip} />
       </section>
-      <section className="mt-4 rounded-3xl bg-white p-5 text-sm">
+      <section className={`mt-4 ${card} text-sm`}>
         <h2 className={label}>Dates</h2>
         <p className="mt-1 font-semibold">{dateRange(trip.startDate, trip.endDate)}</p>
         <h2 className={`mt-3 ${label}`}>Currency</h2>

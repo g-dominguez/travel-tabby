@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { openTab } from "./testing";
 
 const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
 
@@ -176,7 +177,9 @@ test("opens on the most recent Trip and shows its details and roster", async () 
   render(<App />);
 
   await tripOpened("Japan 2028");
-  expect(screen.getByText("Jun 1 – Jun 15, 2027")).toBeInTheDocument();
+  await openTab("Trip");
+  // On the Trip tab, as well as under the name in the header.
+  expect(within(screen.getByRole("main")).getByText("Jun 1 – Jun 15, 2027")).toBeInTheDocument();
   expect(screen.getByText("Venmo @olivia")).toBeInTheDocument();
   const roster = screen.getByRole("list", { name: "Travelers" });
   expect(within(roster).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Olivia", "Theo"]);
@@ -202,6 +205,7 @@ test("no Trip switcher for someone on one Trip", async () => {
 test("the Conductor edits a Trip's details, but not its currency", async () => {
   const { sent } = fakeApi({ trips: [trip("europe", "Europe 2027")] });
   render(<App />);
+  await openTab("Trip");
   fireEvent.click(await screen.findByRole("button", { name: "Edit Trip" }));
 
   expect(screen.queryByLabelText("Currency")).not.toBeInTheDocument();
@@ -228,7 +232,8 @@ test("a Traveler who isn't the Conductor sees no way to edit the Trip", async ()
   render(<App />);
 
   await tripOpened("Europe 2027");
-  expect(screen.queryByRole("button", { name: "Edit Trip" })).not.toBeInTheDocument();
+  // On any tab, shown or not.
+  expect(screen.queryByRole("button", { name: "Edit Trip", hidden: true })).not.toBeInTheDocument();
 });
 
 function rosterRows() {
@@ -242,6 +247,7 @@ test("the Conductor sees each Traveler's email and status", async () => {
   render(<App />);
 
   await tripOpened("Europe 2027");
+  await openTab("Trip");
 
   expect(rosterRows()).toEqual([
     "Olivia | olivia@example.com · Conductor",
@@ -256,6 +262,7 @@ test("the Conductor adds a Traveler by name and email", async () => {
   const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }])] });
   render(<App />);
   await tripOpened("Europe 2027");
+  await openTab("Trip");
 
   expect(screen.getByText(/No email is sent/)).toBeInTheDocument();
   fill("Name", "Theo");
@@ -276,6 +283,7 @@ test("the API's reason is shown when a Traveler can't be added", async () => {
   fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Theo" }])] });
   render(<App />);
   await tripOpened("Europe 2027");
+  await openTab("Trip");
 
   fill("Name", "Theodore");
   fill("Email", "theo@example.com");
@@ -288,6 +296,7 @@ test("the API's reason is shown when a Traveler can't be added", async () => {
 test("the Conductor renames a Traveler", async () => {
   const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Theo" }])] });
   render(<App />);
+  await openTab("Trip");
   fireEvent.click(await screen.findByRole("button", { name: "Rename Theo" }));
 
   fill("New name for Theo", "Theodore");
@@ -304,6 +313,7 @@ test("the Conductor renames a Traveler", async () => {
 test("the Conductor deactivates and reactivates a Traveler", async () => {
   const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Theo" }])] });
   render(<App />);
+  await openTab("Trip");
   fireEvent.click(await screen.findByRole("button", { name: "Deactivate Theo" }));
 
   fireEvent.click(await screen.findByRole("button", { name: "Reactivate Theo" }));
@@ -317,7 +327,7 @@ test("a Traveler sees only names, and no way to change the roster", async () => 
   render(<App />);
 
   await tripOpened("Europe 2027");
-  fireEvent.click(await screen.findByRole("button", { name: "Trip" }));
+  await openTab("Trip");
   const roster = screen.getByRole("list", { name: "Travelers" });
   expect(within(roster).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Olivia", "Theo"]);
   expect(screen.queryByRole("button", { name: "Add Traveler" })).not.toBeInTheDocument();

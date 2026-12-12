@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { openTab } from "./testing";
 
 const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
 
@@ -65,6 +66,7 @@ afterEach(() => vi.unstubAllGlobals());
 test("the Conductor can preview the Trip as any Traveler, and sees exactly what they see", async () => {
   const requests = fakeApi();
   render(<App />);
+  await openTab("Trip");
 
   const picker = await screen.findByRole("combobox", { name: "Preview as" });
   // Let the Conductor's own screens finish asking first, so only the preview's requests are counted below.
@@ -78,8 +80,9 @@ test("the Conductor can preview the Trip as any Traveler, and sees exactly what 
   expect(banner).toHaveTextContent("Previewing as Theo");
   expect(banner).toHaveTextContent("Read-only");
   expect(await screen.findByRole("list", { name: "Your Balance" })).toHaveTextContent("40.00");
-  expect(screen.queryByRole("region", { name: "Dashboard" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Edit Trip" })).not.toBeInTheDocument();
+  // On any tab, shown or not.
+  expect(screen.queryByRole("region", { name: "Dashboard", hidden: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit Trip", hidden: true })).not.toBeInTheDocument();
 
   const during = requests.slice(before);
   expect(during.length).toBeGreaterThan(0);
@@ -89,6 +92,7 @@ test("the Conductor can preview the Trip as any Traveler, and sees exactly what 
 test("leaving the preview goes back to the Conductor's own view", async () => {
   const requests = fakeApi();
   render(<App />);
+  await openTab("Trip");
   fireEvent.change(await screen.findByRole("combobox", { name: "Preview as" }), { target: { value: "theo" } });
   const banner = await screen.findByRole("region", { name: "Preview" });
   await screen.findByRole("list", { name: "Your Balance" });
@@ -108,12 +112,13 @@ test("a Traveler has no way to preview", async () => {
   render(<App />);
 
   await screen.findByRole("list", { name: "Your Balance" });
-  expect(screen.queryByRole("combobox", { name: "Preview as" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Preview as", hidden: true })).not.toBeInTheDocument();
 });
 
 test("a preview shows the Traveler's tabs, with the banner on every one", async () => {
   fakeApi();
   render(<App />);
+  await openTab("Trip");
   fireEvent.change(await screen.findByRole("combobox", { name: "Preview as" }), { target: { value: "theo" } });
   await screen.findByRole("list", { name: "Your Balance" });
 

@@ -71,18 +71,21 @@ export function SignIn({ auth, onSignedIn }: { auth: Auth; onSignedIn: () => voi
             {demoProblem && <Problem>{demoProblem}</Problem>}
           </section>
         )}
-        <form onSubmit={sendCode} className={card}>
-          <h2 className="text-lg font-bold">Sign in</h2>
-          <p className="mt-1 text-sm text-muted">We'll email you a one-time code. No password needed.</p>
-          <label className={`mt-4 ${fieldLabel}`}>
-            Email
-            <input name="email" type="email" required autoComplete="email" className={input} />
-          </label>
-          <button type="submit" disabled={busy} className={button}>
-            Email me a sign-in code
-          </button>
-          {problem && <Problem>{problem}</Problem>}
-        </form>
+        {/* No email code on the demo (#43): anyone can add a real email there, so its pool sends no codes. */}
+        {!demo && (
+          <form onSubmit={sendCode} className={card}>
+            <h2 className="text-lg font-bold">Sign in</h2>
+            <p className="mt-1 text-sm text-muted">We'll email you a one-time code. No password needed.</p>
+            <label className={`mt-4 ${fieldLabel}`}>
+              Email
+              <input name="email" type="email" required autoComplete="email" className={input} />
+            </label>
+            <button type="submit" disabled={busy} className={button}>
+              Email me a sign-in code
+            </button>
+            {problem && <Problem>{problem}</Problem>}
+          </form>
+        )}
       </>
     );
   }

@@ -389,10 +389,20 @@ def test_demo_pool_runs_the_demo_sign_in_steps_for_the_demo_users_only(demo: Tem
     )
 
 
-def test_demo_web_client_also_allows_the_custom_sign_in(demo: Template):
+def test_demo_web_client_allows_only_the_custom_sign_in_not_email_codes(demo: Template):
+    # USER_AUTH is the flow email codes use; without it Cognito refuses to start one.
     demo.has_resource_properties(
         "AWS::Cognito::UserPoolClient",
-        {"ExplicitAuthFlows": ["ALLOW_CUSTOM_AUTH", "ALLOW_USER_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]},
+        {"ExplicitAuthFlows": ["ALLOW_CUSTOM_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]},
+    )
+
+
+def test_demo_pool_cannot_send_a_sign_in_code(demo: Template):
+    # A visitor can add any real email as a Traveler, so the demo pool must never
+    # email it a code. PASSWORD has to be listed, and nobody has one (ADR 0004).
+    demo.has_resource_properties(
+        "AWS::Cognito::UserPool",
+        {"Policies": Match.object_like({"SignInPolicy": {"AllowedFirstAuthFactors": ["PASSWORD"]}})},
     )
 
 
@@ -462,7 +472,7 @@ def test_demo_reset_runs_every_night_at_3am_pacific(demo: Template):
     )
 
 
-def test_demo_reset_can_only_wipe_and_reseed_its_table_and_its_demo_users(demo: Template):
+def test_demo_reset_can_only_wipe_and_reseed_its_table_and_its_own_pool(demo: Template):
     (pool_id,) = demo.find_resources("AWS::Cognito::UserPool")
     (table_id,) = demo.find_resources("AWS::DynamoDB::GlobalTable")
     policies = demo.find_resources("AWS::IAM::Policy")
@@ -477,7 +487,12 @@ def test_demo_reset_can_only_wipe_and_reseed_its_table_and_its_demo_users(demo: 
         "dynamodb:Scan",
     ]
     assert table_id in str(by_service["dynamodb"]["Resource"])
-    assert sorted(_list(by_service["cognito-idp"]["Action"])) == ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"]
+    assert sorted(_list(by_service["cognito-idp"]["Action"])) == [
+        "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminDeleteUser",  # visitors' accounts
+        "cognito-idp:AdminGetUser",
+        "cognito-idp:ListUsers",
+    ]
     assert by_service["cognito-idp"]["Resource"] == {"Fn::GetAtt": [pool_id, "Arn"]}
     assert set(by_service) == {"dynamodb", "cognito-idp"}
 

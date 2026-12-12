@@ -296,7 +296,10 @@ def _sign_in(
     send from (see docs/adr/0004). The identity is this stage's host, verified
     with DKIM records in the hosted zone.
 
-    With demo users, the pool also lets them, and only them, in without a code.
+    With demo users, the "Try as" buttons are the only way in: the pool lets
+    them, and only them, in without a code, and sends no codes at all. A
+    visitor can add any real email as a Traveler, so a demo that sent codes
+    could be used to email strangers (#43).
     """
     host = config.host(domain)
     zone = route53.PublicHostedZone.from_public_hosted_zone_attributes(
@@ -330,8 +333,9 @@ def _sign_in(
         sign_in_case_sensitive=False,
         sign_in_policy=cognito.SignInPolicy(
             # Cognito requires PASSWORD in the list. Nobody has a password: users
-            # are created without one, so email codes are the only way in.
-            allowed_first_auth_factors=cognito.AllowedFirstAuthFactors(password=True, email_otp=True),
+            # are created without one, so email codes are the only way in
+            # (or, with demo users, the "Try as" buttons, and no codes).
+            allowed_first_auth_factors=cognito.AllowedFirstAuthFactors(password=True, email_otp=demo_users is None),
         ),
         # If someone changes their email, keep the old one active until the new
         # one is verified.
@@ -355,9 +359,10 @@ def _sign_in(
     web_client = user_pool.add_client(
         "WebClient",
         generate_secret=False,  # a browser can't keep a secret
-        # Choice-based sign-in (USER_AUTH); refresh is always allowed. Custom
-        # sign-in (CUSTOM_AUTH) is the demo's "Try as": without it, Cognito refuses that flow.
-        auth_flows=cognito.AuthFlow(user=True, custom=demo_users is not None),
+        # Choice-based sign-in (USER_AUTH), which email codes use; refresh is
+        # always allowed. With demo users it's custom sign-in (CUSTOM_AUTH, the
+        # "Try as" buttons) instead, so Cognito refuses to start an email code.
+        auth_flows=cognito.AuthFlow(user=demo_users is None, custom=demo_users is not None),
         disable_o_auth=True,  # the app has its own sign-in screens, not Cognito's hosted pages
         prevent_user_existence_errors=True,
         refresh_token_validity=REFRESH_TOKEN_VALIDITY,
@@ -427,7 +432,8 @@ def _demo_reset(
     demo_users: DemoUsers,
     api_src: Path,
 ) -> None:
-    """Put the demo table back to its seed data every night (api/.../demo_seed.py).
+    """Put the demo table back to its seed data every night (api/.../demo_seed.py),
+    and delete every sign-in account in the demo pool but the demo users.
 
     It's the API's own code, so the seed goes through the API's own checks.
     Run it by hand with `make reset-demo`. Everything here is named DemoReset*.
@@ -456,8 +462,15 @@ def _demo_reset(
         "dynamodb:BatchWriteItem",  # delete them
         "dynamodb:PutItem",  # write the seed (a transaction is authorized item by item)
     )
-    # Recreate a demo user a visitor deleted; look one up if it's there.
-    user_pool.grant(reset, "cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser")
+    user_pool.grant(
+        reset,
+        # Recreate a demo user a visitor deleted; look one up if it's there.
+        "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminGetUser",
+        # Delete the accounts visitors made by adding Travelers.
+        "cognito-idp:ListUsers",
+        "cognito-idp:AdminDeleteUser",
+    )
 
     # What the schedule runs as. Only EventBridge Scheduler working for this
     # account may use it, so no other account's schedule can borrow it.

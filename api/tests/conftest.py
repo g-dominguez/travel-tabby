@@ -131,9 +131,17 @@ class FakeAccounts:
     def account_for(self, email: str) -> str:
         return self.ids.setdefault(email.lower(), f"sub-{len(self.ids) + 1}")
 
+    def delete_all_except(self, keep: set[str]) -> int:
+        kept = {email.lower() for email in keep}
+        doomed = [email for email in self.ids if email not in kept]
+        for email in doomed:
+            del self.ids[email]
+        return len(doomed)
+
 
 @pytest.fixture
 def accounts(monkeypatch) -> FakeAccounts:
     fake = FakeAccounts()
     monkeypatch.setattr("travel_tabby_api.accounts.account_for", fake.account_for)
+    monkeypatch.setattr("travel_tabby_api.accounts.delete_all_except", fake.delete_all_except)
     return fake

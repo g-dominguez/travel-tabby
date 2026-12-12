@@ -136,6 +136,21 @@ def test_a_reset_makes_sure_both_demo_users_have_a_sign_in_account(api: Api, acc
     assert set(accounts.ids) == {DEMO_CONDUCTOR, DEMO_TRAVELER}
 
 
+def test_a_reset_deletes_the_accounts_visitors_made_and_keeps_the_demo_users(api: Api, accounts: FakeAccounts):
+    # A visitor, as the demo Conductor, adds a real person as a Traveler:
+    # the API makes that person a sign-in account in the demo pool.
+    demo_seed.reset(TODAY)
+    trip_id = demo_trip(api, CONDUCTOR)
+    added = api("POST", f"/api/trips/{trip_id}/travelers", claims=CONDUCTOR, body={"name": "Real", "email": "someone@example.org"})
+    assert added.status == 201, added.body
+    assert "someone@example.org" in accounts.ids
+
+    summary = demo_seed.handler({}, None)
+
+    assert set(accounts.ids) == {DEMO_CONDUCTOR, DEMO_TRAVELER}
+    assert summary["accountsDeleted"] == 1
+
+
 @pytest.mark.parametrize("stage", ["prod", "test", ""])
 def test_a_reset_refuses_to_run_anywhere_but_the_demo(api: Api, monkeypatch, stage: str):
     demo_seed.reset(TODAY)

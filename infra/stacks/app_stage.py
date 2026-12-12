@@ -30,6 +30,15 @@ from constructs import Construct
 LOG_RETENTION = logs.RetentionDays.ONE_MONTH
 SENDER_VERIFIED_SRC = Path(__file__).resolve().parent / "sender_verified"
 DEMO_SIGN_IN_SRC = Path(__file__).resolve().parent / "demo_sign_in"
+SITE_ASSETS = "assets"
+"""Where Vite puts the bundle, each file named after its content (web/dist/assets)."""
+ASSETS_CACHE_CONTROL = [
+    s3deploy.CacheControl.set_public(),
+    s3deploy.CacheControl.max_age(Duration.days(365)),
+    s3deploy.CacheControl.immutable(),
+]
+PAGE_CACHE_CONTROL = [s3deploy.CacheControl.no_cache()]
+"""Browsers may keep a copy but must ask whether it's still current before using it."""
 REFRESH_TOKEN_VALIDITY = Duration.days(365)
 """How long a device stays signed in."""
 
@@ -288,9 +297,32 @@ class AppStack(Stack):
         route53.ARecord(self, "SiteAddress", zone=zone, record_name=host, target=alias)
         route53.AaaaRecord(self, "SiteAddressIpv6", zone=zone, record_name=host, target=alias)
 
-        s3deploy.BucketDeployment(
+        # The built app's bundle (Vite names each file after its content, e.g. index-DcM6qjKk.js),
+        # kept by browsers for a year: a new build makes new names, so a kept copy is never stale.
+        # Old bundles stay in the bucket (no prune), so a page loaded before a deploy can still fetch its own.
+        # Both deployments run on one shared CDK function, so they share its log group too.
+        deployment_logs = _log_group(self, "SiteDeploymentLogs")
+        assets = s3deploy.BucketDeployment(
+            self,
+            "SiteAssetsDeployment",
+            sources=[s3deploy.Source.asset(str(web_dist))],
+            exclude=["*"],
+            include=[f"{SITE_ASSETS}/*"],
+            prune=False,
+            destination_bucket=site_bucket,
+            cache_control=ASSETS_CACHE_CONTROL,
+            memory_limit=512,
+            log_group=deployment_logs,
+        )
+        # Everything else (index.html, config.json, the manifest, the service worker, icons) keeps its
+        # name across builds, so browsers must check for a new copy before using theirs (#49). That's
+        # how an update reaches a phone: the next time the app loads, it gets the new index.html,
+        # which names the new bundle.
+        site = s3deploy.BucketDeployment(
             self,
             "SiteDeployment",
+            exclude=[f"{SITE_ASSETS}/*"],  # the bundle's own deployment owns these; excluded, they're never pruned here
+            cache_control=PAGE_CACHE_CONTROL,
             sources=[
                 s3deploy.Source.asset(str(web_dist)),
                 # What the web app needs to talk to Cognito, filled in at deploy time.
@@ -308,8 +340,10 @@ class AppStack(Stack):
             distribution=distribution,
             distribution_paths=["/*"],
             memory_limit=512,
-            log_group=_log_group(self, "SiteDeploymentLogs"),
+            log_group=deployment_logs,
         )
+        # The new bundle is in place before any page that names it.
+        site.node.add_dependency(assets)
 
         cdk.CfnOutput(self, "SiteUrl", value=f"https://{host}")
         # CloudFront's own address for the site, still served: handy to tell a DNS problem from a site problem.

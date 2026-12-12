@@ -7,7 +7,10 @@
  * refresh token expires (365 days).
  */
 
-export type AuthConfig = { region: string; userPoolId: string; userPoolClientId: string };
+/** The demo stage's fixed users, behind its "Try as" buttons. Only the demo stage's config lists them. */
+export type DemoUsers = { conductor: string; traveler: string };
+
+export type AuthConfig = { region: string; userPoolId: string; userPoolClientId: string; demoUsers?: DemoUsers };
 
 /** A sign-in in progress: a code was (maybe) emailed and we wait for it. */
 export type PendingSignIn = { email: string; session: string | null };
@@ -57,7 +60,17 @@ export function createAuth(config: AuthConfig, storage: Storage = localStorage) 
     else storage.removeItem(STORAGE_KEY);
   }
 
+  function keep(result: Record<string, any>): boolean {
+    const tokens = result.AuthenticationResult;
+    if (!tokens) return false;
+    store({ idToken: tokens.IdToken, refreshToken: tokens.RefreshToken });
+    return true;
+  }
+
   return {
+    /** The demo users, on the demo stage only. */
+    demoUsers: config.demoUsers ?? null,
+
     isSignedIn(): boolean {
       return stored() !== null;
     },
@@ -94,14 +107,32 @@ export function createAuth(config: AuthConfig, storage: Storage = localStorage) 
           Session: pending.session,
           ChallengeResponses: { USERNAME: pending.email, EMAIL_OTP_CODE: code.trim() },
         });
-        const tokens = result.AuthenticationResult;
-        if (!tokens) return false;
-        store({ idToken: tokens.IdToken, refreshToken: tokens.RefreshToken });
-        return true;
+        return keep(result);
       } catch (error) {
         if (error instanceof CognitoError) return false;
         throw error;
       }
+    },
+
+    /**
+     * The demo's "Try as": sign in as a demo user with no email code, through
+     * Cognito's custom sign-in. Its one challenge asks nothing; the demo
+     * stage's trigger lets the demo users through and nobody else. Prod's
+     * Cognito refuses this flow outright. Throws if it doesn't work.
+     */
+    async tryAs(email: string): Promise<void> {
+      const started = await call("InitiateAuth", {
+        AuthFlow: "CUSTOM_AUTH",
+        ClientId: config.userPoolClientId,
+        AuthParameters: { USERNAME: email },
+      });
+      const result = await call("RespondToAuthChallenge", {
+        ChallengeName: "CUSTOM_CHALLENGE",
+        ClientId: config.userPoolClientId,
+        Session: started.Session,
+        ChallengeResponses: { USERNAME: email, ANSWER: "demo" },
+      });
+      if (!keep(result)) throw new CognitoError("NoTokens", "The demo sign-in didn't finish");
     },
 
     /**

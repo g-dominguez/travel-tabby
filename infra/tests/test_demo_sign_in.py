@@ -1,0 +1,113 @@
+"""The demo stage's "Try as" sign-in: Cognito's custom sign-in steps, open only to the demo users."""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+SOURCE = Path(__file__).resolve().parents[1] / "stacks" / "demo_sign_in" / "index.py"
+DEMO_CONDUCTOR = "conductor@demo.travel-tabby.com"
+DEMO_TRAVELER = "traveler@demo.travel-tabby.com"
+
+
+@pytest.fixture
+def trigger(monkeypatch):
+    monkeypatch.setenv("DEMO_EMAILS", f"{DEMO_CONDUCTOR},{DEMO_TRAVELER}")
+    spec = importlib.util.spec_from_file_location("demo_sign_in", SOURCE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def event(step: str, *, email: str | None = DEMO_TRAVELER, verified: bool = True, session=(), **request) -> dict:
+    """A Cognito trigger event for one step of the custom sign-in."""
+    attributes = {} if email is None else {"email": email, "email_verified": str(verified).lower()}
+    return {
+        "triggerSource": f"{step}_Authentication",
+        "request": {"userAttributes": attributes, "session": list(session), **request},
+        "response": {},
+    }
+
+
+def passed(result: bool) -> dict:
+    return {"challengeName": "CUSTOM_CHALLENGE", "challengeResult": result}
+
+
+# Define: the steps of the sign-in.
+
+
+@pytest.mark.parametrize("email", [DEMO_CONDUCTOR, DEMO_TRAVELER, DEMO_TRAVELER.upper()])
+def test_a_demo_user_is_asked_the_one_custom_challenge(trigger, email):
+    response = trigger.handler(event("DefineAuthChallenge", email=email), None)["response"]
+
+    assert response == {"challengeName": "CUSTOM_CHALLENGE", "issueTokens": False, "failAuthentication": False}
+
+
+def test_a_demo_user_who_passed_the_challenge_is_signed_in(trigger):
+    response = trigger.handler(event("DefineAuthChallenge", session=[passed(True)]), None)["response"]
+
+    assert response == {"issueTokens": True, "failAuthentication": False}
+
+
+def test_a_demo_user_who_failed_the_challenge_is_not_signed_in(trigger):
+    response = trigger.handler(event("DefineAuthChallenge", session=[passed(False)]), None)["response"]
+
+    assert response == {"issueTokens": False, "failAuthentication": True}
+
+
+@pytest.mark.parametrize(
+    "who",
+    [
+        {"email": "someone@example.com"},  # a real person with an account in the demo pool
+        {"email": None},  # no email at all
+        {"email": DEMO_TRAVELER, "verified": False},  # an unverified copy of a demo address
+        {"email": DEMO_TRAVELER, "userNotFound": True},  # Cognito's stand-in for an unknown user
+    ],
+)
+def test_nobody_else_can_use_the_demo_sign_in(trigger, who):
+    response = trigger.handler(event("DefineAuthChallenge", **who), None)["response"]
+
+    assert response == {"issueTokens": False, "failAuthentication": True}
+
+
+def test_nobody_else_is_signed_in_even_after_a_passed_challenge(trigger):
+    request = event("DefineAuthChallenge", email="someone@example.com", session=[passed(True)])
+
+    assert trigger.handler(request, None)["response"]["issueTokens"] is False
+
+
+# Create: the challenge itself. There's nothing to send: no code, no email.
+
+
+def test_the_challenge_sends_nothing(trigger):
+    response = trigger.handler(event("CreateAuthChallenge", challengeName="CUSTOM_CHALLENGE"), None)["response"]
+
+    assert response == {"publicChallengeParameters": {}, "privateChallengeParameters": {}, "challengeMetadata": "DEMO"}
+
+
+# Verify: any answer passes for a demo user (the button sends one), none for anyone else.
+
+
+def test_a_demo_user_passes_the_challenge(trigger):
+    request = event("VerifyAuthChallengeResponse", challengeAnswer="demo")
+
+    assert trigger.handler(request, None)["response"] == {"answerCorrect": True}
+
+
+def test_anyone_else_fails_the_challenge(trigger):
+    request = event("VerifyAuthChallengeResponse", email="someone@example.com", challengeAnswer="demo")
+
+    assert trigger.handler(request, None)["response"] == {"answerCorrect": False}
+
+
+def test_an_unexpected_trigger_is_refused(trigger):
+    with pytest.raises(ValueError):
+        trigger.handler({"triggerSource": "PreSignUp_SignUp", "request": {}, "response": {}}, None)
+
+
+def test_with_no_demo_users_configured_nobody_gets_in(trigger, monkeypatch):
+    monkeypatch.setenv("DEMO_EMAILS", "")
+
+    response = trigger.handler(event("DefineAuthChallenge", email=""), None)["response"]
+
+    assert response["failAuthentication"] is True

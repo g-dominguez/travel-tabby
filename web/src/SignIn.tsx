@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react";
 import type { Auth, PendingSignIn } from "./auth";
-import { card, fieldLabel, input, primaryButton, Problem, textButton } from "./ui";
+import { card, fieldLabel, input, primaryButton, Problem, secondaryButton, textButton } from "./ui";
 
 const button = `mt-4 w-full ${primaryButton}`;
 
@@ -8,6 +8,7 @@ export function SignIn({ auth, onSignedIn }: { auth: Auth; onSignedIn: () => voi
   const [pending, setPending] = useState<PendingSignIn | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [demoProblem, setDemoProblem] = useState<string | null>(null);
 
   async function sendCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -18,6 +19,19 @@ export function SignIn({ auth, onSignedIn }: { auth: Auth; onSignedIn: () => voi
       setPending(await auth.sendCode(email));
     } catch {
       setProblem("Couldn't send a code right now. Try again in a minute.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function tryAs(email: string) {
+    setBusy(true);
+    setDemoProblem(null);
+    try {
+      await auth.tryAs(email);
+      return onSignedIn();
+    } catch {
+      setDemoProblem("Couldn't sign in to the demo right now. Try again in a minute.");
     } finally {
       setBusy(false);
     }
@@ -39,19 +53,37 @@ export function SignIn({ auth, onSignedIn }: { auth: Auth; onSignedIn: () => voi
   }
 
   if (!pending) {
+    const demo = auth.demoUsers;
     return (
-      <form onSubmit={sendCode} className={card}>
-        <h2 className="text-lg font-bold">Sign in</h2>
-        <p className="mt-1 text-sm text-muted">We'll email you a one-time code. No password needed.</p>
-        <label className={`mt-4 ${fieldLabel}`}>
-          Email
-          <input name="email" type="email" required autoComplete="email" className={input} />
-        </label>
-        <button type="submit" disabled={busy} className={button}>
-          Email me a sign-in code
-        </button>
-        {problem && <Problem>{problem}</Problem>}
-      </form>
+      <>
+        {demo && (
+          <section className={`mb-4 ${card}`}>
+            <h2 className="text-lg font-bold">Try the demo</h2>
+            <p className="mt-1 text-sm text-muted">Sign in as a made-up Conductor or Traveler, no email needed.</p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button type="button" disabled={busy} onClick={() => tryAs(demo.conductor)} className={primaryButton}>
+                Try as Conductor
+              </button>
+              <button type="button" disabled={busy} onClick={() => tryAs(demo.traveler)} className={secondaryButton}>
+                Try as Traveler
+              </button>
+            </div>
+            {demoProblem && <Problem>{demoProblem}</Problem>}
+          </section>
+        )}
+        <form onSubmit={sendCode} className={card}>
+          <h2 className="text-lg font-bold">Sign in</h2>
+          <p className="mt-1 text-sm text-muted">We'll email you a one-time code. No password needed.</p>
+          <label className={`mt-4 ${fieldLabel}`}>
+            Email
+            <input name="email" type="email" required autoComplete="email" className={input} />
+          </label>
+          <button type="submit" disabled={busy} className={button}>
+            Email me a sign-in code
+          </button>
+          {problem && <Problem>{problem}</Problem>}
+        </form>
+      </>
     );
   }
 

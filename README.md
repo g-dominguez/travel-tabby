@@ -46,6 +46,8 @@ aws cognito-idp admin-create-user --region us-east-1 --user-pool-id <UserPoolId>
   --user-attributes Name=email,Value=friend@example.com Name=email_verified,Value=true
 ```
 
+**Demo sign-in.** The demo stage also has two made-up users, `conductor@demo.<domain>` and `traveler@demo.<domain>`, created by the deploy. Its sign-in screen has "Try as Conductor" and "Try as Traveler" buttons that sign in as them without an email code, through Cognito's custom sign-in (`infra/stacks/demo_sign_in/`). The demo Conductor is added to the demo allow-list automatically. Prod has none of this: no demo users, no buttons, and its Cognito app client refuses the custom sign-in flow.
+
 ## Credits
 
 The party-cats picture on the Balance screen (`web/src/assets/party-cats.webp`) is AI-generated, made with Google Gemini.

@@ -107,6 +107,20 @@ test("leaving the preview goes back to the Conductor's own view", async () => {
   expect(requests.slice(before).every((r) => r.previewAs === null)).toBe(true);
 });
 
+test("a preview has no Sign out button, so a stray tap can't sign the Conductor out; leaving it brings it back", async () => {
+  fakeApi();
+  render(<App />);
+  await openTab("Trip");
+  expect(await screen.findByRole("button", { name: "Sign out" })).toBeInTheDocument();
+
+  fireEvent.change(await screen.findByRole("combobox", { name: "Preview as" }), { target: { value: "theo" } });
+  const banner = await screen.findByRole("region", { name: "Preview" });
+
+  expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
+  fireEvent.click(within(banner).getByRole("button", { name: "Exit preview" }));
+  expect(await screen.findByRole("button", { name: "Sign out" })).toBeInTheDocument();
+});
+
 test("a Traveler has no way to preview", async () => {
   fakeApi({ isConductor: false });
   render(<App />);

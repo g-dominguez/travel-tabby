@@ -163,18 +163,37 @@ test("a signed-in person stays signed in after the browser restarts", async () =
   expect(screen.queryByLabelText("Email")).not.toBeInTheDocument();
 });
 
-test("signing out forgets the session and revokes it at Cognito", async () => {
+test("signing out, once confirmed, forgets the session and revokes it at Cognito", async () => {
   const { calls } = fakeBackend();
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
   const { unmount } = render(<App />);
   await signIn();
 
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+  expect(confirm).toHaveBeenCalledOnce();
 
   expect(await screen.findByLabelText("Email")).toBeInTheDocument();
   expect(calls.find((c) => c.target === "RevokeToken")?.body).toEqual({ Token: "refresh-1", ClientId: "client-1" });
   unmount();
   render(<App />);
   expect(await screen.findByLabelText("Email")).toBeInTheDocument();
+});
+
+test("cancelling sign out keeps the person signed in, and tells Cognito nothing", async () => {
+  const { calls } = fakeBackend();
+  vi.stubGlobal("confirm", vi.fn(() => false));
+  const { unmount } = render(<App />);
+  await signIn();
+
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+  expect(screen.getByText("No Trips yet.")).toBeInTheDocument();
+  expect(calls.some((c) => c.target === "RevokeToken")).toBe(false);
+  unmount();
+  render(<App />);
+  expect(await screen.findByText("No Trips yet.")).toBeInTheDocument();
 });
 
 test("an expired ID token is refreshed before calling the API", async () => {

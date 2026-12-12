@@ -6,6 +6,7 @@ from pathlib import Path
 import aws_cdk as cdk
 from aws_cdk import Duration, RemovalPolicy, Stack
 from aws_cdk import aws_apigatewayv2 as apigw
+from aws_cdk import aws_certificatemanager as acm
 from aws_cdk import aws_cloudfront as cloudfront
 from aws_cdk import aws_cloudfront_origins as origins
 from aws_cdk import aws_cognito as cognito
@@ -14,6 +15,7 @@ from aws_cdk import aws_iam as iam
 from aws_cdk import aws_lambda as lambda_
 from aws_cdk import aws_logs as logs
 from aws_cdk import aws_route53 as route53
+from aws_cdk import aws_route53_targets as route53_targets
 from aws_cdk import aws_s3 as s3
 from aws_cdk import aws_s3_deployment as s3deploy
 from aws_cdk import aws_scheduler as scheduler
@@ -119,7 +121,8 @@ class TravelTabbyStage(cdk.Stage):
 class AppStack(Stack):
     """Sign-in, table, API and website for one stage.
 
-    The website and the API share one CloudFront domain: /api/* goes to API
+    The website and the API share one CloudFront distribution, served at the
+    stage's host (travel-tabby.com, demo.travel-tabby.com): /api/* goes to API
     Gateway, everything else to the S3 bucket. Same origin, so no CORS and no
     API URL to inject into the frontend.
     """
@@ -137,8 +140,12 @@ class AppStack(Stack):
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
+        host = config.host(domain)
+        zone = route53.PublicHostedZone.from_public_hosted_zone_attributes(
+            self, "Zone", hosted_zone_id=domain.hosted_zone_id, zone_name=domain.name
+        )
         demo_users = config.demo_users(domain)
-        user_pool, web_client = _sign_in(self, config, domain, demo_users)
+        user_pool, web_client = _sign_in(self, config, host, zone, demo_users)
 
         table = dynamodb.TableV2(
             self,
@@ -239,10 +246,25 @@ class AppStack(Stack):
             enforce_ssl=True,
         )
 
+        # The HTTPS certificate for this stage's host. CloudFront only takes
+        # certificates from us-east-1, where the stacks deploy. ACM proves we own
+        # the host with a DNS record it adds to the zone, and keeps that record to
+        # renew the certificate by itself before it expires.
+        certificate = acm.Certificate(
+            self,
+            "Certificate",
+            domain_name=host,
+            validation=acm.CertificateValidation.from_dns(zone),
+        )
+
         distribution = cloudfront.Distribution(
             self,
             "Distribution",
             comment=f"Travel Tabby ({config.name})",
+            domain_names=[host],
+            certificate=certificate,
+            # Refuse browsers that can only speak TLS older than 1.2.
+            minimum_protocol_version=cloudfront.SecurityPolicyProtocol.TLS_V1_2_2025,
             default_root_object="index.html",
             price_class=cloudfront.PriceClass.PRICE_CLASS_100,
             default_behavior=cloudfront.BehaviorOptions(
@@ -259,6 +281,12 @@ class AppStack(Stack):
                 ),
             },
         )
+
+        # Point the host at CloudFront: an alias record, which (unlike a CNAME)
+        # also works for the bare domain. One for IPv4 (A), one for IPv6 (AAAA).
+        alias = route53.RecordTarget.from_alias(route53_targets.CloudFrontTarget(distribution))
+        route53.ARecord(self, "SiteAddress", zone=zone, record_name=host, target=alias)
+        route53.AaaaRecord(self, "SiteAddressIpv6", zone=zone, record_name=host, target=alias)
 
         s3deploy.BucketDeployment(
             self,
@@ -283,12 +311,14 @@ class AppStack(Stack):
             log_group=_log_group(self, "SiteDeploymentLogs"),
         )
 
-        cdk.CfnOutput(self, "SiteUrl", value=f"https://{distribution.distribution_domain_name}")
+        cdk.CfnOutput(self, "SiteUrl", value=f"https://{host}")
+        # CloudFront's own address for the site, still served: handy to tell a DNS problem from a site problem.
+        cdk.CfnOutput(self, "DistributionUrl", value=f"https://{distribution.distribution_domain_name}")
         cdk.CfnOutput(self, "UserPoolId", value=user_pool.user_pool_id)
 
 
 def _sign_in(
-    scope: Construct, config: StageConfig, domain: Domain, demo_users: DemoUsers | None
+    scope: Construct, config: StageConfig, host: str, zone: route53.IHostedZone, demo_users: DemoUsers | None
 ) -> tuple[cognito.UserPool, cognito.UserPoolClient]:
     """Invite-only, passwordless sign-in: a one-time code by email.
 
@@ -301,10 +331,6 @@ def _sign_in(
     visitor can add any real email as a Traveler, so a demo that sent codes
     could be used to email strangers (#43).
     """
-    host = config.host(domain)
-    zone = route53.PublicHostedZone.from_public_hosted_zone_attributes(
-        scope, "Zone", hosted_zone_id=domain.hosted_zone_id, zone_name=domain.name
-    )
     sender = ses.EmailIdentity(scope, "SignInSender", identity=ses.Identity.domain(host))
     # DKIM: three DNS records that let SES sign mail as this host. They also
     # prove to SES that we own the domain, which verifies the identity.

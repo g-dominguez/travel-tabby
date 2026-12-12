@@ -147,6 +147,55 @@ def test_api_is_served_under_api_path_without_caching(prod: Template):
     )
 
 
+@pytest.mark.parametrize(("stage", "host"), [("prod", "example.com"), ("demo", "demo.example.com")])
+def test_each_stage_is_served_over_https_at_its_own_host(stage: str, host: str, request):
+    template: Template = request.getfixturevalue(stage)
+    template.has_resource_properties(
+        "AWS::CertificateManager::Certificate",
+        {
+            "DomainName": host,
+            "ValidationMethod": "DNS",
+            "DomainValidationOptions": [{"DomainName": host, "HostedZoneId": "Z0TEST"}],
+        },
+    )
+    template.has_resource_properties(
+        "AWS::CloudFront::Distribution",
+        {
+            "DistributionConfig": Match.object_like(
+                {
+                    "Aliases": [host],
+                    "ViewerCertificate": {
+                        "AcmCertificateArn": {"Ref": Match.string_like_regexp("^Certificate")},
+                        "MinimumProtocolVersion": "TLSv1.2_2025",
+                        "SslSupportMethod": "sni-only",
+                    },
+                }
+            )
+        },
+    )
+
+
+@pytest.mark.parametrize(("stage", "host"), [("prod", "example.com"), ("demo", "demo.example.com")])
+def test_each_stages_host_points_at_its_distribution_over_ipv4_and_ipv6(stage: str, host: str, request):
+    template: Template = request.getfixturevalue(stage)
+    for record_type in ("A", "AAAA"):
+        template.has_resource_properties(
+            "AWS::Route53::RecordSet",
+            {
+                "Name": f"{host}.",
+                "Type": record_type,
+                "HostedZoneId": "Z0TEST",
+                "AliasTarget": Match.object_like(
+                    {"DNSName": {"Fn::GetAtt": [Match.string_like_regexp("^Distribution"), "DomainName"]}}
+                ),
+            },
+        )
+
+
+def test_site_url_is_the_stages_host_not_cloudfronts(demo: Template):
+    demo.has_output("SiteUrl", {"Value": "https://demo.example.com"})
+
+
 def test_site_bucket_is_private(prod: Template):
     prod.has_resource_properties(
         "AWS::S3::Bucket",
@@ -278,7 +327,11 @@ def test_user_pool_waits_until_ses_has_verified_the_sender(prod: Template):
     (waiter_id,) = [i for i, r in resources.items() if r["Type"] == "AWS::CloudFormation::CustomResource"]
     assert waiter_id in resources[pool_id].get("DependsOn", [])
     assert resources[waiter_id]["Properties"]["Identity"] == "example.com"
-    dkim = {i for i, r in resources.items() if r["Type"] == "AWS::Route53::RecordSet"}
+    dkim = {
+        i
+        for i, r in resources.items()
+        if r["Type"] == "AWS::Route53::RecordSet" and r["Properties"]["Type"] == "CNAME"
+    }
     assert dkim <= set(resources[waiter_id].get("DependsOn", []))
 
 

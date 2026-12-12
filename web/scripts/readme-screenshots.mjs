@@ -12,8 +12,11 @@ const browser = await chromium.launch();
 // A phone, at 2x so the images stay sharp but small.
 const context = await browser.newContext({ ...devices["Pixel 7"], deviceScaleFactor: 2 });
 
-async function shoot(page, name) {
-  await page.waitForLoadState("networkidle");
+/** Screenshot once `ready` (something only the loaded screen shows) is visible and no "Loading…" is left. */
+async function shoot(page, name, ready) {
+  await ready.first().waitFor();
+  // Every "Loading…" message in the app is a role="status" element (Loading in web/src/ui.tsx).
+  await page.waitForFunction(() => document.querySelectorAll('[role="status"]').length === 0);
   await page.screenshot({ path: out(name) });
   console.log(`docs/screenshots/${name}.png`);
 }
@@ -31,15 +34,15 @@ async function openTab(page, name) {
 }
 
 const conductor = await tryAs("Conductor");
-await shoot(conductor, "conductor-dashboard");
+await shoot(conductor, "conductor-dashboard", conductor.getByText("Outstanding", { exact: true }));
 await openTab(conductor, "Expenses");
-await shoot(conductor, "conductor-expenses");
+await shoot(conductor, "conductor-expenses", conductor.getByText(/^\d+ Expenses$/));
 
 await context.clearCookies();
 await conductor.evaluate(() => localStorage.clear());
 const traveler = await tryAs("Traveler");
-await shoot(traveler, "traveler-balance");
+await shoot(traveler, "traveler-balance", traveler.getByText("You owe", { exact: true }));
 await openTab(traveler, "Expenses");
-await shoot(traveler, "traveler-expenses");
+await shoot(traveler, "traveler-expenses", traveler.getByText(/^\d+ Expenses$/));
 
 await browser.close();

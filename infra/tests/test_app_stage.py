@@ -196,6 +196,29 @@ def test_site_url_is_the_stages_host_not_cloudfronts(demo: Template):
     demo.has_output("SiteUrl", {"Value": "https://demo.example.com"})
 
 
+def test_browsers_keep_the_bundle_a_year_and_check_everything_else_on_each_load(prod: Template):
+    deployments = {
+        logical_id: (r["Properties"], r.get("DependsOn", []))
+        for logical_id, r in prod.to_json()["Resources"].items()
+        if r["Type"] == "Custom::CDKBucketDeployment"
+    }
+    (bundle_id,) = [i for i, (p, _) in deployments.items() if p.get("Include") == ["assets/*"]]
+    (pages_id,) = [i for i in deployments if i != bundle_id]
+    bundle, _ = deployments[bundle_id]
+    pages, pages_after = deployments[pages_id]
+
+    # Content-named files: kept a year, and old ones left in place for pages loaded before a deploy.
+    assert bundle["Exclude"] == ["*"]
+    assert bundle["SystemMetadata"] == {"cache-control": "public, max-age=31536000, immutable"}
+    assert bundle["Prune"] is False
+    # Everything else (index.html, config.json, manifest, service worker, icons): checked before each use.
+    assert pages["Exclude"] == ["assets/*"]
+    assert pages["SystemMetadata"] == {"cache-control": "no-cache"}
+    assert pages["DistributionPaths"] == ["/*"]
+    # A new index.html only goes up once the bundle it names is there.
+    assert bundle_id in pages_after
+
+
 def test_site_bucket_is_private(prod: Template):
     prod.has_resource_properties(
         "AWS::S3::Bucket",

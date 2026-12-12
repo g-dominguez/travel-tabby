@@ -76,13 +76,19 @@ def test_nobody_else_is_signed_in_even_after_a_passed_challenge(trigger):
     assert trigger.handler(request, None)["response"]["issueTokens"] is False
 
 
-# Create: the challenge itself. There's nothing to send: no code, no email.
+# Create: the challenge itself. Nothing to prove and nothing sent (no code, no email),
+# but Cognito refuses the sign-in if either set of challenge parameters is empty: its
+# docs ask for "one or more key-value pairs", and the live demo failed with empty ones.
 
 
-def test_the_challenge_sends_nothing(trigger):
+def test_the_challenge_has_parameters_but_no_secret(trigger):
     response = trigger.handler(event("CreateAuthChallenge", challengeName="CUSTOM_CHALLENGE"), None)["response"]
 
-    assert response == {"publicChallengeParameters": {}, "privateChallengeParameters": {}, "challengeMetadata": "DEMO"}
+    assert response == {
+        "publicChallengeParameters": {"challenge": "demo"},
+        "privateChallengeParameters": {"challenge": "demo"},
+        "challengeMetadata": "DEMO",
+    }
 
 
 # Verify: any answer passes for a demo user (the button sends one), none for anyone else.

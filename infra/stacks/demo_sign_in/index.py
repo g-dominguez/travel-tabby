@@ -27,7 +27,13 @@ def handler(event: dict, context) -> dict:
         else:
             response.update(challengeName="CUSTOM_CHALLENGE", issueTokens=False, failAuthentication=False)
     elif step == "CreateAuthChallenge_Authentication":
-        response.update(publicChallengeParameters={}, privateChallengeParameters={}, challengeMetadata="DEMO")
+        # Nothing to ask, but Cognito refuses the sign-in if either set is empty
+        # (its docs: "one or more key-value pairs"). Neither holds a secret.
+        response.update(
+            publicChallengeParameters={"challenge": "demo"},
+            privateChallengeParameters={"challenge": "demo"},
+            challengeMetadata="DEMO",
+        )
     elif step == "VerifyAuthChallengeResponse_Authentication":
         # Checked again here rather than trusted from Define: fail closed.
         response.update(answerCorrect=is_demo_user)

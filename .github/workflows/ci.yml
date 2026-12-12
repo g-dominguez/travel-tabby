@@ -50,3 +50,17 @@ jobs:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
       - run: make deploy
+      # Smoke tests (#15): a real browser signs in to the demo just deployed and uses it.
+      # A failure fails the workflow. The deploy role can't read stacks itself, so the
+      # demo's address comes from the outputs file `make deploy` wrote.
+      - run: npx --workspace web playwright install --with-deps chromium
+      - name: Smoke tests against the demo
+        run: |
+          DEMO_URL="$(jq -r 'to_entries[] | select(.key | startswith("Demo")) | .value.SiteUrl' infra/cdk-outputs.json)"
+          DEMO_URL="$DEMO_URL" make smoke
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report
+          path: web/playwright-report/
+          retention-days: 14

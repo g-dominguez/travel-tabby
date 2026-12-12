@@ -24,7 +24,14 @@ make test      # all tests; starts DynamoDB Local in Docker for the API tests
 make synth     # build the frontend and synthesize the CloudFormation templates
 ```
 
-Pushes to `main` deploy both stages from GitHub Actions.
+Pushes to `main` deploy both stages from GitHub Actions, then run the smoke tests.
+
+**Smoke tests.** A few [Playwright](https://playwright.dev/) tests (`web/e2e/`) drive the deployed demo in a real browser on a phone-sized screen: the demo Conductor adds Expenses and records a Repayment, then the demo Traveler checks their Balance and Expenses. They sign in with the "Try as" buttons, name everything they add "Smoke test …" and delete it afterwards, so they're safe to run any time. To run them yourself (AWS credentials let it look up the demo's address; or set `DEMO_URL`):
+
+```sh
+npx --workspace web playwright install chromium   # once
+make smoke
+```
 
 ## Sign-in setup
 

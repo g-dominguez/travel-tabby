@@ -5,7 +5,7 @@ DYNAMODB_IMAGE := amazon/dynamodb-local:3.3.2
 DYNAMODB_CONTAINER := travel-tabby-dynamodb
 CDK := cd infra && npx cdk
 
-.PHONY: install test test-api test-infra test-web dynamodb dynamodb-stop build-web synth deploy reset-demo
+.PHONY: install test test-api test-infra test-web dynamodb dynamodb-stop build-web synth deploy reset-demo smoke
 
 ## Install Python (uv) and JavaScript (npm) dependencies from the lock files.
 install:
@@ -44,8 +44,9 @@ synth: build-web
 	$(CDK) synth --quiet
 
 ## Deploy both stages. CI runs this on pushes to main.
+## Writes the stacks' outputs to infra/cdk-outputs.json: CI's smoke tests find the demo's address there.
 deploy: build-web
-	$(CDK) deploy "Prod/*" "Demo/*" --require-approval never
+	$(CDK) deploy "Prod/*" "Demo/*" --require-approval never --outputs-file cdk-outputs.json
 
 ## Reset the deployed demo to its seed data now, instead of waiting for the nightly run.
 ## Needs AWS credentials for the account. Prints the reset's one-line summary.
@@ -54,3 +55,11 @@ DEMO_RESET_FUNCTION = aws cloudformation describe-stacks --region us-east-1 --st
 reset-demo:
 	aws lambda invoke --region us-east-1 --cli-read-timeout 90 \
 		--function-name "$(shell $(DEMO_RESET_FUNCTION))" /dev/stdout
+
+## Run the Playwright smoke tests against the deployed demo (CI runs them after each deploy).
+## Looks up the demo's address from its stack, so it needs AWS credentials, unless DEMO_URL is set.
+## The first time, install the browser: npx --workspace web playwright install chromium
+DEMO_SITE_URL = aws cloudformation describe-stacks --region us-east-1 --stack-name Demo-TravelTabby \
+	--query "Stacks[0].Outputs[?OutputKey=='SiteUrl'].OutputValue" --output text
+smoke:
+	DEMO_URL="$${DEMO_URL:-$$($(DEMO_SITE_URL))}" npm run smoke --workspace web

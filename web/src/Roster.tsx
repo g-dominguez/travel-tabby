@@ -127,7 +127,12 @@ function TravelerRow({
         <button
           type="button"
           aria-label={`${traveler.active ? "Deactivate" : "Reactivate"} ${traveler.name}`}
-          onClick={() => change({ active: !traveler.active })}
+          onClick={() => {
+            // Nothing is lost and Reactivate undoes it, but the Conductor wants to be asked first (#50).
+            const ask = `Deactivate ${traveler.name}? They keep their Shares and can still sign in, but can't be added to new Expenses. You can reactivate them later.`;
+            if (traveler.active && !window.confirm(ask)) return;
+            change({ active: !traveler.active });
+          }}
           className={smallButton}
         >
           {traveler.active ? "Deactivate" : "Reactivate"}

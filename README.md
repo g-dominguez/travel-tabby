@@ -48,6 +48,8 @@ aws cognito-idp admin-create-user --region us-east-1 --user-pool-id <UserPoolId>
 
 **Demo sign-in.** The demo stage also has two made-up users, `conductor@demo.<domain>` and `traveler@demo.<domain>`, created by the deploy. Its sign-in screen has "Try as Conductor" and "Try as Traveler" buttons that sign in as them without an email code, through Cognito's custom sign-in (`infra/stacks/demo_sign_in/`). The demo Conductor is added to the demo allow-list automatically. Prod has none of this: no demo users, no buttons, and its Cognito app client refuses the custom sign-in flow.
 
+**Demo data.** The demo is filled with a made-up Trip (`api/src/travel_tabby_api/demo_seed.py`) that goes through the API's own checks. Every night at 3 a.m. Pacific, a scheduled function wipes the demo table, recreates either demo user if a visitor deleted it, and writes the seed again. To reset it now, after a first deploy for example, run `make reset-demo` with AWS credentials. The reset refuses to run on any stage but demo, and prod doesn't deploy it.
+
 ## Credits
 
 The party-cats picture on the Balance screen (`web/src/assets/party-cats.webp`) is AI-generated, made with Google Gemini.

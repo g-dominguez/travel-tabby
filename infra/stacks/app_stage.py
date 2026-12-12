@@ -16,6 +16,8 @@ from aws_cdk import aws_logs as logs
 from aws_cdk import aws_route53 as route53
 from aws_cdk import aws_s3 as s3
 from aws_cdk import aws_s3_deployment as s3deploy
+from aws_cdk import aws_scheduler as scheduler
+from aws_cdk import aws_scheduler_targets as scheduler_targets
 from aws_cdk import aws_ses as ses
 from aws_cdk import aws_ssm as ssm
 from aws_cdk.aws_apigatewayv2_authorizers import HttpUserPoolAuthorizer
@@ -64,7 +66,8 @@ class StageConfig:
     subdomain: str | None
     """This stage's part of the domain: None for the domain itself, "demo" for demo.<domain>."""
     try_as_buttons: bool = False
-    """Deploy the demo users and the "Try as" sign-in that skips the email code (#13)."""
+    """Deploy the demo users and the "Try as" sign-in that skips the email code (#13),
+    and the seed data with its nightly reset (#14), which needs those users."""
 
     @property
     def conductor_emails_parameter(self) -> str:
@@ -206,6 +209,9 @@ class AppStack(Stack):
         # Adding a Traveler creates their sign-in account (no invite email) or,
         # if they already have one, looks it up. Nothing else, and only in this pool.
         user_pool.grant(api_function, "cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser")
+
+        if demo_users:
+            _demo_reset(self, config=config, table=table, user_pool=user_pool, demo_users=demo_users, api_src=api_src)
 
         integration = HttpLambdaIntegration("ApiIntegration", api_function)
         http_api = apigw.HttpApi(
@@ -404,6 +410,73 @@ def _demo_sign_in(scope: Construct, user_pool: cognito.UserPool, demo_users: Dem
         cognito.UserPoolOperation.VERIFY_AUTH_CHALLENGE_RESPONSE,
     ):
         user_pool.add_trigger(operation, steps)
+
+
+DEMO_RESET_TIME = scheduler.ScheduleExpression.cron(
+    hour="3", minute="0", time_zone=cdk.TimeZone.AMERICA_LOS_ANGELES
+)
+"""Every night at 3 a.m. Pacific, when the demo is quietest."""
+
+
+def _demo_reset(
+    scope: Construct,
+    *,
+    config: StageConfig,
+    table: dynamodb.TableV2,
+    user_pool: cognito.UserPool,
+    demo_users: DemoUsers,
+    api_src: Path,
+) -> None:
+    """Put the demo table back to its seed data every night (api/.../demo_seed.py).
+
+    It's the API's own code, so the seed goes through the API's own checks.
+    Run it by hand with `make reset-demo`. Everything here is named DemoReset*.
+    """
+    reset = lambda_.Function(
+        scope,
+        "DemoResetFunction",
+        runtime=lambda_.Runtime.PYTHON_3_13,
+        architecture=lambda_.Architecture.ARM_64,
+        handler="travel_tabby_api.demo_seed.handler",
+        code=lambda_.Code.from_asset(str(api_src), exclude=["**/__pycache__"]),
+        memory_size=256,
+        timeout=Duration.minutes(1),
+        environment={
+            "TABLE_NAME": table.table_name,
+            "STAGE": config.name,  # the reset refuses to run unless this is "demo"
+            "USER_POOL_ID": user_pool.user_pool_id,
+            "DEMO_CONDUCTOR_EMAIL": demo_users.conductor,
+            "DEMO_TRAVELER_EMAIL": demo_users.traveler,
+        },
+        log_group=_log_group(scope, "DemoResetFunctionLogs"),
+    )
+    table.grant(
+        reset,
+        "dynamodb:Scan",  # find every item to wipe
+        "dynamodb:BatchWriteItem",  # delete them
+        "dynamodb:PutItem",  # write the seed (a transaction is authorized item by item)
+    )
+    # Recreate a demo user a visitor deleted; look one up if it's there.
+    user_pool.grant(reset, "cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser")
+
+    # What the schedule runs as. Only EventBridge Scheduler working for this
+    # account may use it, so no other account's schedule can borrow it.
+    schedule_role = iam.Role(
+        scope,
+        "DemoResetScheduleRole",
+        assumed_by=iam.ServicePrincipal(
+            "scheduler.amazonaws.com", conditions={"StringEquals": {"aws:SourceAccount": Stack.of(scope).account}}
+        ),
+    )
+    scheduler.Schedule(
+        scope,
+        "DemoResetSchedule",
+        description="Reset the Travel Tabby demo to its seed data",
+        schedule=DEMO_RESET_TIME,
+        # Retried twice if Lambda can't take it (throttled, say); the role gets lambda:InvokeFunction on this function only.
+        target=scheduler_targets.LambdaInvoke(reset, role=schedule_role, retry_attempts=2),
+    )
+    cdk.CfnOutput(scope, "DemoResetFunctionName", value=reset.function_name)
 
 
 def _log_group(scope: Construct, construct_id: str) -> logs.LogGroup:

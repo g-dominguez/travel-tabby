@@ -389,6 +389,25 @@ def _email_pk(email: str) -> str:
     return f"EMAIL#{email.lower()}"
 
 
+def delete_everything() -> None:
+    """Empty the table: every Trip and everything in it. Only the demo's reset calls this.
+
+    A scan reads the whole table (fine at a demo's size); only the keys are
+    fetched, then deleted 25 at a time by the batch writer, which also
+    retries any DynamoDB hands back unprocessed.
+    """
+    table = _table()
+    kwargs = {"ProjectionExpression": "pk, sk"}
+    with table.batch_writer() as batch:
+        while True:
+            page = table.scan(**kwargs)
+            for key in page["Items"]:
+                batch.delete_item(Key=key)
+            if "LastEvaluatedKey" not in page:
+                return
+            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
 def _query_all(**kwargs) -> list[dict]:
     """Every item a query matches, following DynamoDB's pages (1 MB each)."""
     items: list[dict] = []

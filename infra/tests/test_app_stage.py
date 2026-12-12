@@ -42,12 +42,12 @@ def demo(web_dist) -> Template:
     return synth(DEMO, web_dist)
 
 
-def test_demo_has_prods_resources_plus_only_its_demo_sign_in(prod: Template, demo: Template):
+def test_demo_has_prods_resources_plus_only_its_demo_sign_in_and_reset(prod: Template, demo: Template):
     def shape(template: Template) -> set[tuple[str, str]]:
         return {(logical_id, r["Type"]) for logical_id, r in template.to_json()["Resources"].items()}
 
-    def is_demo_sign_in(logical_id: str) -> bool:
-        if logical_id.startswith("DemoSignIn"):
+    def is_demo_only(logical_id: str) -> bool:
+        if logical_id.startswith(("DemoSignIn", "DemoReset")):
             return True
         # The permissions that let Cognito run the demo sign-in steps.
         resource = resources[logical_id]
@@ -59,7 +59,7 @@ def test_demo_has_prods_resources_plus_only_its_demo_sign_in(prod: Template, dem
     extra = shape(demo) - shape(prod)
     assert shape(prod) <= shape(demo)
     assert extra, "expected the demo sign-in resources"
-    assert all(is_demo_sign_in(logical_id) for logical_id, _ in extra), extra
+    assert all(is_demo_only(logical_id) for logical_id, _ in extra), extra
 
 
 def test_table_uses_pk_and_sk_keys(prod: Template):
@@ -420,3 +420,88 @@ def test_site_config_lists_the_demo_users_only_when_there_are_some():
 
 def _list(value) -> list:
     return value if isinstance(value, list) else [value]
+
+
+# Demo seed and nightly reset (#14): demo stage only.
+
+
+def _reset_function(template: Template) -> tuple[str, dict]:
+    (found,) = template.find_resources(
+        "AWS::Lambda::Function", {"Properties": {"Handler": "travel_tabby_api.demo_seed.handler"}}
+    ).items()
+    return found
+
+
+def test_demo_reset_runs_the_seed_code_on_the_demo_table_as_the_demo(demo: Template):
+    (table_id,) = demo.find_resources("AWS::DynamoDB::GlobalTable")
+    (pool_id,) = demo.find_resources("AWS::Cognito::UserPool")
+    _, function = _reset_function(demo)
+
+    assert function["Properties"]["Environment"]["Variables"] == {
+        "TABLE_NAME": {"Ref": table_id},
+        "STAGE": "demo",
+        "USER_POOL_ID": {"Ref": pool_id},
+        "DEMO_CONDUCTOR_EMAIL": "conductor@demo.example.com",
+        "DEMO_TRAVELER_EMAIL": "traveler@demo.example.com",
+    }
+
+
+def test_demo_reset_runs_every_night_at_3am_pacific(demo: Template):
+    function_id, _ = _reset_function(demo)
+
+    demo.has_resource_properties(
+        "AWS::Scheduler::Schedule",
+        {
+            "ScheduleExpression": "cron(0 3 * * ? *)",
+            "ScheduleExpressionTimezone": "America/Los_Angeles",
+            "State": "ENABLED",
+            "Target": Match.object_like(
+                {"Arn": {"Fn::GetAtt": [function_id, "Arn"]}, "RetryPolicy": Match.object_like({"MaximumRetryAttempts": 2})}
+            ),
+        },
+    )
+
+
+def test_demo_reset_can_only_wipe_and_reseed_its_table_and_its_demo_users(demo: Template):
+    (pool_id,) = demo.find_resources("AWS::Cognito::UserPool")
+    (table_id,) = demo.find_resources("AWS::DynamoDB::GlobalTable")
+    policies = demo.find_resources("AWS::IAM::Policy")
+    (statements,) = [
+        p["Properties"]["PolicyDocument"]["Statement"] for i, p in policies.items() if i.startswith("DemoResetFunction")
+    ]
+    by_service = {str(_list(s["Action"])[0]).split(":")[0]: s for s in statements}
+
+    assert sorted(_list(by_service["dynamodb"]["Action"])) == [
+        "dynamodb:BatchWriteItem",
+        "dynamodb:PutItem",
+        "dynamodb:Scan",
+    ]
+    assert table_id in str(by_service["dynamodb"]["Resource"])
+    assert sorted(_list(by_service["cognito-idp"]["Action"])) == ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"]
+    assert by_service["cognito-idp"]["Resource"] == {"Fn::GetAtt": [pool_id, "Arn"]}
+    assert set(by_service) == {"dynamodb", "cognito-idp"}
+
+
+def test_only_eventbridge_scheduler_for_this_account_can_start_a_reset(demo: Template):
+    demo.has_resource_properties(
+        "AWS::IAM::Role",
+        {
+            "AssumeRolePolicyDocument": {
+                "Statement": [
+                    Match.object_like(
+                        {
+                            "Principal": {"Service": "scheduler.amazonaws.com"},
+                            "Condition": {"StringEquals": {"aws:SourceAccount": "111111111111"}},
+                        }
+                    )
+                ],
+                "Version": Match.any_value(),
+            }
+        },
+    )
+
+
+def test_prod_has_no_demo_reset(prod: Template):
+    assert not prod.find_resources("AWS::Scheduler::Schedule")
+    assert not prod.find_resources("AWS::Lambda::Function", {"Properties": {"Handler": "travel_tabby_api.demo_seed.handler"}})
+    assert not [i for i in prod.to_json()["Resources"] if i.startswith("DemoReset")]

@@ -10,7 +10,8 @@ Tracks what each person on a group trip owes the organizer for pre-trip bookings
 A named, reusable space for one group journey, with its own people, Expenses and Repayments. Each Trip has a single Trip Currency.
 
 **Traveler**:
-A person on a Trip, the Conductor included. The same person can be a Traveler on many Trips. A Traveler with any Shares or Repayments is never removed, only deactivated.
+A person on a Trip, the Conductor included. The same person can be a Traveler on many Trips. A Traveler with any Shares or Repayments is never removed, only deactivated. One with no money history, such as a duplicate added by mistake, can be deleted once deactivated.
+A deactivated Traveler can't be added to new Expenses or get new Repayments until reactivated, but keeps the ones they have.
 A Traveler can be added by name only, and is included in Expenses like anyone else. Their email is what lets them sign in, so until the Conductor adds it they show as **No email yet**. The Conductor can add or change a Traveler's email at any time, but not remove it, and can't change their own.
 _Avoid_: Member, TripMember, friend, user
 

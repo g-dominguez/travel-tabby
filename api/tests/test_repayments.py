@@ -341,15 +341,13 @@ def test_the_conductor_has_no_balance_of_their_own(api: Api, trip_id: str, who):
 
 def test_a_deactivated_traveler_still_reads_their_own_balance_and_repayments(api: Api, trip_id: str, who):
     add_expense(api, trip_id, [(who["Theo"], 200_00)])
-    before = repay(api, trip_id, who["Theo"], 50_00, date="2027-02-01")
+    later = repay(api, trip_id, who["Theo"], 30_00, date="2027-03-01")
+    earlier = repay(api, trip_id, who["Theo"], 50_00, date="2027-02-01")
     deactivated = api("PATCH", f"/api/trips/{trip_id}/travelers/{who['Theo']}", claims=OWNER, body={"active": False})
     assert deactivated.status == 200, deactivated.body
 
-    # They may still owe money and pay it back, so the Conductor still records it.
-    after = repay(api, trip_id, who["Theo"], 30_00, date="2027-03-01")
-
     assert status_of(api, trip_id, THEO) == (200_00, 80_00, 120_00, "Partially paid")
-    expected = [as_traveler_sees(after), as_traveler_sees(before)]
+    expected = [as_traveler_sees(later), as_traveler_sees(earlier)]
     assert balance(api, trip_id, THEO)["repayments"] == expected
     assert api("GET", f"/api/trips/{trip_id}/repayments", claims=THEO).body == {"repayments": expected}
 
@@ -361,3 +359,29 @@ def test_the_conductor_gets_back_each_repayment_they_save_exactly_as_it_is_liste
 
     assert added["name"] == "Theo"
     assert api("GET", path, claims=OWNER).body == {"repayments": [edited.body]}
+
+
+def test_a_deactivated_traveler_gets_no_new_repayment_until_reactivated(api: Api, trip_id: str, who):
+    path = f"/api/trips/{trip_id}/repayments"
+    api("PATCH", f"/api/trips/{trip_id}/travelers/{who['Theo']}", claims=OWNER, body={"active": False})
+
+    refused = api("POST", path, claims=OWNER, body={"travelerId": who["Theo"], "amount": 30_00, "date": "2027-03-01"})
+
+    assert (refused.status, refused.body) == (400, {"error": "Theo is deactivated, so can't get a new Repayment. Reactivate them first."})
+    assert balance(api, trip_id, THEO)["repayments"] == []
+    api("PATCH", f"/api/trips/{trip_id}/travelers/{who['Theo']}", claims=OWNER, body={"active": True})
+    assert repay(api, trip_id, who["Theo"], 30_00)["amount"] == 30_00
+
+
+def test_a_deactivated_travelers_existing_repayments_can_still_be_edited_and_deleted(api: Api, trip_id: str, who):
+    path = f"/api/trips/{trip_id}/repayments"
+    typo = repay(api, trip_id, who["Theo"], 1330_00)
+    extra = repay(api, trip_id, who["Theo"], 10_00)
+    api("PATCH", f"/api/trips/{trip_id}/travelers/{who['Theo']}", claims=OWNER, body={"active": False})
+
+    edited = api("PUT", f"{path}/{typo['id']}", claims=OWNER, body={"travelerId": who["Theo"], "amount": 133_00, "date": "2027-02-01"})
+    deleted = api("DELETE", f"{path}/{extra['id']}", claims=OWNER)
+
+    assert (edited.status, edited.body["amount"]) == (200, 133_00)
+    assert deleted.status == 200
+    assert [r["amount"] for r in balance(api, trip_id, THEO)["repayments"]] == [133_00]

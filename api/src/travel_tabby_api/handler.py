@@ -181,7 +181,8 @@ def add_traveler(event: Event, viewer: Viewer) -> Response:
 @conductor_only
 def change_traveler(event: Event, viewer: Viewer, traveler_id: str) -> Response:
     """The Conductor renames, deactivates or reactivates a Traveler, or adds or
-    changes their email. There is no way to remove one: their money history stays."""
+    changes their email. Removing one is delete_traveler, and only for someone
+    with no money history."""
     current = next((t for t in viewer.trip.travelers if t.id == traveler_id), None)
     if current is None:
         return NOT_FOUND
@@ -201,6 +202,21 @@ def change_traveler(event: Event, viewer: Viewer, traveler_id: str) -> Response:
         )
     except store.EmailTaken:
         raise BadRequest(EMAIL_TAKEN) from None
+    return _json(200, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
+
+
+@on_trip
+@conductor_only
+def delete_traveler(event: Event, viewer: Viewer, traveler_id: str) -> Response:
+    """The Conductor deletes a Traveler added by mistake, such as a duplicate: only
+    once deactivated, and only with no Shares or Repayments, so money history is
+    never lost. Their email is freed on this Trip; their sign-in account is kept,
+    since they may be on other Trips."""
+    traveler = next((t for t in viewer.trip.travelers if t.id == traveler_id), None)
+    if traveler is None:
+        return NOT_FOUND
+    roster.check_deletable(traveler, store.expenses(viewer.trip.id), store.repayments(viewer.trip.id), viewer.trip.currency)
+    store.delete_traveler(viewer.trip.id, traveler)
     return _json(200, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
 
 
@@ -345,7 +361,11 @@ def add_repayment(event: Event, viewer: Viewer) -> Response:
 @conductor_only
 def edit_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
     """The Conductor changes a Repayment, sending all of it again (to fix 1,330.00 typed for 133.00, say)."""
-    repayment = _repayment(repayment_id, repayment_details.repayment(_body(event), viewer.trip.travelers))
+    current = store.get_repayment(viewer.trip.id, repayment_id)
+    if current is None:
+        return NOT_FOUND
+    details = repayment_details.repayment(_body(event), viewer.trip.travelers, was_from=current.traveler_id)
+    repayment = _repayment(repayment_id, details)
     try:
         store.replace_repayment(viewer.trip.id, repayment)
     except store.NoSuchRepayment:
@@ -535,6 +555,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("PATCH", r"/api/trips/(?P<trip_id>[^/]+)", edit_trip),
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/travelers", add_traveler),
         ("PATCH", r"/api/trips/(?P<trip_id>[^/]+)/travelers/(?P<traveler_id>[^/]+)", change_traveler),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/travelers/(?P<traveler_id>[^/]+)", delete_traveler),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/expenses", list_expenses),
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/expenses", add_expense),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", get_expense),

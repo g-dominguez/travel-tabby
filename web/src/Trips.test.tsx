@@ -53,7 +53,7 @@ function signedIn() {
 }
 
 /** Stands in for our API. `trips` is newest first, as the API lists them. */
-function fakeApi({ trips = [] as Trip[], isConductor = true } = {}) {
+function fakeApi({ trips = [] as Trip[], isConductor = true, refuseDelete = null as string | null } = {}) {
   const sent: { method: string; url: string; body: any }[] = [];
   vi.stubGlobal(
     "fetch",
@@ -94,6 +94,9 @@ function fakeApi({ trips = [] as Trip[], isConductor = true } = {}) {
           // Like the real API: a blank email means none yet.
           const email = body.email?.trim() ? body.email.toLowerCase() : null;
           travelers.push({ id: `t${travelers.length}`, isConductor: false, active: true, ...body, email });
+        } else if (method === "DELETE") {
+          if (refuseDelete) return Response.json({ error: refuseDelete }, { status: 400 });
+          travelers.splice(travelers.findIndex((t) => url.endsWith(`/travelers/${t.id}`)), 1);
         } else {
           Object.assign(travelers.find((t) => url.endsWith(`/travelers/${t.id}`))!, body);
         }
@@ -365,7 +368,7 @@ test("the Conductor deactivates a Traveler once they confirm, and reactivates th
   fireEvent.click(await screen.findByRole("button", { name: "Deactivate Theo" }));
   expect(confirm).toHaveBeenCalledOnce();
   expect(confirm.mock.calls[0]).toEqual([
-    "Deactivate Theo? They keep their Shares and can still sign in, but can't be added to new Expenses. You can reactivate them later.",
+    "Deactivate Theo? They keep their Shares and can still sign in, but can't be added to new Expenses or get new Repayments. You can reactivate them later.",
   ]);
 
   fireEvent.click(await screen.findByRole("button", { name: "Reactivate Theo" }));
@@ -387,6 +390,55 @@ test("cancelling a deactivation keeps the Traveler active and sends nothing", as
 
   expect(screen.getByRole("button", { name: "Deactivate Theo" })).toBeInTheDocument();
   expect(sent.some((c) => c.method === "PATCH")).toBe(false);
+});
+
+test("the Conductor deletes a deactivated Traveler once they confirm", async () => {
+  const travelers = [{ name: "Olivia" }, { name: "Theo" }, { name: "Max", active: false }];
+  const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", travelers)] });
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
+  render(<App />);
+  await openTab("Trip");
+  await screen.findByRole("button", { name: "Delete Max" });
+  expect(screen.queryByRole("button", { name: "Delete Theo" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Delete Olivia" })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Delete Max" }));
+
+  await waitFor(() => expect(screen.queryByText("Max")).not.toBeInTheDocument());
+  expect(confirm.mock.calls[0]).toEqual([
+    "Delete Max? They'll be gone from this Trip for good. Only someone added by mistake, with no Shares or Repayments, can be deleted.",
+  ]);
+  expect(sent.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual(["/api/trips/europe/travelers/t2"]);
+});
+
+test("a refused delete shows the API's reason and keeps the Traveler", async () => {
+  const travelers = [{ name: "Olivia" }, { name: "Max", active: false }];
+  const refuseDelete = "Remove them from: Hotel. Delete their Repayments: 50.00 USD on Mar 3, 2027.";
+  fakeApi({ trips: [managed("europe", "Europe 2027", travelers)], refuseDelete });
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  render(<App />);
+  await openTab("Trip");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Max" }));
+
+  expect(await screen.findByText(refuseDelete)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Delete Max" })).toBeInTheDocument();
+});
+
+test("cancelling a delete keeps the Traveler and sends nothing", async () => {
+  const travelers = [{ name: "Olivia" }, { name: "Max", active: false }];
+  const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", travelers)] });
+  vi.stubGlobal("confirm", vi.fn(() => false));
+  render(<App />);
+  await openTab("Trip");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Max" }));
+  // Give a request, had one been started, time to go out and come back.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+  expect(screen.getByRole("button", { name: "Delete Max" })).toBeInTheDocument();
+  expect(sent.some((c) => c.method === "DELETE")).toBe(false);
 });
 
 test("a Traveler sees only names, and no way to change the roster", async () => {

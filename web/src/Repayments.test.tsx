@@ -133,7 +133,7 @@ test("the Conductor records a Repayment from a Traveler", async () => {
   expect(row).toContain("Hotel, first half");
 });
 
-test("Repayments can come from any Traveler but the Conductor, deactivated ones included", async () => {
+test("a new Repayment can come from any active Traveler but the Conductor", async () => {
   fakeApi({ travelers: [OLIVIA, MAX, { ...THEO, active: false }] });
   render(<App />);
   await openTab("Repayments");
@@ -141,7 +141,19 @@ test("Repayments can come from any Traveler but the Conductor, deactivated ones 
   fireEvent.click(await screen.findByRole("button", { name: "Record a Repayment" }));
 
   const options = within(screen.getByLabelText("From")).getAllByRole("option").map((o) => o.textContent);
+  expect(options).toEqual(["Choose a Traveler", "Max"]);
+});
+
+test("a deactivated Traveler's existing Repayment can still be edited", async () => {
+  fakeApi({ travelers: [OLIVIA, MAX, { ...THEO, active: false }], repayments: [repayment()] });
+  render(<App />);
+  await openTab("Repayments");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Theo's Repayment of 1,330.00" }));
+
+  const options = within(screen.getByLabelText("From")).getAllByRole("option").map((o) => o.textContent);
   expect(options).toEqual(["Choose a Traveler", "Max", "Theo (deactivated)"]);
+  expect(screen.getByLabelText("From")).toHaveValue("theo");
 });
 
 test("the Conductor fixes a mistyped amount", async () => {

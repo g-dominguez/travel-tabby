@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { apiSend, Refused } from "./api";
+import { apiDelete, apiSend, Refused } from "./api";
 import type { Auth } from "./auth";
 import type { RosterTraveler, Trip } from "./trips";
 import { card, fieldLabel, hint, input, label, primaryButton, Problem, smallButton, textButton } from "./ui";
@@ -25,8 +25,8 @@ export function TravelerRoster({ trip }: { trip: Trip }) {
 /**
  * Who is on the Trip, as its Conductor sees it: a card with everyone's email and status, then a
  * card to add a Traveler. The Conductor can add, rename, deactivate and reactivate them, and
- * add or change their email (except their own: they sign in with it).
- * Nobody can be removed.
+ * add or change their email (except their own: they sign in with it). A deactivated Traveler
+ * with no Shares or Repayments can be deleted; the API says what's in the way otherwise.
  */
 export function Roster({ auth, trip, onChanged }: { auth: Auth; trip: Trip; onChanged: (trip: Trip) => void }) {
   const [problem, setProblem] = useState<string | null>(null);
@@ -44,10 +44,12 @@ export function Roster({ auth, trip, onChanged }: { auth: Auth; trip: Trip; onCh
   const { travelers } = trip;
 
   /** Send a change; show the API's reason if it's refused. Resolves true when it worked. */
-  async function send(method: "POST" | "PATCH", path: string, body: object): Promise<boolean> {
+  async function send(method: "POST" | "PATCH" | "DELETE", path: string, body?: object): Promise<boolean> {
     setProblem(null);
+    const url = `/api/trips/${trip.id}/travelers${path}`;
     try {
-      onChanged(await apiSend<Trip>(auth, method, `/api/trips/${trip.id}/travelers${path}`, body));
+      // Every roster change, a delete included, answers with the whole Trip as it now is.
+      onChanged(method === "DELETE" ? ((await apiDelete(auth, url)) as Trip) : await apiSend<Trip>(auth, method, url, body!));
       return true;
     } catch (error) {
       setProblem(error instanceof Refused ? error.message : "Couldn't save right now. Try again in a minute.");
@@ -78,7 +80,7 @@ function TravelerRow({
   send,
 }: {
   traveler: RosterTraveler;
-  send: (method: "PATCH", path: string, body: object) => Promise<boolean>;
+  send: (method: "PATCH" | "DELETE", path: string, body?: object) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState<"name" | "email" | null>(null);
   const change = (body: object) => send("PATCH", `/${traveler.id}`, body);
@@ -153,13 +155,27 @@ function TravelerRow({
           aria-label={`${traveler.active ? "Deactivate" : "Reactivate"} ${traveler.name}`}
           onClick={() => {
             // Nothing is lost and Reactivate undoes it, but the Conductor wants to be asked first (#50).
-            const ask = `Deactivate ${traveler.name}? They keep their Shares and can still sign in, but can't be added to new Expenses. You can reactivate them later.`;
+            const ask = `Deactivate ${traveler.name}? They keep their Shares and can still sign in, but can't be added to new Expenses or get new Repayments. You can reactivate them later.`;
             if (traveler.active && !window.confirm(ask)) return;
             change({ active: !traveler.active });
           }}
           className={smallButton}
         >
           {traveler.active ? "Deactivate" : "Reactivate"}
+        </button>
+      )}
+      {/* Only once deactivated: the Conductor is never deactivated, so never deleted either. */}
+      {!traveler.active && (
+        <button
+          type="button"
+          aria-label={`Delete ${traveler.name}`}
+          onClick={() => {
+            const ask = `Delete ${traveler.name}? They'll be gone from this Trip for good. Only someone added by mistake, with no Shares or Repayments, can be deleted.`;
+            if (window.confirm(ask)) send("DELETE", `/${traveler.id}`);
+          }}
+          className={smallButton}
+        >
+          Delete
         </button>
       )}
     </li>

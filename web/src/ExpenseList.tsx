@@ -8,6 +8,8 @@ import {
   type ExpenseRequest,
   formatAmount,
   parseAmount,
+  type Share,
+  type SplitRequest,
 } from "./expenses";
 import { formatDate, formatMoment, type RosterTraveler, type Trip } from "./trips";
 import {
@@ -77,6 +79,11 @@ export function Expenses({
     }
   }
 
+  async function splitOf(request: SplitRequest): Promise<Share[]> {
+    const body = editingExpense ? { ...request, expenseId: editingExpense.id } : request;
+    return (await apiSend<{ shares: Share[] }>(auth, "POST", `${path}/split`, body)).shares;
+  }
+
   async function remove(expense: Expense) {
     if (!window.confirm(`Delete ${expense.description}? Its Shares go too.`)) return;
     setProblem(null);
@@ -99,6 +106,7 @@ export function Expenses({
           key={editing}
           travelers={travelers}
           initial={editingExpense}
+          splitOf={splitOf}
           onSubmit={save}
           onCancel={() => setState({ ...state, editing: null })}
         />
@@ -215,11 +223,14 @@ export function BookingRef({ value }: { value: string }) {
 function ExpenseForm({
   travelers,
   initial,
+  splitOf,
   onSubmit,
   onCancel,
 }: {
   travelers: RosterTraveler[];
   initial?: Expense;
+  /** Asks the API what each Traveler would owe, saving nothing. */
+  splitOf: (request: SplitRequest) => Promise<Share[]>;
   onSubmit: (request: ExpenseRequest) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -237,6 +248,7 @@ function ExpenseForm({
   const [busy, setBusy] = useState(false);
   const sharers = choosable.filter((t) => included.has(t.id));
   const mismatch = custom ? customMismatch(parseAmount(total), sharers.map((t) => parseAmount(amounts[t.id] ?? ""))) : null;
+  const owed = useOwed(mismatch ? null : splitRequest(parseAmount(total), sharers, custom ? amounts : null), splitOf);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -302,6 +314,7 @@ function ExpenseForm({
           className={input}
         />
       </label>
+      {owed && <p className={hint}>{owedLine(owed, travelers)}</p>}
       <label className={`mt-4 ${fieldLabel}`}>
         Category
         <select name="category" defaultValue={initial?.category} className={input}>
@@ -376,6 +389,55 @@ function ExpenseForm({
       </div>
     </form>
   );
+}
+
+/** How long typing must pause before the form asks the API for the Shares. */
+const SPLIT_PAUSE_MS = 400;
+
+/** What to ask the API to split, or null while the form can't be split yet: no valid total, no one
+ * ticked, or a custom amount not yet an amount. */
+function splitRequest(
+  total: number | null,
+  sharers: RosterTraveler[],
+  customAmounts: Record<string, string> | null,
+): SplitRequest | null {
+  if (total === null || total <= 0 || sharers.length === 0) return null;
+  if (!customAmounts) return { total, evenAmong: sharers.map((t) => t.id) };
+  const shares = sharers.map((t) => ({ travelerId: t.id, amount: parseAmount(customAmounts[t.id] ?? "") }));
+  if (shares.some((s) => s.amount === null)) return null;
+  return { total, shares: shares as { travelerId: string; amount: number }[] };
+}
+
+/**
+ * The Shares the API works out for this request, once typing has paused. Null while there's
+ * nothing to show: no request, waiting for the pause or the answer, or the API refused it.
+ * Old numbers are cleared as soon as anything changes, so they're never shown for a different total.
+ */
+function useOwed(request: SplitRequest | null, splitOf: (request: SplitRequest) => Promise<Share[]>): Share[] | null {
+  const [owed, setOwed] = useState<Share[] | null>(null);
+  // Compared as text: a request rebuilt with the same values shouldn't ask again.
+  const requestText = request && JSON.stringify(request);
+  useEffect(() => {
+    setOwed(null);
+    if (!requestText) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      splitOf(JSON.parse(requestText))
+        .then((shares) => current && setOwed(shares))
+        .catch(() => {}); // Saving shows the reason; this line just stays hidden.
+    }, SPLIT_PAUSE_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [requestText, splitOf]);
+  return owed;
+}
+
+/** "You 83.34 · Max 83.33 · Theo 83.33": the Conductor filling in the form is "You". */
+function owedLine(shares: Share[], travelers: RosterTraveler[]): string {
+  const conductor = travelers.find((t) => t.isConductor)?.id;
+  return shares.map((s) => `${s.travelerId === conductor ? "You" : s.name} ${formatAmount(s.amount)}`).join(" · ");
 }
 
 /** Why custom amounts can't be saved yet, or null if they add up (or aren't all typed in). */

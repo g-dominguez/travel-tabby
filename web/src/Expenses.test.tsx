@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { openTab } from "./testing";
@@ -83,6 +83,7 @@ function fakeApi({ travelers = [OLIVIA, MAX, THEO] as Traveler[], expenses = [] 
       if (url === "/api/trips/europe/expenses" && method === "GET") return Response.json({ expenses });
       if (url === "/api/trips/europe/repayments") return Response.json({ repayments: [] });
       if (url === "/api/trips/europe/dashboard") return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 }, travelers: [] });
+      if (url === "/api/trips/europe/expenses/split" && method === "POST") return Response.json({ shares: sharesFor(body) });
       if (url === "/api/trips/europe/expenses" && method === "POST") {
         if (body.total <= 0) return Response.json({ error: "total must be a positive whole number of cents" }, { status: 400 });
         const { evenAmong, shares, ...details } = body;
@@ -157,6 +158,52 @@ async function startAdding() {
   fill("Total", "250");
   fill("Category", "Flights");
 }
+
+/** The requests the form made to work out what each Traveler will owe. */
+const splits = (sent: { url: string; body: any }[]) => sent.filter((c) => c.url === "/api/trips/europe/expenses/split");
+
+test("before saving, the Conductor sees what each Traveler will owe, asked once typing pauses", async () => {
+  const { sent } = fakeApi();
+  render(<App />);
+  await openTab("Expenses");
+  fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
+
+  fill("Total", "2");
+  fill("Total", "25");
+  fill("Total", "250");
+
+  expect(await screen.findByText("You 83.34 · Max 83.33 · Theo 83.33")).toBeInTheDocument();
+  expect(splits(sent).map((c) => c.body)).toEqual([{ total: 250_00, evenAmong: ["olivia", "max", "theo"] }]);
+});
+
+test("what each Traveler will owe follows the ticks and custom amounts, but not amounts that don't add up", async () => {
+  const { sent } = fakeApi();
+  render(<App />);
+  await openTab("Expenses");
+  await startAdding();
+  await screen.findByText("You 83.34 · Max 83.33 · Theo 83.33");
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Max" }));
+  expect(await screen.findByText("You 125.00 · Theo 125.00")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Custom amounts" }));
+  fill("Amount for Olivia", "40");
+  fill("Amount for Theo", "200");
+  expect(screen.getByText("These add up to 240.00, but the total is 250.00.")).toBeInTheDocument();
+  await act(() => new Promise((resolve) => setTimeout(resolve, 600))); // longer than the form's pause
+  expect(screen.queryByText(/^You /)).not.toBeInTheDocument();
+  expect(splits(sent).some((c) => c.body.shares?.[0].amount === 40_00)).toBe(false);
+
+  fill("Amount for Olivia", "50");
+  expect(await screen.findByText("You 50.00 · Theo 200.00")).toBeInTheDocument();
+  expect(splits(sent).at(-1)?.body).toEqual({
+    total: 250_00,
+    shares: [
+      { travelerId: "olivia", amount: 50_00 },
+      { travelerId: "theo", amount: 200_00 },
+    ],
+  });
+});
 
 test("unticking a Traveler splits evenly among the rest", async () => {
   const { sent } = fakeApi();
@@ -244,6 +291,19 @@ test("a booking reference that isn't a web address is shown as text, not a link"
 
   expect(within(row).getByText("Conf. ABC123")).toBeInTheDocument();
   expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+});
+
+test("when editing, the form asks about the Shares for that Expense", async () => {
+  const { sent } = fakeApi({ expenses: [expense()] });
+  render(<App />);
+  await openTab("Expenses");
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Hotel in Lisbon" }));
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Custom amounts" }));
+  fill("Total", "90");
+
+  expect(await screen.findByText("You 30.00 · Max 30.00 · Theo 30.00")).toBeInTheDocument();
+  expect(splits(sent).at(-1)?.body).toEqual({ total: 90_00, evenAmong: ["olivia", "max", "theo"], expenseId: "e1" });
 });
 
 test("the Conductor edits an Expense, starting from its saved Shares", async () => {

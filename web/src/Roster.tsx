@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { apiDelete, apiSend, Refused } from "./api";
 import type { Auth } from "./auth";
-import type { RosterTraveler, Trip } from "./trips";
+import { SIGN_IN_LABELS, type RosterTraveler, type Trip } from "./trips";
 import { card, fieldLabel, hint, input, label, primaryButton, Problem, smallButton, textButton } from "./ui";
 
 /** Who is on the Trip, as a Traveler sees it: the names of active Travelers, each under their initial. */
@@ -84,7 +84,12 @@ function TravelerRow({
 }) {
   const [editing, setEditing] = useState<"name" | "email" | null>(null);
   const change = (body: object) => send("PATCH", `/${traveler.id}`, body);
-  const detail = [traveler.email ?? "No email yet", traveler.isConductor && "Conductor", !traveler.active && "Deactivated"];
+  // The Conductor is always signed in, so says Conductor instead.
+  const detail = [
+    traveler.email,
+    traveler.isConductor ? "Conductor" : SIGN_IN_LABELS[traveler.signIn],
+    !traveler.active && "Deactivated",
+  ];
 
   if (editing) {
     async function save(event: FormEvent<HTMLFormElement>) {
@@ -137,8 +142,8 @@ function TravelerRow({
       <button type="button" aria-label={`Rename ${traveler.name}`} onClick={() => setEditing("name")} className={smallButton}>
         Rename
       </button>
-      {/* The Conductor signs in with their email, so it can't be changed here. */}
-      {!traveler.isConductor && (
+      {/* Anyone who has signed in, the Conductor included, signs in with their email: changing it would cut them off. */}
+      {traveler.signIn !== "signedIn" && (
         <button
           type="button"
           aria-label={`${traveler.email ? "Change" : "Add"} email for ${traveler.name}`}

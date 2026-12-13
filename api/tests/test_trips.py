@@ -55,7 +55,7 @@ def test_allow_listed_person_creates_a_trip_and_is_its_conductor(api: Api):
         "howToPay": "Venmo @owner",
         "roster": [{"name": "Olivia"}],
         "viewer": {"isConductor": True},
-        "travelers": [{"id": conductor_id, "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True}],
+        "travelers": [{"id": conductor_id, "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True, "signIn": "signedIn"}],
     }
 
 
@@ -131,7 +131,7 @@ def test_conductor_edits_name_dates_and_how_to_pay(api: Api):
         "howToPay": "Zelle owner@example.com",
         "roster": [{"name": "Olivia"}],
         "viewer": {"isConductor": True},
-        "travelers": [{"id": conductor_id, "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True}],
+        "travelers": [{"id": conductor_id, "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True, "signIn": "signedIn"}],
     }
     assert response.body == api("GET", f"/api/trips/{trip_id}", claims=OWNER).body
 

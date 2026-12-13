@@ -63,10 +63,10 @@ def test_one_row_per_traveler_other_than_the_conductor_deactivated_ones_included
     rows = dashboard(api, trip_id)["travelers"]
 
     assert rows == [
-        {"travelerId": who["Max"], "name": "Max", "active": False, "hasEmail": True, "shares": 100_00, "repaid": 130_00, "balance": -30_00, "status": "Credit"},
-        {"travelerId": who["Theo"], "name": "Theo", "active": True, "hasEmail": True, "shares": 100_00, "repaid": 60_00, "balance": 40_00, "status": "Partially paid"},
+        {"travelerId": who["Max"], "name": "Max", "active": False, "signIn": "notSignedIn", "shares": 100_00, "repaid": 130_00, "balance": -30_00, "status": "Credit"},
+        {"travelerId": who["Theo"], "name": "Theo", "active": True, "signIn": "notSignedIn", "shares": 100_00, "repaid": 60_00, "balance": 40_00, "status": "Partially paid"},
         # No Shares and no Repayments yet: no status.
-        {"travelerId": who["Uma"], "name": "Uma", "active": True, "hasEmail": True, "shares": 0, "repaid": 0, "balance": 0, "status": None},
+        {"travelerId": who["Uma"], "name": "Uma", "active": True, "signIn": "notSignedIn", "shares": 0, "repaid": 0, "balance": 0, "status": None},
     ]
     assert who["Olivia"] not in {row["travelerId"] for row in rows}
 
@@ -127,9 +127,15 @@ def test_a_traveler_requesting_the_dashboard_gets_an_error_and_no_data(api: Api,
         assert response.body == {"error": "only the Conductor can do that"}
 
 
-def test_each_row_says_whether_the_traveler_has_an_email_yet(api: Api, trip_id: str):
+def test_each_row_says_whether_the_traveler_has_signed_in(api: Api, trip_id: str):
     api("POST", f"/api/trips/{trip_id}/travelers", claims=OWNER, body={"name": "Sam"})
+    api("GET", f"/api/trips/{trip_id}", claims=THEO)
 
     rows = dashboard(api, trip_id)["travelers"]
 
-    assert [(r["name"], r["hasEmail"]) for r in rows] == [("Max", True), ("Sam", False), ("Theo", True), ("Uma", True)]
+    assert [(r["name"], r["signIn"]) for r in rows] == [
+        ("Max", "notSignedIn"),
+        ("Sam", "noEmail"),
+        ("Theo", "signedIn"),
+        ("Uma", "notSignedIn"),
+    ]

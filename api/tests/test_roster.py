@@ -99,9 +99,9 @@ def test_an_email_added_later_lets_them_sign_in_to_the_balance_already_theirs(ap
 
 
 def money_on_dashboard(api: Api, trip_id: str) -> dict:
-    """The Dashboard without who has an email: what adding one must never change."""
+    """The Dashboard without who has an email or has signed in: what adding an email must never change."""
     body = api("GET", f"/api/trips/{trip_id}/dashboard", claims=OWNER).body
-    return {"totals": body["totals"], "travelers": [{k: v for k, v in r.items() if k != "hasEmail"} for r in body["travelers"]]}
+    return {"totals": body["totals"], "travelers": [{k: v for k, v in r.items() if k != "signIn"} for r in body["travelers"]]}
 
 
 def test_changing_an_email_moves_access_and_frees_the_old_address(api: Api, accounts: FakeAccounts, trip_id: str):
@@ -212,8 +212,8 @@ def test_the_conductor_sees_who_is_on_the_trip_and_a_traveler_sees_only_names(ap
 
     assert added["roster"] == [{"name": "Olivia"}, {"name": "Theo"}]
     assert added["travelers"] == [
-        {"id": added["travelers"][0]["id"], "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True},
-        {"id": added["travelers"][1]["id"], "name": "Theo", "email": "theo@example.com", "isConductor": False, "active": True},
+        {"id": added["travelers"][0]["id"], "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True, "signIn": "signedIn"},
+        {"id": added["travelers"][1]["id"], "name": "Theo", "email": "theo@example.com", "isConductor": False, "active": True, "signIn": "notSignedIn"},
     ]
     assert "travelers" not in api("GET", f"/api/trips/{trip_id}", claims=THEO).body
 

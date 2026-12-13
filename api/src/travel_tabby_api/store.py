@@ -5,7 +5,7 @@ with everything in it:
 
     pk               sk                  what
     TRIP#<trip id>   TRIP                the Trip: name, dates, currency, how to pay
-    TRIP#<trip id>   TRAVELER#<id>       a Traveler on it: name, email (if any yet), Conductor or not, active or not
+    TRIP#<trip id>   TRAVELER#<id>       a Traveler on it: name, email (if any yet), Conductor or not, active or not, when first seen
     TRIP#<trip id>   EMAIL#<email>       a guard: this email is taken on this Trip
     TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together
     TRIP#<trip id>   REPAYMENT#<id>      a Repayment: which Traveler, amount, date, method, note
@@ -52,6 +52,8 @@ class Traveler:
     (ADR 0005); this links the Traveler to their sign-in account."""
     active: bool = True
     """False once deactivated. Their money history stays; they can still sign in."""
+    first_seen_at: str | None = None
+    """When they first opened this Trip, or None if they haven't yet. Per Trip, not per person."""
 
 
 @dataclass(frozen=True)
@@ -179,6 +181,21 @@ def update_traveler(trip: Trip, traveler_id: str, *, name: str, active: bool, em
         if error.response["Error"]["Code"] == "TransactionCanceledException":
             raise EmailTaken from None
         raise
+
+
+def record_first_seen(trip_id: str, traveler_id: str, at: str) -> None:
+    """Record that a Traveler has opened this Trip. Only the first time counts:
+    later calls change nothing, and neither does one for a Traveler deleted meanwhile."""
+    try:
+        _table().update_item(
+            Key={"pk": _trip_pk(trip_id), "sk": f"TRAVELER#{traveler_id}"},
+            UpdateExpression="SET firstSeenAt = :at",
+            ConditionExpression="attribute_exists(pk) AND attribute_not_exists(firstSeenAt)",
+            ExpressionAttributeValues={":at": at},
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
 
 
 def delete_traveler(trip_id: str, traveler: Traveler) -> None:
@@ -372,6 +389,7 @@ def get_trip(trip_id: str) -> Trip | None:
             # Travelers saved before these fields existed are active and unlinked.
             cognito_sub=item.get("cognitoSub"),
             active=item.get("active", True),
+            first_seen_at=item.get("firstSeenAt"),
         )
         for item in items
         if item["sk"].startswith("TRAVELER#")
@@ -426,6 +444,7 @@ def _traveler_item(trip_id: str, trip_created_at: str, traveler: Traveler) -> di
         "isConductor": traveler.is_conductor,
         "active": traveler.active,
         **({"cognitoSub": traveler.cognito_sub} if traveler.cognito_sub else {}),
+        **({"firstSeenAt": traveler.first_seen_at} if traveler.first_seen_at else {}),
     }
     if traveler.email:
         # Only a Traveler with an email is in the ByEmail index: one without

@@ -13,7 +13,24 @@ export type Trip = TripSummary & {
 };
 
 /** email is null until the Conductor adds it: until then, nobody can sign in as them. */
-export type RosterTraveler = { id: string; name: string; email: string | null; isConductor: boolean; active: boolean };
+export type RosterTraveler = {
+  id: string;
+  name: string;
+  email: string | null;
+  isConductor: boolean;
+  active: boolean;
+  signIn: SignIn;
+};
+
+/** Whether a Traveler can sign in yet, and whether they have opened this Trip. */
+export type SignIn = "noEmail" | "notSignedIn" | "signedIn";
+
+/** How a sign-in status reads on screen. */
+export const SIGN_IN_LABELS: Record<SignIn, string> = {
+  noEmail: "No email yet",
+  notSignedIn: "Not signed in yet",
+  signedIn: "Signed in",
+};
 
 const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const YEAR = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "UTC" });

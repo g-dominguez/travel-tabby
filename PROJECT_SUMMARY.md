@@ -145,5 +145,5 @@ A **separate demo deployment** from the same CDK code, with fake seed data, "Try
 - Co-Conductors
 - Receipts, email notifications, due dates, a full audit trail
 - Trip states such as archived or closed
-- CSV import (the first Trip's data is entered by hand)
+- CSV import (the first Trip's data is entered by hand) (filling one Expense from a pasted Booking Confirmation is in scope: ADR 0006)
 - Offline mode, a native iOS/Android app

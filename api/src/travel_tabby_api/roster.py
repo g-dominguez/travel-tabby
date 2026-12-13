@@ -22,6 +22,13 @@ def roster_order(traveler: Traveler) -> tuple:
     return (not traveler.is_conductor, traveler.name.lower())
 
 
+def sign_in(traveler: Traveler) -> str:
+    """Whether a Traveler can sign in yet, and whether they have: noEmail, notSignedIn or signedIn."""
+    if traveler.email is None:
+        return "noEmail"
+    return "notSignedIn" if traveler.first_seen_at is None else "signedIn"
+
+
 @dataclass(frozen=True)
 class NewTraveler:
     name: str
@@ -57,6 +64,9 @@ def changed(current: Traveler, body: Any) -> Changes:
     if current.is_conductor and email != current.email:
         # They sign in with it, and it's what makes them a Conductor: changing it locks them out.
         raise BadRequest("the Conductor's email can't be changed")
+    if current.first_seen_at is not None and email != current.email:
+        # It's how they sign in: changing it would cut them off.
+        raise BadRequest("their email is locked because they've signed in")
     return Changes(name=checked_name(body.get("name", current.name), "name"), active=active, email=email)
 
 

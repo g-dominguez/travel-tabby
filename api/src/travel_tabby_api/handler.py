@@ -113,6 +113,7 @@ def create_trip(event: Event, caller: Caller) -> Response:
     if not access.can_create_trip(caller):
         return _json(403, {"error": "only a Conductor can create a Trip"})
     new = trip_details.new_trip(_body(event))
+    now = datetime.now(UTC).isoformat()
     trip = store.Trip(
         id=_new_id(),
         name=new.details.name,
@@ -120,10 +121,15 @@ def create_trip(event: Event, caller: Caller) -> Response:
         end_date=new.details.end_date,
         currency=new.currency,
         how_to_pay=new.details.how_to_pay,
-        created_at=datetime.now(UTC).isoformat(),
+        created_at=now,
         travelers=[
             store.Traveler(
-                id=_new_id(), name=new.conductor_name, email=caller.email, is_conductor=True, cognito_sub=caller.sub
+                id=_new_id(),
+                name=new.conductor_name,
+                email=caller.email,
+                is_conductor=True,
+                cognito_sub=caller.sub,
+                first_seen_at=now,  # they're signed in as they create it
             )
         ],
     )
@@ -133,6 +139,12 @@ def create_trip(event: Event, caller: Caller) -> Response:
 
 @on_trip
 def get_trip(event: Event, viewer: Viewer) -> Response:
+    """The Trip as the viewer sees it. The app loads this each time a Trip opens, so the
+    first time a Traveler does is when they count as signed in. The Conductor previewing
+    as them doesn't count."""
+    if viewer.traveler.first_seen_at is None and _preview_as(event) is None:
+        store.record_first_seen(viewer.trip.id, viewer.traveler.id, datetime.now(UTC).isoformat())
+        return _json(200, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
     return _json(200, _trip_view(viewer.trip, viewer.traveler))
 
 
@@ -181,8 +193,8 @@ def add_traveler(event: Event, viewer: Viewer) -> Response:
 @conductor_only
 def change_traveler(event: Event, viewer: Viewer, traveler_id: str) -> Response:
     """The Conductor renames, deactivates or reactivates a Traveler, or adds or
-    changes their email. Removing one is delete_traveler, and only for someone
-    with no money history."""
+    changes their email (only until they've signed in). Removing one is
+    delete_traveler, and only for someone with no money history."""
     current = next((t for t in viewer.trip.travelers if t.id == traveler_id), None)
     if current is None:
         return NOT_FOUND
@@ -479,7 +491,7 @@ def dashboard(event: Event, viewer: Viewer) -> Response:
                 "travelerId": traveler.id,
                 "name": traveler.name,
                 "active": traveler.active,
-                "hasEmail": traveler.email is not None,
+                "signIn": roster.sign_in(traveler),
                 "shares": sum(shares),
                 "repaid": sum(repaid),
                 "balance": money.balance(shares, repaid),
@@ -538,7 +550,14 @@ def _trip_view(trip: store.Trip, traveler: store.Traveler) -> dict:
     }
     if traveler.is_conductor:
         view["travelers"] = [
-            {"id": t.id, "name": t.name, "email": t.email, "isConductor": t.is_conductor, "active": t.active}
+            {
+                "id": t.id,
+                "name": t.name,
+                "email": t.email,
+                "isConductor": t.is_conductor,
+                "active": t.active,
+                "signIn": roster.sign_in(t),
+            }
             for t in travelers
         ]
     return view

@@ -29,6 +29,10 @@ _Avoid_: Settlement currency, base currency
 A pre-trip booking the Conductor paid for, on behalf of some or all Travelers (for example lodging, flights or trains). Its date is the day the card was charged.
 _Avoid_: Booking, charge, cost
 
+**Booking Confirmation**:
+The text of a vendor's email about a booking, which the Conductor pastes in so an Expense can be filled in from it. The Conductor reviews it, and nothing is saved until they press Save. A Booking Confirmation is never stored and isn't a receipt.
+_Avoid_: Receipt, booking email, invoice
+
 **Category**:
 One of a fixed set of Expense kinds: Lodging, Flights, Trains, Activities, Other.
 

@@ -1,0 +1,15 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": null,
+    "dateCharged": null,
+    "total": null,
+    "currency": null,
+    "category": null,
+    "bookingRef": null,
+    "partySize": null
+  },
+  "flags": [
+    "This doesn't look like a booking confirmation"
+  ]
+}

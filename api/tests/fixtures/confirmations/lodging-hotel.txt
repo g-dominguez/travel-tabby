@@ -1,0 +1,20 @@
+From: reservations@harborviewinn.example
+Subject: Your stay is confirmed - HV-48213
+
+Hi Dana,
+
+Thanks for booking with Harbor View Inn!
+Harbor View Inn, 12 Example Quay, Port Imaginary, ME 04000, USA
+
+Confirmation number: HV-48213
+Guests: 4 adults
+Check-in: Tuesday, June 1, 2027 (from 3:00 PM)
+Check-out: Friday, June 4, 2027 (by 11:00 AM)
+Room: 2 x Queen Room, Harbor View
+
+Room charges (3 nights): $1,080.00
+Taxes and fees: $154.50
+Total charged to Visa ending 4242: $1,234.50
+Payment date: February 14, 2027
+
+See you soon!

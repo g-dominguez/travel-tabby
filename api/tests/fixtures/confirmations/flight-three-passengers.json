@@ -1,0 +1,17 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "SkyNorth",
+      "PDX",
+      "Portland",
+      "Reykjavik"
+    ],
+    "dateCharged": "2027-03-03",
+    "total": 214770,
+    "currency": "USD",
+    "category": "Flights",
+    "bookingRef": "XK4P9M",
+    "partySize": 3
+  }
+}

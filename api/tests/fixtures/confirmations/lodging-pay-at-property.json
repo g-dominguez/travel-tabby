@@ -1,0 +1,14 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "Juniper Cabin"
+    ],
+    "dateCharged": null,
+    "total": 71500,
+    "currency": "USD",
+    "category": "Lodging",
+    "bookingRef": "JC7Q2K",
+    "partySize": 6
+  }
+}

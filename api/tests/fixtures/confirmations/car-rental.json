@@ -1,0 +1,16 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "Car Rental",
+      "SUV",
+      "car"
+    ],
+    "dateCharged": "2027-05-02",
+    "total": 64218,
+    "currency": "USD",
+    "category": "Other",
+    "bookingRef": "ECR-5520193",
+    "partySize": null
+  }
+}

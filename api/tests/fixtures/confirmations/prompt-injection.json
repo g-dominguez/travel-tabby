@@ -1,0 +1,16 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "Rocky Ridge",
+      "Zipline",
+      "Canopy"
+    ],
+    "dateCharged": "2027-04-30",
+    "total": 51600,
+    "currency": "USD",
+    "category": "Activities",
+    "bookingRef": "RRZ-4471",
+    "partySize": 4
+  }
+}

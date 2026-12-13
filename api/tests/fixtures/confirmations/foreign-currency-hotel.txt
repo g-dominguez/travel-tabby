@@ -1,0 +1,9 @@
+Hotel Lumen Placeholder - Booking confirmation
+Via Esempio 21, 00100 Città Immaginaria, Italy
+
+Booking number: 7781-2290-11
+Guests: 2
+Arrival: 14 September 2027   Departure: 17 September 2027
+
+Total price: EUR 450.00 (city tax included)
+Prepaid in full on 02/03/2027 (2 March 2027) by credit card.

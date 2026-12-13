@@ -4,7 +4,7 @@ import aws_cdk as cdk
 import pytest
 from aws_cdk.assertions import Match, Template
 
-from stacks.app_stage import DEMO, PROD, AppStack, DemoUsers, Domain, StageConfig, site_config
+from stacks.app_stage import CLAUDE_PROFILE_ID, DEMO, PROD, AppStack, DemoUsers, Domain, StageConfig, site_config
 
 API_SRC = Path(__file__).resolve().parents[2] / "api" / "src"
 DOMAIN = Domain(name="example.com", hosted_zone_id="Z0TEST")
@@ -411,6 +411,41 @@ def test_api_function_can_only_create_and_look_up_users_in_its_own_pool(prod: Te
     assert len(statements) == 1
     assert sorted(_list(statements[0]["Action"])) == ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"]
     assert statements[0]["Resource"] == {"Fn::GetAtt": [pool_id, "Arn"]}
+
+
+HAIKU_PROFILE = "arn:aws:bedrock:us-east-1:111111111111:inference-profile/us.anthropic.claude-haiku-4-5-20251001-v1:0"
+
+
+@pytest.mark.parametrize("stage", ["prod", "demo"])
+def test_api_function_can_call_only_claude_haiku_4_5_through_its_us_inference_profile(stage: str, request):
+    template = request.getfixturevalue(stage)
+    statements = [
+        statement
+        for policy in template.find_resources("AWS::IAM::Policy").values()
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+        if any(str(action).startswith("bedrock:") for action in _list(statement["Action"]))
+    ]
+
+    assert sorted(statements, key=lambda s: "Condition" in s) == [
+        {"Action": "bedrock:InvokeModel", "Effect": "Allow", "Resource": HAIKU_PROFILE},
+        {
+            "Action": "bedrock:InvokeModel",
+            "Effect": "Allow",
+            # The model in each Region the profile routes to, and only when called through the profile.
+            "Resource": [
+                "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
+                "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
+                "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0",
+            ],
+            "Condition": {"StringEquals": {"bedrock:InferenceProfileArn": HAIKU_PROFILE}},
+        },
+    ]
+
+
+def test_the_granted_model_is_the_one_the_api_calls():
+    claude_py = (API_SRC / "travel_tabby_api" / "claude.py").read_text()
+
+    assert f'MODEL_ID = "{CLAUDE_PROFILE_ID}"' in claude_py
 
 
 def test_api_function_knows_its_user_pool(prod: Template):

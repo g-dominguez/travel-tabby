@@ -1,0 +1,14 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "Lakeside Lodge"
+    ],
+    "dateCharged": null,
+    "total": null,
+    "currency": null,
+    "category": "Lodging",
+    "bookingRef": "LL-11920",
+    "partySize": 4
+  }
+}

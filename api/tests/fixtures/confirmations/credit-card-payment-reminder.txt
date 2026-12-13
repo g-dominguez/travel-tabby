@@ -1,0 +1,15 @@
+From: alerts@examplebank.example
+Subject: Your payment is due soon
+
+Hi Dana,
+
+This is a reminder that your Example Bank Visa card payment is due soon.
+
+Card ending in: 4242
+Statement balance: $1,486.32
+Minimum payment due: $35.00
+Payment due date: June 18, 2027
+Statement reference: STMT-2027-05-8812
+
+Pay by the due date to avoid a late fee of up to $40.00.
+Log in to your account at examplebank.example to make a payment.

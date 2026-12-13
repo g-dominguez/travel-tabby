@@ -1,0 +1,17 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "Island Hopper",
+      "Gull Island",
+      "PIM",
+      "GUL"
+    ],
+    "dateCharged": "2027-01-30",
+    "total": 18640,
+    "currency": "USD",
+    "category": "Flights",
+    "bookingRef": "IHA7Z3",
+    "partySize": 1
+  }
+}

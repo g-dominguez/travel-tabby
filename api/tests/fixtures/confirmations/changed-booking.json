@@ -1,0 +1,17 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "Kayak"
+    ],
+    "dateCharged": [
+      null,
+      "2027-05-20"
+    ],
+    "total": 37500,
+    "currency": "USD",
+    "category": "Activities",
+    "bookingRef": "SKC-2210",
+    "partySize": 5
+  }
+}

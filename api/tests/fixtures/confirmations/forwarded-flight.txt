@@ -1,0 +1,16 @@
+---------- Forwarded message ---------
+From: Jordan Lee <jordan@example.com>
+Date: Sun, Jan 31, 2027 at 9:12 PM
+Subject: Fwd: Your Island Hopper booking
+To: dana@example.com
+
+> Island Hopper Air
+> Booking confirmation  -  Ref: IHA7Z3
+>
+> Passenger: LEE/JORDAN
+> IH 88  Port Imaginary (PIM) to Gull Island (GUL)  Jun 8 2027  07:30
+>
+> Base fare        $149.00
+> Taxes and fees    $37.40
+> TOTAL           $186.40 USD
+> Payment received Jan 30, 2027. Thank you for flying Island Hopper.

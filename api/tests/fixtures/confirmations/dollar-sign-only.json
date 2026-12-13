@@ -1,0 +1,15 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "Wavecrest",
+      "Surf"
+    ],
+    "dateCharged": "2027-04-04",
+    "total": 18000,
+    "currency": "USD",
+    "category": "Activities",
+    "bookingRef": "WSS-0921",
+    "partySize": 2
+  }
+}

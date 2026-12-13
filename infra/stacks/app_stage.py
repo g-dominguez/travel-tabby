@@ -40,6 +40,13 @@ ASSETS_CACHE_CONTROL = [
 PAGE_CACHE_CONTROL = [s3deploy.CacheControl.no_cache()]
 """Browsers may keep a copy but must ask whether it's still current before using it."""
 REFRESH_TOKEN_VALIDITY = Duration.days(365)
+
+# The one model the API may call: Claude Haiku 4.5 through the US cross-Region inference
+# profile (ADR 0006). Must match MODEL_ID in api/src/travel_tabby_api/claude.py (a test checks).
+CLAUDE_PROFILE_ID = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+CLAUDE_MODEL_ID = "anthropic.claude-haiku-4-5-20251001-v1:0"
+# The Regions the profile can route a call to, as GetInferenceProfile listed them on 2026-12-13.
+CLAUDE_PROFILE_REGIONS = ("us-east-1", "us-east-2", "us-west-2")
 """How long a device stays signed in."""
 
 
@@ -225,6 +232,8 @@ class AppStack(Stack):
         # Adding a Traveler creates their sign-in account (no invite email) or,
         # if they already have one, looks it up. Nothing else, and only in this pool.
         user_pool.grant(api_function, "cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser")
+
+        _allow_claude(self, api_function)
 
         if demo_users:
             _demo_reset(self, config=config, table=table, user_pool=user_pool, demo_users=demo_users, api_src=api_src)
@@ -550,6 +559,26 @@ def _demo_reset(
         target=scheduler_targets.LambdaInvoke(reset, role=schedule_role, retry_attempts=2),
     )
     cdk.CfnOutput(scope, "DemoResetFunctionName", value=reset.function_name)
+
+
+def _allow_claude(stack: Stack, function: lambda_.Function) -> None:
+    """Let the function call one model, only through its inference profile. No wildcard for the model.
+
+    Calling through a cross-Region profile needs the profile itself, plus the model in every
+    Region the profile may route to. The condition allows the model in those Regions only
+    when the call comes through this profile, so the function can't call the model directly.
+    """
+    profile_arn = f"arn:aws:bedrock:{stack.region}:{stack.account}:inference-profile/{CLAUDE_PROFILE_ID}"
+    function.add_to_role_policy(
+        iam.PolicyStatement(actions=["bedrock:InvokeModel"], resources=[profile_arn])
+    )
+    function.add_to_role_policy(
+        iam.PolicyStatement(
+            actions=["bedrock:InvokeModel"],
+            resources=[f"arn:aws:bedrock:{region}::foundation-model/{CLAUDE_MODEL_ID}" for region in CLAUDE_PROFILE_REGIONS],
+            conditions={"StringEquals": {"bedrock:InferenceProfileArn": profile_arn}},
+        )
+    )
 
 
 def _log_group(scope: Construct, construct_id: str) -> logs.LogGroup:

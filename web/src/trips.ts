@@ -12,7 +12,8 @@ export type Trip = TripSummary & {
   travelers?: RosterTraveler[];
 };
 
-export type RosterTraveler = { id: string; name: string; email: string; isConductor: boolean; active: boolean };
+/** email is null until the Conductor adds it: until then, nobody can sign in as them. */
+export type RosterTraveler = { id: string; name: string; email: string | null; isConductor: boolean; active: boolean };
 
 const MONTH_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const YEAR = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "UTC" });

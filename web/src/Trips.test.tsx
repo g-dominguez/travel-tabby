@@ -17,7 +17,7 @@ type Trip = {
   travelers?: RosterTraveler[];
 };
 
-type RosterTraveler = { id: string; name: string; email: string; isConductor: boolean; active: boolean };
+type RosterTraveler = { id: string; name: string; email: string | null; isConductor: boolean; active: boolean };
 
 /** What the Conductor sees: everyone's details, deactivated Travelers included. */
 function managed(id: string, name: string, travelers: Partial<RosterTraveler>[]): Trip {
@@ -91,7 +91,9 @@ function fakeApi({ trips = [] as Trip[], isConductor = true } = {}) {
           if (travelers.some((t) => t.email === body.email.toLowerCase())) {
             return Response.json({ error: "someone with that email is already on this Trip" }, { status: 400 });
           }
-          travelers.push({ id: `t${travelers.length}`, isConductor: false, active: true, ...body });
+          // Like the real API: a blank email means none yet.
+          const email = body.email?.trim() ? body.email.toLowerCase() : null;
+          travelers.push({ id: `t${travelers.length}`, isConductor: false, active: true, ...body, email });
         } else {
           Object.assign(travelers.find((t) => url.endsWith(`/travelers/${t.id}`))!, body);
         }
@@ -277,6 +279,50 @@ test("the Conductor adds a Traveler by name and email", async () => {
   });
   expect(screen.getByLabelText("Name")).toHaveValue("");
   expect(screen.getByLabelText("Email")).toHaveValue("");
+});
+
+test("the Conductor adds a Traveler by name only, shown as having no email yet", async () => {
+  const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }])] });
+  render(<App />);
+  await tripOpened("Europe 2027");
+  await openTab("Trip");
+
+  fill("Name", "Sam");
+  fireEvent.click(screen.getByRole("button", { name: "Add Traveler" }));
+
+  await waitFor(() => expect(rosterRows()).toEqual(["Olivia | olivia@example.com · Conductor", "Sam | No email yet"]));
+  expect(sent.find((c) => c.method === "POST")?.body).toEqual({ name: "Sam", email: "" });
+});
+
+test("the Conductor adds an email to a Traveler who has none, and changes one that's wrong", async () => {
+  const { sent } = fakeApi({
+    trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Sam", email: null }, { name: "Theo", email: "theo@exmaple.com" }])],
+  });
+  render(<App />);
+  await openTab("Trip");
+  expect(screen.queryByRole("button", { name: /email for Olivia/ })).not.toBeInTheDocument();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add email for Sam" }));
+  fill("Email for Sam", "sam@example.com");
+  fireEvent.click(screen.getByRole("button", { name: "Save email" }));
+  await screen.findByText("sam@example.com");
+
+  fireEvent.click(screen.getByRole("button", { name: "Change email for Theo" }));
+  expect(screen.getByLabelText("Email for Theo")).toHaveValue("theo@exmaple.com");
+  fill("Email for Theo", "theo@example.com");
+  fireEvent.click(screen.getByRole("button", { name: "Save email" }));
+
+  await waitFor(() =>
+    expect(rosterRows()).toEqual([
+      "Olivia | olivia@example.com · Conductor",
+      "Sam | sam@example.com",
+      "Theo | theo@example.com",
+    ]),
+  );
+  expect(sent.filter((c) => c.method === "PATCH")).toEqual([
+    { method: "PATCH", url: "/api/trips/europe/travelers/t1", body: { email: "sam@example.com" } },
+    { method: "PATCH", url: "/api/trips/europe/travelers/t2", body: { email: "theo@example.com" } },
+  ]);
 });
 
 test("the API's reason is shown when a Traveler can't be added", async () => {

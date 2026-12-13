@@ -161,14 +161,14 @@ def add_traveler(event: Event, viewer: Viewer) -> Response:
     new = roster.new_traveler(_body(event))
     # Checked here as well as by the store's guard: Trips created before the
     # guard existed don't have one for their Conductor.
-    if any(t.email.lower() == new.email for t in viewer.trip.travelers):
+    if new.email and any(t.email and t.email.lower() == new.email for t in viewer.trip.travelers):
         raise BadRequest(EMAIL_TAKEN)
     traveler = store.Traveler(
         id=_new_id(),
         name=new.name,
         email=new.email,
         is_conductor=False,
-        cognito_sub=accounts.account_for(new.email),
+        cognito_sub=accounts.account_for(new.email) if new.email else None,
     )
     try:
         store.add_traveler(viewer.trip.id, traveler)
@@ -180,13 +180,27 @@ def add_traveler(event: Event, viewer: Viewer) -> Response:
 @on_trip
 @conductor_only
 def change_traveler(event: Event, viewer: Viewer, traveler_id: str) -> Response:
-    """The Conductor renames, deactivates or reactivates a Traveler.
-    There is no way to remove one: their money history stays."""
+    """The Conductor renames, deactivates or reactivates a Traveler, or adds or
+    changes their email. There is no way to remove one: their money history stays."""
     current = next((t for t in viewer.trip.travelers if t.id == traveler_id), None)
     if current is None:
         return NOT_FOUND
     changed = roster.changed(current, _body(event))
-    store.update_traveler(viewer.trip.id, traveler_id, name=changed.name, active=changed.active)
+    new_email = changed.email if changed.email != current.email else None
+    if new_email:
+        if any(t.email and t.email.lower() == new_email for t in viewer.trip.travelers):
+            raise BadRequest(EMAIL_TAKEN)
+        accounts.account_for(new_email)  # so they can sign in with it
+    try:
+        store.update_traveler(
+            viewer.trip,
+            traveler_id,
+            name=changed.name,
+            active=changed.active,
+            email=new_email and store.EmailChange(old=current.email, new=new_email),
+        )
+    except store.EmailTaken:
+        raise BadRequest(EMAIL_TAKEN) from None
     return _json(200, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
 
 
@@ -445,6 +459,7 @@ def dashboard(event: Event, viewer: Viewer) -> Response:
                 "travelerId": traveler.id,
                 "name": traveler.name,
                 "active": traveler.active,
+                "hasEmail": traveler.email is not None,
                 "shares": sum(shares),
                 "repaid": sum(repaid),
                 "balance": money.balance(shares, repaid),

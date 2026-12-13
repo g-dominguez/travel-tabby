@@ -24,31 +24,46 @@ def roster_order(traveler: Traveler) -> tuple:
 @dataclass(frozen=True)
 class NewTraveler:
     name: str
-    email: str
+    email: str | None
 
 
 def new_traveler(body: Any) -> NewTraveler:
-    """A Traveler to add, from an add request."""
+    """A Traveler to add, from an add request. The email may be left out or blank:
+    the Conductor can add it once they have it."""
     expect_fields(body, {"name", "email"})
-    return NewTraveler(name=checked_name(required(body, "name"), "name"), email=_email(required(body, "email")))
+    email = body.get("email")
+    blank = email is None or (isinstance(email, str) and not email.strip())
+    return NewTraveler(name=checked_name(required(body, "name"), "name"), email=None if blank else _email(email))
 
 
 @dataclass(frozen=True)
 class Changes:
     name: str
     active: bool
+    email: str | None
 
 
 def changed(current: Traveler, body: Any) -> Changes:
     """A Traveler's details after an edit: only the fields sent change."""
-    expect_fields(body, {"name", "active"})
+    expect_fields(body, {"name", "active", "email"})
     active = body.get("active", current.active)
     if not isinstance(active, bool):
         raise BadRequest("active must be true or false")
     if current.is_conductor and not active:
         # Only the Conductor edits the roster, so this is them deactivating themselves.
         raise BadRequest("the Conductor can't be deactivated")
-    return Changes(name=checked_name(body.get("name", current.name), "name"), active=active)
+    email = _new_email(body["email"]) if "email" in body else current.email
+    if current.is_conductor and email != current.email:
+        # They sign in with it, and it's what makes them a Conductor: changing it locks them out.
+        raise BadRequest("the Conductor's email can't be changed")
+    return Changes(name=checked_name(body.get("name", current.name), "name"), active=active, email=email)
+
+
+def _new_email(value: Any) -> str:
+    """An email set on an edit. It can be added or changed, but not taken away."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        raise BadRequest("email can't be removed")
+    return _email(value)
 
 
 def _email(value: Any) -> str:

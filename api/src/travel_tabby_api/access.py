@@ -44,7 +44,7 @@ def viewer_for(caller: Caller, trip_id: str, preview_as: str | None = None) -> V
     trip = store.get_trip(trip_id)
     if trip is None:
         return None
-    traveler = next((t for t in trip.travelers if t.email.lower() == caller.email.lower()), None)
+    traveler = next((t for t in trip.travelers if t.email and t.email.lower() == caller.email.lower()), None)
     if traveler is None:
         return None
     if preview_as is not None:

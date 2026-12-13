@@ -1,0 +1,14 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "Hotel Lumen"
+    ],
+    "dateCharged": "2027-03-02",
+    "total": 45000,
+    "currency": "EUR",
+    "category": "Lodging",
+    "bookingRef": "7781-2290-11",
+    "partySize": 2
+  }
+}

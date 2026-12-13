@@ -5,7 +5,7 @@ DYNAMODB_IMAGE := amazon/dynamodb-local:3.3.2
 DYNAMODB_CONTAINER := travel-tabby-dynamodb
 CDK := cd infra && npx cdk
 
-.PHONY: install test test-api test-infra test-web dynamodb dynamodb-stop build-web synth deploy reset-demo smoke screenshots
+.PHONY: install test test-api test-infra test-web eval dynamodb dynamodb-stop build-web synth deploy reset-demo smoke screenshots
 
 ## Install Python (uv) and JavaScript (npm) dependencies from the lock files.
 install:
@@ -24,6 +24,11 @@ test-infra:
 test-web:
 	npm run typecheck --workspace web
 	npm run test --workspace web
+
+## Score the real model on the sample Booking Confirmations (ADR 0006). By hand only, never in CI:
+## it calls Bedrock (a few cents a run) with your AWS credentials, and prints a per-field score.
+eval:
+	cd api && AWS_REGION=us-east-1 uv run python tests/eval_extraction.py
 
 ## Start DynamoDB Local in Docker (in memory), unless something already answers on the endpoint (as in CI).
 dynamodb:

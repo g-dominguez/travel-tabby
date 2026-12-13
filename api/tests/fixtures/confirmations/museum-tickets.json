@@ -1,0 +1,15 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "Museum of Imaginary History",
+      "Museum"
+    ],
+    "dateCharged": "2027-03-09",
+    "total": 6300,
+    "currency": "USD",
+    "category": "Activities",
+    "bookingRef": "MIH-88213-B",
+    "partySize": 2
+  }
+}

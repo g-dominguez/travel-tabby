@@ -1,0 +1,9 @@
+Example Car Rental - Reservation confirmed
+
+Confirmation number: ECR-5520193
+Pick-up: Portland Airport (PDX), Jun 5, 2027 9:00 AM
+Drop-off: Portland Airport (PDX), Jun 13, 2027 9:00 AM
+Vehicle: Full-size SUV or similar
+
+Estimated total: $642.18 USD
+Prepaid on May 2, 2027 with Visa ending 4242.

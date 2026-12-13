@@ -1,0 +1,14 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "Harbor View Inn"
+    ],
+    "dateCharged": "2027-02-14",
+    "total": 123450,
+    "currency": "USD",
+    "category": "Lodging",
+    "bookingRef": "HV-48213",
+    "partySize": 4
+  }
+}

@@ -1,0 +1,16 @@
+From: careers@northwind-outfitters.example
+Subject: Your application for Trip Coordinator (Ref. JOB-4471)
+
+Hi Dana,
+
+Thank you for applying for the Trip Coordinator role at Northwind Outfitters.
+Application ID: JOB-4471
+Received: March 12, 2027
+
+We'd like to invite you to a 30-minute video interview on Tuesday, March 23, 2027 at 2:00 PM.
+The role is full-time, based in Port Imaginary, with a salary range of $58,000 to $64,000.
+
+Please reply to confirm the time works for you.
+
+Best regards,
+Riley Chen, Talent Team

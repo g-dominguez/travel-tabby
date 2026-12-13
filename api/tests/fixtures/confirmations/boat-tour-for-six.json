@@ -1,0 +1,17 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "Puffin",
+      "Sunset",
+      "Cruise",
+      "Boat"
+    ],
+    "dateCharged": "2027-05-01",
+    "total": 39000,
+    "currency": "USD",
+    "category": "Activities",
+    "bookingRef": "PPB-30917",
+    "partySize": 6
+  }
+}

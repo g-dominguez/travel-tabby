@@ -1,0 +1,16 @@
+{
+  "tripCurrency": "USD",
+  "expected": {
+    "description": [
+      "Coastline Rail",
+      "Seaview",
+      "Harbor Junction"
+    ],
+    "dateCharged": "2027-04-22",
+    "total": 10400,
+    "currency": "USD",
+    "category": "Trains",
+    "bookingRef": "CR-2027-558104",
+    "partySize": 2
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "tripCurrency": "CAD",
+  "expected": {
+    "description": [
+      "Northern Lights Lodge"
+    ],
+    "dateCharged": "2027-06-11",
+    "total": 112200,
+    "currency": "CAD",
+    "category": "Lodging",
+    "bookingRef": "NLL-3304",
+    "partySize": 3
+  }
+}

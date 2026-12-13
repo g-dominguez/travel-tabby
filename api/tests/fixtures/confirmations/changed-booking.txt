@@ -1,0 +1,9 @@
+Subject: Your booking has been updated - Seaside Kayak Co.
+
+Your booking SKC-2210 has been changed.
+
+Old: Guided kayak tour, 3 people, $225.00
+New: Guided kayak tour, 5 people, Thursday, June 10, 2027 at 9:00 AM
+
+New total: $375.00 USD
+The difference of $150.00 was charged to your card on May 20, 2027.

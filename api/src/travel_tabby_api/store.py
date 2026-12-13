@@ -181,6 +181,13 @@ def update_traveler(trip: Trip, traveler_id: str, *, name: str, active: bool, em
         raise
 
 
+def delete_traveler(trip_id: str, traveler: Traveler) -> None:
+    """Delete a Traveler from a Trip, and with them the guard on their email (if
+    they have one), in one transaction, so the email is free for someone else."""
+    keys = [{"pk": _trip_pk(trip_id), "sk": f"TRAVELER#{traveler.id}"}, *_email_guards(trip_id, traveler.email)]
+    # No condition on the guard: Trips from before guards existed may not have one.
+    _client().transact_write_items(TransactItems=[{"Delete": {"TableName": _table().name, "Key": key}} for key in keys])
+
 
 @dataclass(frozen=True)
 class Share:

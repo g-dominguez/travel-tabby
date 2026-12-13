@@ -1,4 +1,4 @@
-"""The roster: the Conductor adds, renames and deactivates Travelers.
+"""The roster: the Conductor adds, renames, deactivates and deletes Travelers.
 
 Only the Conductor manages the roster. Every Traveler sees its names; a
 Traveler who has been deactivated keeps signing in and seeing the Trip, but
@@ -314,12 +314,100 @@ def test_a_bad_traveler_edit_changes_nothing(api: Api, trip_id: str, body: dict,
     assert api("GET", f"/api/trips/{trip_id}", claims=OWNER).body == before
 
 
-def test_there_is_no_way_to_remove_a_traveler(api: Api, trip_id: str):
+def delete(api: Api, trip_id: str, name: str, claims: dict = OWNER):
+    return api("DELETE", f"/api/trips/{trip_id}/travelers/{traveler_id(api, trip_id, name)}", claims=claims)
+
+
+def test_conductor_deletes_a_deactivated_traveler_with_no_money_history(api: Api, trip_id: str):
+    add(api, trip_id, "Theo", "theo@example.com")
+    change(api, trip_id, "Theo", {"active": False})
+
+    response = delete(api, trip_id, "Theo")
+
+    assert response.status == 200
+    assert [t["name"] for t in response.body["travelers"]] == ["Olivia"]
+    assert api("GET", f"/api/trips/{trip_id}", claims=THEO).status == 404
+    assert api("GET", "/api/trips", claims=THEO).body["trips"] == []
+
+
+def test_deleting_frees_their_email_but_keeps_their_sign_in_account(api: Api, accounts: FakeAccounts, trip_id: str):
+    add(api, trip_id, "Theo", "theo@example.com")
+    change(api, trip_id, "Theo", {"active": False})
+
+    delete(api, trip_id, "Theo")
+
+    assert list(accounts.ids) == ["theo@example.com"]
+    assert add(api, trip_id, "Theodore", "theo@example.com").status == 201
+
+
+def test_an_active_traveler_cant_be_deleted(api: Api, trip_id: str):
+    add(api, trip_id, "Theo", "theo@example.com")
+
+    response = delete(api, trip_id, "Theo")
+
+    assert response.status == 400
+    assert response.body == {"error": "Deactivate them first."}
+    assert api("GET", f"/api/trips/{trip_id}", claims=THEO).status == 200
+
+
+@pytest.mark.parametrize(
+    "shares, repayments, error",
+    [
+        (["Hotel", "Flights"], [], "Remove them from: Hotel, Flights."),
+        ([], [(50_00, "2027-03-03")], "Delete their Repayments: 50.00 USD on Mar 3, 2027."),
+        (
+            ["Hotel"],
+            [(1_234_50, "2027-04-01"), (50_00, "2027-03-03")],
+            "Remove them from: Hotel. Delete their Repayments: 50.00 USD on Mar 3, 2027, 1,234.50 USD on Apr 1, 2027.",
+        ),
+    ],
+)
+def test_a_traveler_with_money_history_cant_be_deleted(api: Api, trip_id: str, shares, repayments, error):
     add(api, trip_id, "Theo", "theo@example.com")
     theo = traveler_id(api, trip_id, "Theo")
+    for day, description in enumerate(shares, start=10):  # Hotel charged first, then Flights
+        expense = {"description": description, "category": "Other", "dateCharged": f"2027-01-{day}", "total": 10_00, "evenAmong": [theo]}
+        api("POST", f"/api/trips/{trip_id}/expenses", claims=OWNER, body=expense)
+    for amount, date in repayments:
+        api("POST", f"/api/trips/{trip_id}/repayments", claims=OWNER, body={"travelerId": theo, "amount": amount, "date": date})
+    change(api, trip_id, "Theo", {"active": False})
+    before = api("GET", f"/api/trips/{trip_id}", claims=OWNER).body
 
-    for method, path in [("DELETE", f"/api/trips/{trip_id}/travelers/{theo}"), ("DELETE", f"/api/trips/{trip_id}/travelers")]:
-        response = api(method, path, claims=OWNER)
+    response = delete(api, trip_id, "Theo")
 
-        assert response.status == 404, path
-    assert api("GET", f"/api/trips/{trip_id}", claims=THEO).status == 200
+    assert response.status == 400
+    assert response.body == {"error": error}
+    assert api("GET", f"/api/trips/{trip_id}", claims=OWNER).body == before
+
+
+def test_the_conductor_cant_be_deleted(api: Api, trip_id: str):
+    response = delete(api, trip_id, "Olivia")
+
+    assert response.status == 400
+    assert response.body == {"error": "the Conductor can't be deleted"}
+    assert api("GET", f"/api/trips/{trip_id}", claims=OWNER).status == 200
+
+
+def test_a_traveler_cant_delete_anyone(api: Api, trip_id: str):
+    add(api, trip_id, "Theo", "theo@example.com")
+    add(api, trip_id, "Max", "max@example.com")
+    change(api, trip_id, "Max", {"active": False})
+
+    response = delete(api, trip_id, "Max", claims=THEO)
+
+    assert response.status == 403
+    assert "Max" in [t["name"] for t in api("GET", f"/api/trips/{trip_id}", claims=OWNER).body["travelers"]]
+
+
+def test_deleting_an_unknown_traveler_is_not_found(api: Api, trip_id: str):
+    assert api("DELETE", f"/api/trips/{trip_id}/travelers/nobody", claims=OWNER).status == 404
+
+
+def test_a_traveler_with_no_email_can_be_deleted(api: Api, trip_id: str):
+    add_name_only(api, trip_id, "Sam")
+    change(api, trip_id, "Sam", {"active": False})
+
+    response = delete(api, trip_id, "Sam")
+
+    assert response.status == 200
+    assert [t["name"] for t in response.body["travelers"]] == ["Olivia"]

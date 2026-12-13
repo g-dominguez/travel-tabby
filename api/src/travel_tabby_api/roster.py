@@ -6,9 +6,10 @@ values out, or BadRequest saying what's wrong.
 
 import re
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
-from travel_tabby_api.store import Traveler
+from travel_tabby_api.store import Expense, Repayment, Traveler
 from travel_tabby_api.trip_details import BadRequest, checked_name, expect_fields, required
 
 
@@ -73,3 +74,32 @@ def _email(value: Any) -> str:
     if len(email) > EMAIL_MAX or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise BadRequest("email must be an email address like theo@example.com")
     return email
+
+
+def check_deletable(traveler: Traveler, expenses: list[Expense], repayments: list[Repayment], currency: str) -> None:
+    """Raise BadRequest unless this Traveler can be deleted: only once deactivated,
+    and never with any money history. The error names what to fix first."""
+    if traveler.is_conductor:
+        raise BadRequest("the Conductor can't be deleted")
+    if traveler.active:
+        raise BadRequest("Deactivate them first.")
+    shared = sorted((e for e in expenses if any(s.traveler_id == traveler.id for s in e.shares)), key=lambda e: e.date_charged)
+    repaid = sorted((r for r in repayments if r.traveler_id == traveler.id), key=lambda r: r.date)
+    fixes = []
+    if shared:
+        fixes.append("Remove them from: " + ", ".join(e.description for e in shared) + ".")
+    if repaid:
+        fixes.append("Delete their Repayments: " + ", ".join(f"{_amount(r.amount, currency)} on {_day(r.date)}" for r in repaid) + ".")
+    if fixes:
+        raise BadRequest(" ".join(fixes))
+
+
+def _amount(cents: int, currency: str) -> str:
+    """1234 cents as "12.34 USD"."""
+    return f"{cents // 100:,}.{cents % 100:02d} {currency}"  # whole cents: no float rounding
+
+
+def _day(iso: str) -> str:
+    """2027-03-03 as "Mar 3, 2027"."""
+    day = date.fromisoformat(iso)
+    return f"{day:%b} {day.day}, {day.year}"

@@ -26,12 +26,13 @@ class Details:
 FIELDS = {"travelerId", "amount", "date", "method", "note"}
 
 
-def repayment(body: Any, travelers: list[Traveler]) -> Details:
+def repayment(body: Any, travelers: list[Traveler], was_from: str | None = None) -> Details:
     """A Repayment from an add or edit request. The whole Repayment is sent every time.
 
-    It can be from any Traveler on the Trip but the Conductor, deactivated ones
-    too: they may still owe money and pay it back. It can be more than they owe:
-    the extra shows as a Credit.
+    It can be from any active Traveler on the Trip but the Conductor. A
+    deactivated one gets no new Repayment until reactivated, but keeps the ones
+    they have: was_from, on an edit, is who the Repayment was from until now.
+    It can be more than they owe: the extra shows as a Credit.
     """
     expect_fields(body, FIELDS)
     traveler = next((t for t in travelers if t.id == required(body, "travelerId")), None)
@@ -39,6 +40,8 @@ def repayment(body: Any, travelers: list[Traveler]) -> Details:
         raise BadRequest("a Repayment must be from a Traveler on this Trip")
     if traveler.is_conductor:
         raise BadRequest("the Conductor has no Balance, so can't repay themselves")
+    if not traveler.active and traveler.id != was_from:
+        raise BadRequest(f"{traveler.name} is deactivated, so can't get a new Repayment. Reactivate them first.")
     amount = required(body, "amount")
     # bool is a subclass of int in Python (True == 1), so rule it out explicitly.
     if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:

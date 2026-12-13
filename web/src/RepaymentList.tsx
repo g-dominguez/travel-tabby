@@ -33,8 +33,6 @@ export function Repayments({
   const headingId = useId();
   const [problem, setProblem] = useState<string | null>(null);
   const path = `/api/trips/${trip.id}/repayments`;
-  // The Conductor has no Balance, so never repays themselves. A deactivated Traveler may still pay back.
-  const payers = (trip.travelers ?? []).filter((t) => !t.isConductor);
 
   useEffect(() => {
     apiGet<{ repayments: ConductorRepayment[] }>(auth, path)
@@ -51,6 +49,11 @@ export function Repayments({
     onChanged();
   };
   const editingRepayment = repayments.find((r) => r.id === editing);
+  // The Conductor has no Balance, so never repays themselves. A deactivated Traveler gets no new
+  // Repayment until reactivated, but one they already have can still be edited.
+  const payers = (trip.travelers ?? []).filter(
+    (t) => !t.isConductor && (t.active || t.id === editingRepayment?.travelerId),
+  );
 
   async function save(request: RepaymentRequest) {
     if (editingRepayment) {

@@ -260,6 +260,24 @@ def edit_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
 
 @on_trip
 @conductor_only
+def split_expense(event: Event, viewer: Viewer) -> Response:
+    """The Shares an Expense would get, worked out and checked as saving would, without saving
+    anything. The Add/Edit Expense form shows them so the Conductor sees what each Traveler
+    will owe before pressing Save. On an edit the body names the Expense, so a deactivated
+    Traveler who already has a Share in it keeps it, as saving the edit would allow."""
+    body = _body(event)
+    had_shares: frozenset[str] = frozenset()
+    if isinstance(body, dict) and "expenseId" in body:
+        current = store.get_expense(viewer.trip.id, body["expenseId"]) if isinstance(body["expenseId"], str) else None
+        if current is None:
+            return NOT_FOUND
+        had_shares = frozenset(s.traveler_id for s in current.shares)
+    shares = expense_details.split(body, viewer.trip.travelers, had_shares)
+    return _json(200, {"shares": _shares_view([store.Share(s.traveler, s.amount) for s in shares], viewer.trip)})
+
+
+@on_trip
+@conductor_only
 def delete_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
     """The Conductor deletes an Expense, and with it every Share in it."""
     try:
@@ -343,8 +361,6 @@ def _traveler_expense_view(expense: store.Expense, traveler: store.Traveler) -> 
 
 def _expense_view(expense: store.Expense, trip: store.Trip) -> dict:
     """An Expense as the Conductor sees it. Shares are listed Conductor first, then by name."""
-    travelers = {t.id: t for t in trip.travelers}
-    ordered = sorted(expense.shares, key=lambda s: roster.roster_order(travelers[s.traveler_id]))
     return {
         "id": expense.id,
         "description": expense.description,
@@ -354,10 +370,15 @@ def _expense_view(expense: store.Expense, trip: store.Trip) -> dict:
         "bookingRef": expense.booking_ref,
         "privateNote": expense.private_note,
         "lastUpdated": expense.last_updated,
-        "shares": [
-            {"travelerId": s.traveler_id, "name": travelers[s.traveler_id].name, "amount": s.amount} for s in ordered
-        ],
+        "shares": _shares_view(expense.shares, trip),
     }
+
+
+def _shares_view(shares: list[store.Share], trip: store.Trip) -> list[dict]:
+    """Shares listed Conductor first, then by name, each with its Traveler's name."""
+    travelers = {t.id: t for t in trip.travelers}
+    ordered = sorted(shares, key=lambda s: roster.roster_order(travelers[s.traveler_id]))
+    return [{"travelerId": s.traveler_id, "name": travelers[s.traveler_id].name, "amount": s.amount} for s in ordered]
 
 
 @on_trip
@@ -577,6 +598,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/travelers/(?P<traveler_id>[^/]+)", delete_traveler),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/expenses", list_expenses),
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/expenses", add_expense),
+        ("POST", r"/api/trips/(?P<trip_id>[^/]+)/expenses/split", split_expense),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", get_expense),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", edit_expense),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", delete_expense),

@@ -34,6 +34,13 @@ export type MyExpenses = {
 export type ExpenseRequest = Omit<Expense, "id" | "lastUpdated" | "shares"> &
   ({ evenAmong: string[] } | { shares: { travelerId: string; amount: number }[] });
 
+/** What the form sends to work out an Expense's Shares without saving it: just the money side,
+ * and on an edit which Expense, so a deactivated Traveler keeps a Share they already had. */
+export type SplitRequest = { total: number; expenseId?: string } & (
+  | { evenAmong: string[] }
+  | { shares: { travelerId: string; amount: number }[] }
+);
+
 /** Whole cents written the way people read money: 124050 is "1,240.50". */
 export function formatAmount(cents: number): string {
   const whole = Math.floor(cents / 100).toLocaleString("en-US");

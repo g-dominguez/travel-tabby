@@ -42,10 +42,7 @@ def expense(body: Any, travelers: list[Traveler], had_shares: frozenset[str] = f
     Expense. One of them who has since been deactivated may keep it.
     """
     expect_fields(body, FIELDS)
-    total = required(body, "total")
-    # bool is a subclass of int in Python (True == 1), so rule it out explicitly.
-    if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
-        raise BadRequest("total must be a positive whole number of cents")
+    total = _total(body)
     category = required(body, "category")
     if category not in CATEGORIES:
         raise BadRequest(f"category must be one of {', '.join(CATEGORIES)}")
@@ -58,6 +55,25 @@ def expense(body: Any, travelers: list[Traveler], had_shares: frozenset[str] = f
         private_note=_text(body.get("privateNote", ""), "privateNote", PRIVATE_NOTE_MAX),
         shares=_shares(body, total, travelers, had_shares),
     )
+
+
+def split(body: Any, travelers: list[Traveler], had_shares: frozenset[str] = frozenset()) -> list[money.Share]:
+    """Just the Shares an add or edit with this body would save, checked the same way.
+
+    Only total and evenAmong or shares are read, so this works while the rest
+    of the form is still being filled in.
+    """
+    if not isinstance(body, dict):
+        raise BadRequest("the request body must be a JSON object")
+    return _shares(body, _total(body), travelers, had_shares)
+
+
+def _total(body: dict) -> int:
+    total = required(body, "total")
+    # bool is a subclass of int in Python (True == 1), so rule it out explicitly.
+    if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+        raise BadRequest("total must be a positive whole number of cents")
+    return total
 
 
 def _shares(body: dict, total: int, travelers: list[Traveler], had_shares: frozenset[str]) -> list[money.Share]:

@@ -10,3 +10,5 @@ We considered a separate "membership" item per person and Trip, written in the s
 
 - If a Traveler's email ever needs to change, it's an edit to their Traveler item (the index follows). There's no Cognito user ID to keep in sync.
 - A person who isn't on a Trip gets the same not-found as for a Trip that doesn't exist. Trip IDs are random, so one Trip's ID says nothing about another's.
+
+**Later note (#56): the email is optional until someone needs to sign in.** The Conductor can add a Traveler by name only, so they can be included in Expenses before they've shared their email. A Traveler without one has no `gsi1pk` and no email guard, so nobody can reach a Trip through them. The Conductor can add the email later or change it. One transaction moves the `ByEmail` entry and the guard, so the old address loses access and is free again. Money is tied to the Traveler's ID, never their email, so none of this changes Shares, Repayments or Balances. The Conductor's own email can't be changed: they sign in with it, and it is what makes them a Conductor.

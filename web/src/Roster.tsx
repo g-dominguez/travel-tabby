@@ -24,7 +24,8 @@ export function TravelerRoster({ trip }: { trip: Trip }) {
 
 /**
  * Who is on the Trip, as its Conductor sees it: a card with everyone's email and status, then a
- * card to add a Traveler. The Conductor can add, rename, deactivate and reactivate them.
+ * card to add a Traveler. The Conductor can add, rename, deactivate and reactivate them, and
+ * add or change their email (except their own: they sign in with it).
  * Nobody can be removed.
  */
 export function Roster({ auth, trip, onChanged }: { auth: Auth; trip: Trip; onChanged: (trip: Trip) => void }) {
@@ -79,28 +80,40 @@ function TravelerRow({
   traveler: RosterTraveler;
   send: (method: "PATCH", path: string, body: object) => Promise<boolean>;
 }) {
-  const [renaming, setRenaming] = useState(false);
+  const [editing, setEditing] = useState<"name" | "email" | null>(null);
   const change = (body: object) => send("PATCH", `/${traveler.id}`, body);
-  const detail = [traveler.email, traveler.isConductor && "Conductor", !traveler.active && "Deactivated"];
+  const detail = [traveler.email ?? "No email yet", traveler.isConductor && "Conductor", !traveler.active && "Deactivated"];
 
-  if (renaming) {
+  if (editing) {
     async function save(event: FormEvent<HTMLFormElement>) {
       event.preventDefault();
-      const name = String(new FormData(event.currentTarget).get("name") ?? "").trim();
-      if (await change({ name })) setRenaming(false);
+      const value = String(new FormData(event.currentTarget).get("value") ?? "").trim();
+      if (await change({ [editing!]: value })) setEditing(null);
     }
+    const field =
+      editing === "name"
+        ? { label: `New name for ${traveler.name}`, value: traveler.name, type: "text", maxLength: 100 }
+        : { label: `Email for ${traveler.name}`, value: traveler.email ?? "", type: "email", maxLength: 254 };
     return (
       <li className="py-3">
         <form onSubmit={save}>
           <label className={fieldLabel}>
-            New name for {traveler.name}
-            <input name="name" defaultValue={traveler.name} maxLength={100} autoFocus className={input} />
+            {field.label}
+            <input
+              name="value"
+              type={field.type}
+              defaultValue={field.value}
+              maxLength={field.maxLength}
+              autoComplete="off"
+              autoFocus
+              className={input}
+            />
           </label>
           <div className="mt-2 flex items-center gap-2">
             <button type="submit" className={`flex-1 ${primaryButton}`}>
-              Save name
+              Save {editing}
             </button>
-            <button type="button" onClick={() => setRenaming(false)} className={textButton}>
+            <button type="button" onClick={() => setEditing(null)} className={textButton}>
               Cancel
             </button>
           </div>
@@ -119,9 +132,20 @@ function TravelerRow({
           {detail.filter(Boolean).join(" · ")}
         </span>
       </div>
-      <button type="button" aria-label={`Rename ${traveler.name}`} onClick={() => setRenaming(true)} className={smallButton}>
+      <button type="button" aria-label={`Rename ${traveler.name}`} onClick={() => setEditing("name")} className={smallButton}>
         Rename
       </button>
+      {/* The Conductor signs in with their email, so it can't be changed here. */}
+      {!traveler.isConductor && (
+        <button
+          type="button"
+          aria-label={`${traveler.email ? "Change" : "Add"} email for ${traveler.name}`}
+          onClick={() => setEditing("email")}
+          className={smallButton}
+        >
+          Email
+        </button>
+      )}
       {/* The Conductor can't deactivate themselves. */}
       {!traveler.isConductor && (
         <button
@@ -167,7 +191,8 @@ function AddTraveler({ add }: { add: (name: string, email: string) => Promise<bo
         <input name="email" type="email" autoComplete="off" className={input} />
       </label>
       <p className={hint}>
-        No email is sent. Share the app link with them yourself; they sign in with a code sent to this address.
+        No email is sent. Share the app link with them yourself; they sign in with a code sent to this address. Don't
+        have it yet? Leave it blank and add it later.
       </p>
       <button type="submit" disabled={busy} className={`mt-4 w-full ${primaryButton}`}>
         Add Traveler

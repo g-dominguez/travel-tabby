@@ -7,9 +7,9 @@ const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClie
 const DASHBOARD = {
   totals: { totalCharged: 340_00, conductorShares: 140_00, owedByOthers: 200_00, received: 190_00, outstanding: 40_00 },
   travelers: [
-    { travelerId: "max", name: "Max", active: false, shares: 100_00, repaid: 130_00, balance: -30_00, status: "Credit" },
-    { travelerId: "theo", name: "Theo", active: true, shares: 100_00, repaid: 60_00, balance: 40_00, status: "Partially paid" },
-    { travelerId: "uma", name: "Uma", active: true, shares: 0, repaid: 0, balance: 0, status: null },
+    { travelerId: "max", name: "Max", active: false, hasEmail: true, shares: 100_00, repaid: 130_00, balance: -30_00, status: "Credit" },
+    { travelerId: "theo", name: "Theo", active: true, hasEmail: true, shares: 100_00, repaid: 60_00, balance: 40_00, status: "Partially paid" },
+    { travelerId: "uma", name: "Uma", active: true, hasEmail: false, shares: 0, repaid: 0, balance: 0, status: null },
   ],
 };
 
@@ -31,7 +31,7 @@ function fakeApi({ isConductor }: { isConductor: boolean }) {
         { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true },
         { id: "max", name: "Max", email: "max@example.com", isConductor: false, active: false },
         { id: "theo", name: "Theo", email: "theo@example.com", isConductor: false, active: true },
-        { id: "uma", name: "Uma", email: "uma@example.com", isConductor: false, active: true },
+        { id: "uma", name: "Uma", email: null, isConductor: false, active: true },
       ],
     }),
   };
@@ -76,7 +76,7 @@ test("the Conductor sees the Trip's totals", async () => {
   ]);
 });
 
-test("the Conductor sees a row per other Traveler, deactivated ones marked, Credits not shown as negative", async () => {
+test("the Conductor sees a row per other Traveler, deactivated ones and ones with no email yet marked, Credits not shown as negative", async () => {
   fakeApi({ isConductor: true });
   render(<App />);
 
@@ -88,7 +88,7 @@ test("the Conductor sees a row per other Traveler, deactivated ones marked, Cred
   expect(rows).toEqual([
     ["Max (deactivated)", "100.00", "130.00", "30.00 Credit", "Credit"],
     ["Theo", "100.00", "60.00", "40.00", "Partially paid"],
-    ["Uma", "0.00", "0.00", "0.00", "—"],
+    ["Uma No email yet", "0.00", "0.00", "0.00", "—"],
   ]);
   expect(table).not.toHaveTextContent("Olivia");
 });

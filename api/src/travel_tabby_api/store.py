@@ -5,12 +5,12 @@ with everything in it:
 
     pk               sk                  what
     TRIP#<trip id>   TRIP                the Trip: name, dates, currency, how to pay
-    TRIP#<trip id>   TRAVELER#<id>       a Traveler on it: name, email, Conductor or not, active or not
+    TRIP#<trip id>   TRAVELER#<id>       a Traveler on it: name, email (if any yet), Conductor or not, active or not
     TRIP#<trip id>   EMAIL#<email>       a guard: this email is taken on this Trip
     TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together
     TRIP#<trip id>   REPAYMENT#<id>      a Repayment: which Traveler, amount, date, method, note
 
-Each Traveler item is also copied into the ByEmail index (gsi1pk is the
+Each Traveler item with an email is also copied into the ByEmail index (gsi1pk is the
 Traveler's email, gsi1sk the Trip's creation time), which answers
 "which Trips is this signed-in person on, newest first?"
 
@@ -44,7 +44,8 @@ class NoSuchRepayment(Exception):
 class Traveler:
     id: str
     name: str
-    email: str
+    email: str | None
+    """None until the Conductor adds it. Without one, nobody can sign in as this Traveler."""
     is_conductor: bool
     cognito_sub: str | None = None
     """The Traveler's Cognito user ID. Access still goes by verified email
@@ -81,7 +82,7 @@ def create_trip(trip: Trip) -> None:
         }
     ]
     for traveler in trip.travelers:
-        items += [_traveler_item(trip.id, trip.created_at, traveler), _email_guard(trip.id, traveler.email)]
+        items += [_traveler_item(trip.id, trip.created_at, traveler), *_email_guards(trip.id, traveler.email)]
     _client().transact_write_items(
         TransactItems=[
             # attribute_not_exists: never overwrite an existing item by accident.
@@ -102,7 +103,7 @@ def add_traveler(trip_id: str, traveler: Traveler) -> None:
         _client().transact_write_items(
             TransactItems=[
                 {"Put": {"TableName": _table().name, "Item": item, "ConditionExpression": "attribute_not_exists(pk)"}}
-                for item in [_email_guard(trip_id, traveler.email), _traveler_item(trip_id, trip["createdAt"], traveler)]
+                for item in [*_email_guards(trip_id, traveler.email), _traveler_item(trip_id, trip["createdAt"], traveler)]
             ]
         )
     except ClientError as error:
@@ -122,16 +123,63 @@ def update_trip(trip_id: str, *, name: str, start_date: str, end_date: str, how_
     )
 
 
-def update_traveler(trip_id: str, traveler_id: str, *, name: str, active: bool) -> None:
-    """Change a Traveler's name or whether they're active. Their email, and so
-    their identity, never changes here."""
-    _table().update_item(
-        Key={"pk": _trip_pk(trip_id), "sk": f"TRAVELER#{traveler_id}"},
-        UpdateExpression="SET #name = :name, active = :active",
-        ExpressionAttributeNames={"#name": "name"},
-        ExpressionAttributeValues={":name": name, ":active": active},
-        ConditionExpression="attribute_exists(pk)",
-    )
+@dataclass(frozen=True)
+class EmailChange:
+    old: str | None
+    """None when the Traveler had no email yet."""
+    new: str
+
+
+def update_traveler(trip: Trip, traveler_id: str, *, name: str, active: bool, email: EmailChange | None = None) -> None:
+    """Change a Traveler's name or whether they're active, and with email, their email.
+    Raises EmailTaken if the new email is already on this Trip.
+
+    A new email moves everything that hangs off the old one in one transaction:
+    the Traveler's ByEmail entry (so the old address loses access) and the
+    Trip's guard on it (so the old address is free for someone else).
+    """
+    names = {"#name": "name"}  # "name" is a DynamoDB reserved word
+    values = {":name": name, ":active": active}
+    update = "SET #name = :name, active = :active"
+    if email is None:
+        _table().update_item(
+            Key={"pk": _trip_pk(trip.id), "sk": f"TRAVELER#{traveler_id}"},
+            UpdateExpression=update,
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues=values,
+            ConditionExpression="attribute_exists(pk)",
+        )
+        return
+    values |= {":email": email.new, ":gsi1pk": _email_pk(email.new), ":gsi1sk": f"{trip.created_at}#{trip.id}"}
+    items = [
+        {
+            "Update": {
+                "TableName": _table().name,
+                "Key": {"pk": _trip_pk(trip.id), "sk": f"TRAVELER#{traveler_id}"},
+                "UpdateExpression": update + ", email = :email, gsi1pk = :gsi1pk, gsi1sk = :gsi1sk",
+                "ExpressionAttributeNames": names,
+                "ExpressionAttributeValues": values,
+                "ConditionExpression": "attribute_exists(pk)",
+            }
+        },
+        {
+            "Put": {
+                "TableName": _table().name,
+                "Item": _email_guard(trip.id, email.new),
+                "ConditionExpression": "attribute_not_exists(pk)",
+            }
+        },
+    ]
+    if email.old:
+        # No condition: Trips from before guards existed may not have this one.
+        items.append({"Delete": {"TableName": _table().name, "Key": _email_guard(trip.id, email.old)}})
+    try:
+        _client().transact_write_items(TransactItems=items)
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "TransactionCanceledException":
+            raise EmailTaken from None
+        raise
+
 
 
 @dataclass(frozen=True)
@@ -312,7 +360,7 @@ def get_trip(trip_id: str) -> Trip | None:
         Traveler(
             id=item["sk"].removeprefix("TRAVELER#"),
             name=item["name"],
-            email=item["email"],
+            email=item.get("email"),
             is_conductor=item["isConductor"],
             # Travelers saved before these fields existed are active and unlinked.
             cognito_sub=item.get("cognitoSub"),
@@ -364,17 +412,24 @@ def _trip_from(trip_id: str, item: dict, travelers: list[Traveler]) -> Trip:
 
 
 def _traveler_item(trip_id: str, trip_created_at: str, traveler: Traveler) -> dict:
-    return {
+    item = {
         "pk": _trip_pk(trip_id),
         "sk": f"TRAVELER#{traveler.id}",
         "name": traveler.name,
-        "email": traveler.email,
         "isConductor": traveler.is_conductor,
         "active": traveler.active,
         **({"cognitoSub": traveler.cognito_sub} if traveler.cognito_sub else {}),
-        "gsi1pk": _email_pk(traveler.email),
-        "gsi1sk": f"{trip_created_at}#{trip_id}",
     }
+    if traveler.email:
+        # Only a Traveler with an email is in the ByEmail index: one without
+        # can't be how anyone reaches this Trip.
+        item |= {"email": traveler.email, "gsi1pk": _email_pk(traveler.email), "gsi1sk": f"{trip_created_at}#{trip_id}"}
+    return item
+
+
+def _email_guards(trip_id: str, email: str | None) -> list[dict]:
+    """The guard that keeps this email to one Traveler per Trip, if there's an email to guard."""
+    return [_email_guard(trip_id, email)] if email else []
 
 
 def _email_guard(trip_id: str, email: str) -> dict:

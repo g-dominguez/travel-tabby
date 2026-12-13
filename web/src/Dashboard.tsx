@@ -24,6 +24,8 @@ export type DashboardData = {
     travelerId: string;
     name: string;
     active: boolean;
+    /** False until the Conductor adds their email: until then, nobody can sign in as them. */
+    hasEmail: boolean;
     shares: number;
     repaid: number;
     /** Shares minus Repayments. Negative is a Credit. */
@@ -114,6 +116,8 @@ function TravelerBalances({ travelers }: { travelers: DashboardData["travelers"]
                   <td className={`break-words py-3 font-semibold ${row.active ? "" : "text-muted"}`}>
                     {row.name}
                     {!row.active && <span className="block text-xs font-normal"> (deactivated)</span>}
+                    {/* Nobody can sign in as them yet, so the Conductor knows whose email to ask for. */}
+                    {!row.hasEmail && <span className="block text-xs font-normal text-muted"> No email yet</span>}
                   </td>
                   <td className={figure}>{formatAmount(row.shares)}</td>
                   <td className={figure}>{formatAmount(row.repaid)}</td>

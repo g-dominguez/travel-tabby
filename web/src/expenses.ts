@@ -55,3 +55,32 @@ export function parseAmount(text: string): number | null {
   // Work in text, not floats: 0.1 + 0.2 isn't 0.3 in floating point.
   return Number(match[1]) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
 }
+
+/** One value read from a Booking Confirmation: null when it wasn't found or failed a check (then flag says why). */
+export type Found<T> = { value: T | null; source: string | null; flag: string | null };
+
+/** What POST .../expenses/extract answers: values for the Add Expense form, for the Conductor to check.
+ * The API's checks are in api/src/travel_tabby_api/extraction.py (ADR 0006). */
+export type Draft = {
+  description: Found<string>;
+  dateCharged: Found<string>;
+  /** Whole cents. */
+  total: Found<number>;
+  currency: Found<string>;
+  category: Found<string>;
+  bookingRef: Found<string>;
+  partySize: Found<number>;
+  /** About the paste as a whole, such as "This doesn't look like a booking confirmation". */
+  flags: string[];
+};
+
+/** What the form sends to have a Booking Confirmation read: the pasted text, or on the demo a sample's name. */
+export type ExtractRequest = { text: string } | { sample: string };
+
+/** The demo's sample confirmations, by the names the API knows them by (api/.../samples/). */
+export const SAMPLES = [
+  { name: "lodging-hotel", label: "Hotel stay" },
+  { name: "flight-three-passengers", label: "Flight for 3" },
+  { name: "boat-tour-for-six", label: "Boat tour for 6" },
+  { name: "foreign-currency-hotel", label: "Hotel paid in euros" },
+] as const;

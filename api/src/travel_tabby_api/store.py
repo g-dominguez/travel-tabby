@@ -9,6 +9,8 @@ with everything in it:
     TRIP#<trip id>   EMAIL#<email>       a guard: this email is taken on this Trip
     TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together
     TRIP#<trip id>   REPAYMENT#<id>      a Repayment: which Traveler, amount, date, method, note
+    TRIP#<trip id>   EXTRACTIONS#<day>   how many Booking Confirmations the Trip has had read that day (UTC)
+    DEMO             EXTRACTIONS#<day>   on the demo stage only: how many it has had read that day, across every Trip
 
 Each Traveler item with an email is also copied into the ByEmail index (gsi1pk is the
 Traveler's email, gsi1sk the Trip's creation time), which answers
@@ -19,6 +21,7 @@ This module knows nothing about who is allowed to do what: that's access.py.
 
 import os
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from functools import cache
 
 import boto3
@@ -374,6 +377,44 @@ def _repayment_from(item: dict) -> Repayment:
     )
 
 
+def count_extraction(trip_id: str, day: str, limit: int) -> bool:
+    """Count one more extraction for this Trip on this day (YYYY-MM-DD), unless it already
+    has `limit`. True if counted, False if the day's limit was already reached."""
+    return _count({"pk": _trip_pk(trip_id), "sk": f"EXTRACTIONS#{day}"}, day, limit)
+
+
+def count_demo_extraction(day: str, limit: int) -> bool:
+    """Like count_extraction, but one count for the whole demo stage, across every Trip.
+    Kept outside any Trip, so the nightly demo reset doesn't set it back to zero."""
+    return _count({"pk": DEMO_PK, "sk": f"EXTRACTIONS#{day}"}, day, limit)
+
+
+DEMO_PK = "DEMO"
+"""Items about the demo stage as a whole, which its nightly reset keeps."""
+
+
+def _count(key: dict, day: str, limit: int) -> bool:
+    """Add one to a day's counter item unless it's already at `limit`.
+
+    The check and the add are one write, so two requests at once can't both take the last one.
+    DynamoDB deletes the item by itself (TTL) once the day is long past.
+    """
+    expires = datetime.fromisoformat(day).replace(tzinfo=UTC) + timedelta(days=2)
+    try:
+        _table().update_item(
+            Key=key,
+            UpdateExpression="ADD #count :one SET expiresAt = :expires",
+            ConditionExpression="attribute_not_exists(#count) OR #count < :limit",
+            ExpressionAttributeNames={"#count": "count"},  # "count" is a DynamoDB reserved word
+            ExpressionAttributeValues={":one": 1, ":limit": limit, ":expires": int(expires.timestamp())},
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            return False
+        raise
+    return True
+
+
 def get_trip(trip_id: str) -> Trip | None:
     """A Trip with its Travelers, or None if there's no such Trip."""
     items = _query_all(KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)), ConsistentRead=True)
@@ -471,7 +512,8 @@ def _email_pk(email: str) -> str:
 
 
 def delete_everything() -> None:
-    """Empty the table: every Trip and everything in it. Only the demo's reset calls this.
+    """Empty the table of every Trip and everything in it. Only the demo's reset calls this.
+    Items about the demo itself (DEMO_PK), such as its daily cap on model calls, are kept.
 
     A scan reads the whole table (fine at a demo's size); only the keys are
     fetched, then deleted 25 at a time by the batch writer, which also
@@ -483,7 +525,8 @@ def delete_everything() -> None:
         while True:
             page = table.scan(**kwargs)
             for key in page["Items"]:
-                batch.delete_item(Key=key)
+                if key["pk"] != DEMO_PK:
+                    batch.delete_item(Key=key)
             if "LastEvaluatedKey" not in page:
                 return
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]

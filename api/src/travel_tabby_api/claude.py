@@ -93,7 +93,21 @@ def claude(text: str) -> str:
     return "".join(block.get("text", "") for block in response["output"]["message"]["content"])
 
 
+# A reply takes a few seconds. These bound a stuck call: at worst 2 tries x (2 s + 10 s) = 24 s, inside the
+# API function's 28-second timeout (infra), so the Conductor gets "try again in a minute", not a gateway error.
+CONNECT_TIMEOUT_S = 2
+READ_TIMEOUT_S = 10
+MAX_ATTEMPTS = 2
+
+
 @cache
 def _bedrock():
     # Reused across warm invocations. Adaptive retries back off when Bedrock throttles.
-    return boto3.client("bedrock-runtime", config=Config(retries={"max_attempts": 3, "mode": "adaptive"}))
+    return boto3.client(
+        "bedrock-runtime",
+        config=Config(
+            connect_timeout=CONNECT_TIMEOUT_S,
+            read_timeout=READ_TIMEOUT_S,
+            retries={"max_attempts": MAX_ATTEMPTS, "mode": "adaptive"},
+        ),
+    )

@@ -4,7 +4,7 @@ import aws_cdk as cdk
 import pytest
 from aws_cdk.assertions import Match, Template
 
-from stacks.app_stage import CLAUDE_PROFILE_ID, DEMO, PROD, AppStack, DemoUsers, Domain, StageConfig, site_config
+from stacks.app_stage import API_TIMEOUT, CLAUDE_PROFILE_ID, DEMO, PROD, AppStack, DemoUsers, Domain, StageConfig, site_config
 
 API_SRC = Path(__file__).resolve().parents[2] / "api" / "src"
 DOMAIN = Domain(name="example.com", hosted_zone_id="Z0TEST")
@@ -446,6 +446,31 @@ def test_the_granted_model_is_the_one_the_api_calls():
     claude_py = (API_SRC / "travel_tabby_api" / "claude.py").read_text()
 
     assert f'MODEL_ID = "{CLAUDE_PROFILE_ID}"' in claude_py
+
+
+def test_old_extraction_counters_expire_by_themselves(prod: Template):
+    prod.has_resource_properties(
+        "AWS::DynamoDB::GlobalTable",
+        {"TimeToLiveSpecification": {"AttributeName": "expiresAt", "Enabled": True}},
+    )
+
+
+def test_the_api_answers_before_api_gateway_gives_up_on_it(prod: Template):
+    # An HTTP API waits at most 30 seconds for its integration; CloudFront's origin read timeout is 30 by default.
+    (api_function,) = [
+        r["Properties"]
+        for r in prod.find_resources("AWS::Lambda::Function").values()
+        if r["Properties"].get("Handler") == "travel_tabby_api.handler.handler"
+    ]
+    assert api_function["Timeout"] < 30
+
+
+def test_a_stuck_model_call_ends_inside_the_api_functions_timeout():
+    from travel_tabby_api import claude
+
+    worst_case = claude.MAX_ATTEMPTS * (claude.CONNECT_TIMEOUT_S + claude.READ_TIMEOUT_S)
+
+    assert worst_case < API_TIMEOUT.to_seconds()
 
 
 def test_api_function_knows_its_user_pool(prod: Template):

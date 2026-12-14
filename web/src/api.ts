@@ -11,7 +11,8 @@ export function previewing(auth: Auth, travelerId: string): Auth {
   return { ...auth, previewAs: travelerId };
 }
 
-/** The API turned a request down (400 or 403). The message is its reason, in plain words. */
+/** The API turned a request down (400, 403, or 429 for a daily limit), or couldn't do it just now (503).
+ * The message is its reason, in plain words. */
 export class Refused extends Error {}
 
 /** GET from our API with the signed-in person's ID token. Throws SignedOut on 401. */
@@ -40,6 +41,11 @@ async function request<T>(auth: Auth, method: string, path: string, body?: objec
   if (response.status === 400 || response.status === 403) {
     const { error } = await response.json().catch(() => ({ error: "That didn't work." }));
     throw new Refused(error);
+  }
+  if (response.status === 429 || response.status === 503) {
+    // Only with our API's own reason: a gateway's 429 or 503 has none, and gets the caller's "try again" message.
+    const reason = await response.json().then((body) => body?.error, () => null);
+    if (typeof reason === "string") throw new Refused(reason);
   }
   if (!response.ok) throw new Error(`${method} ${path} answered ${response.status}`);
   return response.json() as Promise<T>;

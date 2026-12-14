@@ -4,10 +4,14 @@ import type { Auth } from "./auth";
 import { CategoryGroups } from "./CategoryGroups";
 import {
   CATEGORIES,
+  type Draft,
   type Expense,
   type ExpenseRequest,
+  type ExtractRequest,
+  type Found,
   formatAmount,
   parseAmount,
+  SAMPLES,
   type Share,
   type SplitRequest,
 } from "./expenses";
@@ -21,6 +25,7 @@ import {
   Loading,
   primaryButton,
   Problem,
+  secondaryButton,
   smallButton,
   textButton,
 } from "./ui";
@@ -84,6 +89,10 @@ export function Expenses({
     return (await apiSend<{ shares: Share[] }>(auth, "POST", `${path}/split`, body)).shares;
   }
 
+  async function readConfirmation(request: ExtractRequest): Promise<Draft> {
+    return apiSend<Draft>(auth, "POST", `${path}/extract`, request);
+  }
+
   async function remove(expense: Expense) {
     if (!window.confirm(`Delete ${expense.description}? Its Shares go too.`)) return;
     setProblem(null);
@@ -107,6 +116,10 @@ export function Expenses({
           travelers={travelers}
           initial={editingExpense}
           splitOf={splitOf}
+          // Only when adding: an Expense being edited already has its details.
+          readConfirmation={editingExpense ? undefined : readConfirmation}
+          // The demo also offers samples, for visitors with no confirmation email of their own to paste.
+          samples={auth.demoUsers ? SAMPLES : undefined}
           onSubmit={save}
           onCancel={() => setState({ ...state, editing: null })}
         />
@@ -224,6 +237,8 @@ function ExpenseForm({
   travelers,
   initial,
   splitOf,
+  readConfirmation,
+  samples,
   onSubmit,
   onCancel,
 }: {
@@ -231,6 +246,10 @@ function ExpenseForm({
   initial?: Expense;
   /** Asks the API what each Traveler would owe, saving nothing. */
   splitOf: (request: SplitRequest) => Promise<Share[]>;
+  /** Has the API read a Booking Confirmation into values for this form, saving nothing. None when editing. */
+  readConfirmation?: (request: ExtractRequest) => Promise<Draft>;
+  /** On the demo, the sample confirmations offered in place of a text box. */
+  samples?: readonly { name: string; label: string }[];
   onSubmit: (request: ExpenseRequest) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -239,13 +258,23 @@ function ExpenseForm({
   const choosable = travelers.filter((t) => t.active || saved.has(t.id));
   const [included, setIncluded] = useState(() => new Set(initial ? saved.keys() : choosable.map((t) => t.id)));
   const [custom, setCustom] = useState(Boolean(initial));
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [dateCharged, setDateCharged] = useState(initial?.dateCharged ?? "");
   const [total, setTotal] = useState(initial ? formatAmount(initial.total) : "");
+  const [category, setCategory] = useState<string>(initial?.category ?? CATEGORIES[0]);
+  /** A new Expense's Category shows the first one until someone picks: until then it counts as empty. */
+  const [categoryChosen, setCategoryChosen] = useState(Boolean(initial));
+  const [bookingRef, setBookingRef] = useState(initial?.bookingRef ?? "");
+  /** What the last Booking Confirmation read said, kept to show beside each field. */
+  const [draft, setDraft] = useState<Draft | null>(null);
   /** What's typed in each Traveler's custom amount box, by Traveler ID. */
   const [amounts, setAmounts] = useState<Record<string, string>>(() =>
     Object.fromEntries([...saved].map(([id, amount]) => [id, formatAmount(amount)])),
   );
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const notesId = useId();
+  const partySize = draft?.partySize.value ?? null;
   const sharers = choosable.filter((t) => included.has(t.id));
   const mismatch = custom ? customMismatch(parseAmount(total), sharers.map((t) => parseAmount(amounts[t.id] ?? ""))) : null;
   const owed = useOwed(mismatch ? null : splitRequest(parseAmount(total), sharers, custom ? amounts : null), splitOf);
@@ -287,6 +316,21 @@ function ExpenseForm({
     }
   }
 
+  /** Fill only the empty fields. Where the confirmation disagrees with something typed, its
+   * notes say so ("Confirmation says: …") and the typed value stays. */
+  function fillFrom(read: Draft) {
+    setDraft(read);
+    const { description: d, dateCharged: date, total: t, category: c, bookingRef: ref } = read;
+    if (!description.trim() && d.value !== null) setDescription(d.value);
+    if (!dateCharged && date.value !== null) setDateCharged(date.value);
+    if (!total.trim() && t.value !== null) setTotal(formatAmount(t.value));
+    if (!categoryChosen && c.value !== null) {
+      setCategory(c.value);
+      setCategoryChosen(true);
+    }
+    if (!bookingRef.trim() && ref.value !== null) setBookingRef(ref.value);
+  }
+
   function toggle(id: string) {
     const next = new Set(included);
     if (!next.delete(id)) next.add(id);
@@ -296,14 +340,36 @@ function ExpenseForm({
   return (
     <form onSubmit={submit} className={card}>
       <h3 className="text-lg font-bold">{initial ? "Edit Expense" : "New Expense"}</h3>
+      {readConfirmation && <FillFromConfirmation read={readConfirmation} samples={samples} onRead={fillFrom} />}
       <label className={`mt-4 ${fieldLabel}`}>
         Description
-        <input name="description" defaultValue={initial?.description} maxLength={200} className={input} />
+        <input
+          name="description"
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+          maxLength={200}
+          aria-describedby={`${notesId}-description`}
+          className={input}
+        />
       </label>
+      <FieldNotes id={`${notesId}-description`} found={draft?.description} differs={description.trim() !== draft?.description.value} />
       <label className={`mt-4 ${fieldLabel}`}>
         Date charged
-        <input name="dateCharged" type="date" defaultValue={initial?.dateCharged} className={input} />
+        <input
+          name="dateCharged"
+          type="date"
+          value={dateCharged}
+          onChange={(event) => setDateCharged(event.target.value)}
+          aria-describedby={`${notesId}-dateCharged`}
+          className={input}
+        />
       </label>
+      <FieldNotes
+        id={`${notesId}-dateCharged`}
+        found={draft?.dateCharged}
+        differs={dateCharged !== draft?.dateCharged.value}
+        shown={formatDate}
+      />
       <label className={`mt-4 ${fieldLabel}`}>
         Total
         <input
@@ -311,28 +377,50 @@ function ExpenseForm({
           onChange={(event) => setTotal(event.target.value)}
           inputMode="decimal"
           autoComplete="off"
+          aria-describedby={`${notesId}-total`}
           className={input}
         />
       </label>
+      <FieldNotes
+        id={`${notesId}-total`}
+        found={draft?.total}
+        differs={parseAmount(total) !== draft?.total.value}
+        shown={formatAmount}
+        // The total's currency has no field of its own: a currency flag ("Not the Trip Currency") belongs here.
+        alsoFlag={draft?.currency.flag}
+      />
       {owed && <p className={hint}>{owedLine(owed, travelers)}</p>}
       <label className={`mt-4 ${fieldLabel}`}>
         Category
-        <select name="category" defaultValue={initial?.category} className={input}>
+        <select
+          name="category"
+          value={category}
+          onChange={(event) => {
+            setCategory(event.target.value);
+            setCategoryChosen(true);
+          }}
+          aria-describedby={`${notesId}-category`}
+          className={input}
+        >
           {CATEGORIES.map((category) => (
             <option key={category}>{category}</option>
           ))}
         </select>
       </label>
+      <FieldNotes id={`${notesId}-category`} found={draft?.category} differs={category !== draft?.category.value} />
       <label className={`mt-4 ${fieldLabel}`}>
         Booking link or reference
         <input
           name="bookingRef"
-          defaultValue={initial?.bookingRef}
+          value={bookingRef}
+          onChange={(event) => setBookingRef(event.target.value)}
           maxLength={1000}
           autoComplete="off"
+          aria-describedby={`${notesId}-bookingRef`}
           className={input}
         />
       </label>
+      <FieldNotes id={`${notesId}-bookingRef`} found={draft?.bookingRef} differs={bookingRef.trim() !== draft?.bookingRef.value} />
       <label className={`mt-4 ${fieldLabel}`}>
         Private note (only you see this)
         <textarea name="privateNote" defaultValue={initial?.privateNote} maxLength={2000} rows={2} className={input} />
@@ -375,6 +463,12 @@ function ExpenseForm({
               : "Split evenly among everyone ticked. Leftover cents go to the Conductor's Share."}
           </p>
           {mismatch && <Problem className="mt-2">{mismatch}</Problem>}
+          {partySize !== null && partySize !== sharers.length && (
+            // Only a warning: who's splitting is the Conductor's call, and the ticks never change by themselves.
+            <p className="mt-2 text-sm font-semibold text-accent-text">
+              Confirmation says {partySize} {partySize === 1 ? "person" : "people"}, {sharers.length} ticked
+            </p>
+          )}
         </fieldset>
       </div>
 
@@ -446,4 +540,131 @@ function customMismatch(total: number | null, amounts: (number | null)[]): strin
   const added = amounts.reduce<number>((sum, a) => sum + (a ?? 0), 0);
   if (added === total) return null;
   return `These add up to ${formatAmount(added)}, but the total is ${formatAmount(total)}.`;
+}
+
+/**
+ * Paste a Booking Confirmation (or, on the demo, also pick a sample) to fill in the form. Optional:
+ * every field can still be typed by hand. Nothing is saved until Save.
+ */
+function FillFromConfirmation({
+  read,
+  samples,
+  onRead,
+}: {
+  read: (request: ExtractRequest) => Promise<Draft>;
+  samples?: readonly { name: string; label: string }[];
+  onRead: (draft: Draft) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [reading, setReading] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [flags, setFlags] = useState<string[]>([]);
+
+  async function readIt(request: ExtractRequest) {
+    setProblem(null);
+    setFlags([]);
+    setReading(true);
+    try {
+      const draft = await read(request);
+      setFlags(draft.flags);
+      onRead(draft);
+    } catch (error) {
+      setProblem(error instanceof Refused ? error.message : "Couldn't read it right now. Try again in a minute, or fill in the form by hand.");
+    } finally {
+      setReading(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className={`mt-4 ${secondaryButton}`}>
+        Fill from confirmation
+      </button>
+    );
+  }
+  return (
+    <div className="mt-4 rounded-2xl bg-bg p-4">
+      <label className={fieldLabel}>
+        Paste the confirmation email
+        <textarea
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          maxLength={MAX_CONFIRMATION}
+          rows={5}
+          className={input}
+        />
+      </label>
+      <button
+        type="button"
+        disabled={reading || !text.trim()}
+        onClick={() => readIt({ text })}
+        className={`mt-2 ${secondaryButton}`}
+      >
+        Read confirmation
+      </button>
+      {samples && (
+        <>
+          <p className={`mt-4 ${fieldLabel}`}>Or try a sample confirmation</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {samples.map((sample) => (
+              <button
+                key={sample.name}
+                type="button"
+                disabled={reading}
+                onClick={() => readIt({ sample: sample.name })}
+                className={smallButton}
+              >
+                {sample.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      <p className={hint}>
+        An AI model (Claude, on Amazon Bedrock) reads the email. It fills in only empty fields; check each value before
+        saving. The email itself is never saved.
+      </p>
+      {reading && <Loading>Reading the confirmation…</Loading>}
+      {flags.map((flag) => (
+        <Problem key={flag}>{flag}</Problem>
+      ))}
+      {problem && <Problem>{problem}</Problem>}
+    </div>
+  );
+}
+
+/** The longest paste the API reads (MAX_TEXT in api/.../extraction.py). */
+const MAX_CONFIRMATION = 20_000;
+
+/** Under one field: what the Booking Confirmation said about it. Its flag (blank, or a currency
+ * to check), "Confirmation says: …" when the field now holds something else, and the line the value
+ * came from. Linked to the field (aria-describedby), so a screen reader reads it with the field. */
+function FieldNotes<T extends string | number>({
+  id,
+  found,
+  differs,
+  shown = String,
+  alsoFlag,
+}: {
+  id: string;
+  found?: Found<T>;
+  /** Whether what's in the field now differs from the confirmation's value. */
+  differs: boolean;
+  shown?: (value: T) => string;
+  alsoFlag?: string | null;
+}) {
+  if (!found) return <span id={id} hidden />;
+  const flags = [found.flag, alsoFlag].filter(Boolean);
+  return (
+    <div id={id} className="mt-1 space-y-0.5 text-xs">
+      {flags.map((flag) => (
+        <p key={flag} className="font-semibold text-accent-text">
+          {flag}
+        </p>
+      ))}
+      {found.value !== null && differs && <p className="font-semibold">Confirmation says: {shown(found.value)}</p>}
+      {found.source && <p className="text-muted">From the confirmation: “{found.source}”</p>}
+    </div>
+  );
 }

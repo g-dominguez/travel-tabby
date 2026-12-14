@@ -42,8 +42,28 @@ function expense(overrides: Partial<Expense> = {}): Expense {
   };
 }
 
+const DEMO_USERS = { conductor: "conductor@demo.example.com", traveler: "traveler@demo.example.com" };
+
+/** What POST .../expenses/extract answers for a pasted Booking Confirmation: each value, the line it came from, any flag. */
+const HARBOR_VIEW = {
+  description: { value: "Harbor View Inn", source: "Harbor View Inn, 12 Example Quay, Port Imaginary", flag: null },
+  dateCharged: { value: "2027-02-14", source: "Payment date: February 14, 2027", flag: null },
+  total: { value: 1_234_50, source: "Total charged to Visa ending 4242: $1,234.50", flag: null },
+  currency: { value: "USD", source: "Total charged to Visa ending 4242: $1,234.50", flag: null },
+  category: { value: "Lodging", source: "Thanks for booking with Harbor View Inn!", flag: null },
+  bookingRef: { value: "HV-48213", source: "Confirmation number: HV-48213", flag: null },
+  partySize: { value: 3, source: "Guests: 3 adults", flag: null },
+  flags: [],
+};
+
 /** Signed in as the Conductor of one Trip. Stands in for our API, Expenses included. */
-function fakeApi({ travelers = [OLIVIA, MAX, THEO] as Traveler[], expenses = [] as Expense[] } = {}) {
+function fakeApi({
+  travelers = [OLIVIA, MAX, THEO] as Traveler[],
+  expenses = [] as Expense[],
+  extracted = HARBOR_VIEW as object,
+  extractStatus = 200,
+  demo = false,
+} = {}) {
   const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
   localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
   const trip = {
@@ -75,7 +95,7 @@ function fakeApi({ travelers = [OLIVIA, MAX, THEO] as Traveler[], expenses = [] 
     vi.fn(async (url: string, init: RequestInit = {}) => {
       const method = init.method ?? "GET";
       const body = init.body ? JSON.parse(String(init.body)) : undefined;
-      if (url === "/config.json") return Response.json(CONFIG);
+      if (url === "/config.json") return Response.json(demo ? { ...CONFIG, demoUsers: DEMO_USERS } : CONFIG);
       sent.push({ method, url, body });
       if (url === "/api/me") return Response.json({ email: "olivia@example.com", isConductor: true });
       if (url === "/api/trips") return Response.json({ trips: [trip] });
@@ -83,6 +103,8 @@ function fakeApi({ travelers = [OLIVIA, MAX, THEO] as Traveler[], expenses = [] 
       if (url === "/api/trips/europe/expenses" && method === "GET") return Response.json({ expenses });
       if (url === "/api/trips/europe/repayments") return Response.json({ repayments: [] });
       if (url === "/api/trips/europe/dashboard") return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 }, travelers: [] });
+      if (url === "/api/trips/europe/expenses/extract" && method === "POST")
+        return Response.json(extracted, { status: extractStatus });
       if (url === "/api/trips/europe/expenses/split" && method === "POST") return Response.json({ shares: sharesFor(body) });
       if (url === "/api/trips/europe/expenses" && method === "POST") {
         if (body.total <= 0) return Response.json({ error: "total must be a positive whole number of cents" }, { status: 400 });
@@ -375,4 +397,153 @@ test("the Conductor deletes an Expense after confirming", async () => {
   expect(confirm).toHaveBeenCalledWith("Delete Hotel in Lisbon? Its Shares go too.");
   expect(sent.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual(["/api/trips/europe/expenses/e1"]);
   expect(screen.getByRole("listitem", { name: "Train" })).toBeInTheDocument();
+});
+
+/** Open the add form, paste a Booking Confirmation and have it read. */
+async function fillFromConfirmation(text = "Your stay is confirmed! Harbor View Inn...") {
+  fireEvent.click(screen.getByRole("button", { name: "Fill from confirmation" }));
+  fill("Paste the confirmation email", text);
+  fireEvent.click(screen.getByRole("button", { name: "Read confirmation" }));
+}
+
+/** What the form shows under one field (and a screen reader reads with it): flags, hints, the line the value came from. */
+function notesFor(fieldLabel: string) {
+  const id = screen.getByLabelText(fieldLabel).getAttribute("aria-describedby")!;
+  return document.getElementById(id)?.textContent;
+}
+
+test("outside the demo there are no sample confirmations", async () => {
+  fakeApi();
+  render(<App />);
+  await openTab("Expenses");
+  fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
+  fireEvent.click(screen.getByRole("button", { name: "Fill from confirmation" }));
+
+  expect(screen.getByLabelText("Paste the confirmation email")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Hotel stay" })).not.toBeInTheDocument();
+});
+
+test("pasting a Booking Confirmation fills in the form, showing the line each value came from, and saves nothing", async () => {
+  const { sent } = fakeApi();
+  render(<App />);
+  await openTab("Expenses");
+  fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
+
+  await fillFromConfirmation("Your stay is confirmed! Harbor View Inn...");
+
+  expect(await screen.findByLabelText("Description")).toHaveValue("Harbor View Inn");
+  expect(screen.getByLabelText("Date charged")).toHaveValue("2027-02-14");
+  expect(screen.getByLabelText("Total")).toHaveValue("1,234.50");
+  expect(screen.getByLabelText("Category")).toHaveValue("Lodging");
+  expect(screen.getByLabelText("Booking link or reference")).toHaveValue("HV-48213");
+  expect(notesFor("Total")).toContain("From the confirmation: “Total charged to Visa ending 4242: $1,234.50”");
+  expect(sent.filter((c) => c.url === "/api/trips/europe/expenses/extract").map((c) => c.body)).toEqual([
+    { text: "Your stay is confirmed! Harbor View Inn..." },
+  ]);
+  expect(sent.some((c) => c.url === "/api/trips/europe/expenses" && c.method === "POST")).toBe(false);
+});
+
+test("only empty fields are filled: where the confirmation disagrees with what's typed, it says so and keeps the typed value", async () => {
+  fakeApi();
+  render(<App />);
+  await openTab("Expenses");
+  fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
+  fill("Description", "Harbor hotel");
+  fill("Total", "1,200");
+  fill("Category", "Other");
+
+  await fillFromConfirmation();
+
+  expect(await screen.findByLabelText("Booking link or reference")).toHaveValue("HV-48213");
+  expect(screen.getByLabelText("Date charged")).toHaveValue("2027-02-14");
+  expect(screen.getByLabelText("Description")).toHaveValue("Harbor hotel");
+  expect(notesFor("Description")).toContain("Confirmation says: Harbor View Inn");
+  expect(screen.getByLabelText("Total")).toHaveValue("1,200");
+  expect(notesFor("Total")).toContain("Confirmation says: 1,234.50");
+  expect(screen.getByLabelText("Category")).toHaveValue("Other");
+  expect(notesFor("Category")).toContain("Confirmation says: Lodging");
+  expect(notesFor("Booking link or reference")).not.toContain("Confirmation says");
+});
+
+test("each flag shows next to its field, and one about the whole paste above them", async () => {
+  fakeApi({
+    extracted: {
+      ...HARBOR_VIEW,
+      dateCharged: { value: null, source: null, flag: "Not found in the confirmation" },
+      total: { value: 450_00, source: "Total price: EUR 450.00", flag: "This total is in EUR, not USD" },
+      currency: { value: "EUR", source: "Total price: EUR 450.00", flag: "Not the Trip Currency (USD). Nothing is converted" },
+      flags: ["Couldn't read this confirmation"],
+    },
+  });
+  render(<App />);
+  await openTab("Expenses");
+  fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
+
+  await fillFromConfirmation();
+
+  expect(await screen.findByText("Couldn't read this confirmation")).toBeInTheDocument();
+  expect(screen.getByLabelText("Date charged")).toHaveValue("");
+  expect(notesFor("Date charged")).toContain("Not found in the confirmation");
+  expect(notesFor("Total")).toContain("This total is in EUR, not USD");
+  expect(notesFor("Total")).toContain("Not the Trip Currency (USD). Nothing is converted");
+});
+
+test("a party size that differs from the number ticked warns, but never changes the ticks or blocks Save", async () => {
+  const { sent } = fakeApi(); // the confirmation says 3 guests
+  render(<App />);
+  await openTab("Expenses");
+  fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
+  await fillFromConfirmation();
+  await screen.findByDisplayValue("Harbor View Inn");
+  expect(screen.queryByText(/Confirmation says 3 people/)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("checkbox", { name: "Max" }));
+
+  expect(screen.getByText("Confirmation says 3 people, 2 ticked")).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Max" })).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+  expect(await screen.findByRole("listitem", { name: "Harbor View Inn" })).toBeInTheDocument();
+  expect(sent.find((c) => c.url === "/api/trips/europe/expenses" && c.method === "POST")?.body.evenAmong).toEqual([
+    "olivia",
+    "theo",
+  ]);
+});
+
+test("the demo offers sample confirmations as well as the text box", async () => {
+  const { sent } = fakeApi({ demo: true });
+  render(<App />);
+  await openTab("Expenses");
+  fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
+  fireEvent.click(screen.getByRole("button", { name: "Fill from confirmation" }));
+
+  expect(screen.getByLabelText("Paste the confirmation email")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Boat tour for 6" }));
+
+  expect(await screen.findByDisplayValue("Harbor View Inn")).toBeInTheDocument();
+  expect(sent.filter((c) => c.url === "/api/trips/europe/expenses/extract").map((c) => c.body)).toEqual([
+    { sample: "boat-tour-for-six" },
+  ]);
+});
+
+test("when the day's limit is reached the form says so, and can still be filled in by hand", async () => {
+  fakeApi({ extracted: { error: "Daily limit reached, try tomorrow" }, extractStatus: 429 });
+  render(<App />);
+  await openTab("Expenses");
+  fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
+
+  await fillFromConfirmation();
+
+  expect(await screen.findByText("Daily limit reached, try tomorrow")).toBeInTheDocument();
+  fill("Description", "Harbor View Inn");
+  expect(screen.getByLabelText("Description")).toHaveValue("Harbor View Inn");
+});
+
+test("editing an Expense doesn't offer to fill it from a confirmation", async () => {
+  fakeApi({ expenses: [expense()] });
+  render(<App />);
+  await openTab("Expenses");
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Hotel in Lisbon" }));
+
+  expect(screen.getByLabelText("Description")).toHaveValue("Hotel in Lisbon");
+  expect(screen.queryByRole("button", { name: "Fill from confirmation" })).not.toBeInTheDocument();
 });

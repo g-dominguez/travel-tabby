@@ -1,7 +1,8 @@
 """The real model behind extraction.Model: one Claude call on Amazon Bedrock (ADR 0006).
 
 The model ID lives here and nowhere else in the API. Moving to another model
-is a change to MODEL_ID, the matching grant in infra, and a re-run of `make eval`.
+is a change to MODEL_ID, the matching grant and the budget's billing name in
+infra (infra/stacks/app_stage.py), and a re-run of `make eval`.
 
 One Converse call with no tools. Structured output holds the reply to
 REPLY_SCHEMA while it's generated, but extraction.py still checks every value:

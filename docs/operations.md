@@ -12,11 +12,19 @@ Only these steps are done by hand. Everything else is in the CDK app (`infra/`).
 2. **Bootstrap CDK** in the account, once: `cd infra && npx cdk bootstrap`.
 3. **Deploy the GitHub deploy role**, by hand, because CI can't create the role it deploys with: `cd infra && npx cdk deploy GitHubOidc`. It only trusts workflow runs on `main` of this repository.
 4. **Set two GitHub repository variables:** `AWS_DEPLOY_ROLE_ARN`, from the `GitHubOidc` stack's `DeployRoleArn` output, and `AWS_REGION` (`us-east-1`).
-5. **Set each stage's Conductor allow-list** in SSM (below).
+5. **Set each stage's Conductor allow-list, and the budget alert email,** in SSM (below).
 6. **Push to `main`.** CI tests, deploys both stages, then runs the [smoke tests](#smoke-tests) against the demo.
 7. **Create the first Conductor's sign-in account** on prod (below), and run `make reset-demo` once to fill the demo.
 
-Costs: the account's own AWS Budget alert (about $5 a month, managed outside this repo) watches spending. Every function's logs are kept for a month. In a normal month the app costs about $0.50, for the hosted zone. The domain renews once a year.
+Costs: two AWS Budgets watch spending. The account's own whole-account budget (about $5 a month) is managed outside this repo. The `ClaudeBudget` stack adds a $5-a-month budget that counts only the Claude model's charges on Bedrock ([ADR 0006](adr/0006-fill-expenses-from-booking-confirmations.md)), and emails at $4 spent, at $5 spent, and when the month is forecast to pass $5. It's one budget for the whole account, so prod and demo share it. Its email address comes from SSM, so it's never committed. Set it once before the first deploy:
+
+```sh
+aws ssm put-parameter --region us-east-1 --type String --name /travel-tabby/budget-alert-email --value 'you@example.com'
+```
+
+The budget finds the model's charges by the model's name on the bill (`CLAUDE_BILLING_SERVICE` in `infra/stacks/app_stage.py`), not by "Amazon Bedrock". Each Claude model is billed under its own name, so moving to a new model means updating that name too, or the budget stops counting without any error. `aws ce get-dimension-values --dimension SERVICE --time-period Start=<first of month>,End=<tomorrow>` lists the names once the new model's first charge posts.
+
+Every function's logs are kept for a month. In a normal month the app costs about $0.50, for the hosted zone. The domain renews once a year.
 
 ## Sign-in
 

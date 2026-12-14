@@ -118,7 +118,7 @@ Chosen in #32 from three prototypes (kept on the `32-prototype-look-and-feel` br
 | Database | DynamoDB |
 | Infra as code | AWS CDK (Python) |
 | CI/CD | GitHub Actions: test + deploy on push |
-| Guardrails | AWS Budget alert (~$5; the account's existing budget, managed outside this repo), CloudWatch log retention limits |
+| Guardrails | AWS Budget alerts: the account's existing ~$5 budget (managed outside this repo), plus a $5 budget for Claude's charges alone (`ClaudeBudget` stack); CloudWatch log retention limits |
 | Design help | Impeccable skill for UI polish and review |
 
 ## Portfolio demo

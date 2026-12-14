@@ -4,6 +4,7 @@ from pathlib import Path
 import aws_cdk as cdk
 
 from stacks.app_stage import DEMO, PROD, Domain, TravelTabbyStage
+from stacks.claude_budget import ClaudeBudgetStack
 from stacks.github_oidc import GitHubOidcStack
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -31,6 +32,9 @@ GitHubOidcStack(
 # Bought by hand in Route 53, which created the hosted zone (#16):
 # `aws route53 list-hosted-zones`.
 DOMAIN = Domain(name="travel-tabby.com", hosted_zone_id="Z04673507SY78UN5YBNU")
+
+# One per account, not per stage: prod and demo call the same model. CI deploys it with the stages.
+ClaudeBudgetStack(app, "ClaudeBudget", env=env)
 
 for config in (PROD, DEMO):
     TravelTabbyStage(

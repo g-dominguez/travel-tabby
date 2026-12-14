@@ -50,6 +50,11 @@ CLAUDE_PROFILE_ID = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
 CLAUDE_MODEL_ID = "anthropic.claude-haiku-4-5-20251001-v1:0"
 # The Regions the profile can route a call to, as GetInferenceProfile listed them on 2026-12-13.
 CLAUDE_PROFILE_REGIONS = ("us-east-1", "us-east-2", "us-west-2")
+# The model's own name on the bill: the SERVICE that Cost Explorer's GetDimensionValues listed on
+# 2026-12-14, once the first charge posted. Each Claude model on Bedrock is billed under its own name,
+# not "Amazon Bedrock". The Claude budget (stacks/claude_budget.py) counts only this one, so a new
+# model needs its name here too, or the budget stops counting it without any error.
+CLAUDE_BILLING_SERVICE = "Claude Haiku 4.5 (Amazon Bedrock Edition)"
 
 
 @dataclass(frozen=True)

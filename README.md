@@ -81,7 +81,7 @@ make synth     # build the frontend and synthesize the CloudFormation templates
 
 ```
 api/     the API: Lambda handlers, money and access rules (Python)
-infra/   the AWS CDK app: prod and demo stages, GitHub deploy role (Python)
+infra/   the AWS CDK app: prod and demo stages, Claude budget, GitHub deploy role (Python)
 web/     the React app (TypeScript, Vite, Tailwind), plus the Playwright smoke tests
 docs/    design decisions (adr/), operations, screenshots
 ```

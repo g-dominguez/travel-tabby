@@ -40,6 +40,9 @@ ASSETS_CACHE_CONTROL = [
 PAGE_CACHE_CONTROL = [s3deploy.CacheControl.no_cache()]
 """Browsers may keep a copy but must ask whether it's still current before using it."""
 REFRESH_TOKEN_VALIDITY = Duration.days(365)
+"""How long a device stays signed in."""
+API_TIMEOUT = Duration.seconds(28)
+"""Under API Gateway's 30-second limit for an HTTP API, so the API's own answer always gets back."""
 
 # The one model the API may call: Claude Haiku 4.5 through the US cross-Region inference
 # profile (ADR 0006). Must match MODEL_ID in api/src/travel_tabby_api/claude.py (a test checks).
@@ -47,7 +50,6 @@ CLAUDE_PROFILE_ID = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
 CLAUDE_MODEL_ID = "anthropic.claude-haiku-4-5-20251001-v1:0"
 # The Regions the profile can route a call to, as GetInferenceProfile listed them on 2026-12-13.
 CLAUDE_PROFILE_REGIONS = ("us-east-1", "us-east-2", "us-west-2")
-"""How long a device stays signed in."""
 
 
 @dataclass(frozen=True)
@@ -179,6 +181,9 @@ class AppStack(Stack):
                     projection_type=dynamodb.ProjectionType.KEYS_ONLY,
                 )
             ],
+            # Daily extraction counters (EXTRACTIONS#<day>) carry expiresAt, and DynamoDB deletes them
+            # by itself some time after that, at no cost. No other item has it, so nothing else expires.
+            time_to_live_attribute="expiresAt",
             point_in_time_recovery_specification=dynamodb.PointInTimeRecoverySpecification(
                 point_in_time_recovery_enabled=config.keep_data
             ),
@@ -204,7 +209,10 @@ class AppStack(Stack):
             handler="travel_tabby_api.handler.handler",
             code=lambda_.Code.from_asset(str(api_src), exclude=["**/__pycache__"]),
             memory_size=256,
-            timeout=Duration.seconds(10),
+            # Reading a Booking Confirmation waits on a model call of a few seconds. API Gateway gives up
+            # on the function after 30 s (CloudFront after 30 s too), so it must answer before then:
+            # the Bedrock client's own timeouts (api/.../claude.py) end a stuck call well inside this.
+            timeout=API_TIMEOUT,
             environment={
                 "TABLE_NAME": table.table_name,
                 "STAGE": config.name,

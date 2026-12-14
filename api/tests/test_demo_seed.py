@@ -161,3 +161,19 @@ def test_a_reset_refuses_to_run_anywhere_but_the_demo(api: Api, monkeypatch, sta
 
     trip_id = demo_trip(api, CONDUCTOR)
     assert len(api("GET", f"/api/trips/{trip_id}/expenses", claims=CONDUCTOR).body["expenses"]) == 7
+
+
+def test_the_reset_keeps_the_demos_daily_cap_on_model_calls(api: Api, monkeypatch):
+    # The reset runs at 3 a.m. Pacific, partway through a UTC day: setting the cap back to
+    # zero then would let the demo spend twice its daily cap.
+    monkeypatch.setattr("travel_tabby_api.claude.claude", lambda text: "not json")
+    demo_seed.reset(TODAY)
+    trip_id = demo_trip(api, CONDUCTOR)
+    paste = {"text": "Your stay is confirmed!"}
+    for _ in range(10):
+        assert api("POST", f"/api/trips/{trip_id}/expenses/extract", claims=CONDUCTOR, body=paste).status == 200
+
+    demo_seed.reset(TODAY)
+
+    trip_id = demo_trip(api, CONDUCTOR)
+    assert api("POST", f"/api/trips/{trip_id}/expenses/extract", claims=CONDUCTOR, body=paste).status == 429

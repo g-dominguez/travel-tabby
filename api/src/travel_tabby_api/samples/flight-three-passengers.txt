@@ -1,0 +1,16 @@
+SkyNorth Airways - e-ticket receipt
+Booking reference (PNR): XK4P9M
+Issued: 03 March 2027
+
+Passengers
+  1. MORGAN/ALEX MR
+  2. MORGAN/JAMIE MS
+  3. RIVERA/CASEY MS
+
+Flight SN 214  Portland (PDX) -> Reykjavik Placeholder (RKP)  Sat 05 Jun 2027 18:40
+Flight SN 215  Reykjavik Placeholder (RKP) -> Portland (PDX)  Sun 13 Jun 2027 10:15
+
+Fare            3 x USD 612.00   USD 1,836.00
+Taxes & carrier-imposed fees     USD   311.70
+Total amount charged             USD 2,147.70
+Form of payment: Mastercard xxxx 1881, charged 03 March 2027

@@ -16,7 +16,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
-from travel_tabby_api import access, accounts, expense_details, money, repayment_details, roster, store, trip_details
+from travel_tabby_api import access, accounts, claude, expense_details, extraction, money, repayment_details, roster, samples, store, trip_details
 from travel_tabby_api.access import Viewer
 from travel_tabby_api.identity import Caller, caller_from
 from travel_tabby_api.trip_details import BadRequest
@@ -274,6 +274,59 @@ def split_expense(event: Event, viewer: Viewer) -> Response:
         had_shares = frozenset(s.traveler_id for s in current.shares)
     shares = expense_details.split(body, viewer.trip.travelers, had_shares)
     return _json(200, {"shares": _shares_view([store.Share(s.traveler, s.amount) for s in shares], viewer.trip)})
+
+
+@on_trip
+@conductor_only
+def extract_expense(event: Event, viewer: Viewer) -> Response:
+    """Read a pasted Booking Confirmation into values for the Add Expense form (ADR 0006).
+    Saves nothing: the Conductor checks the form and presses Save as for any Expense.
+    The body is {"text": ...}, or on the demo also {"sample": <name>} (see samples/)."""
+    body = _body(event)
+    if os.environ["STAGE"] == "demo" and isinstance(body, dict) and "sample" in body and "text" not in body:
+        text = samples.text_of(body["sample"])
+        if text is None:
+            raise BadRequest("There's no sample confirmation by that name")
+    else:
+        text = body.get("text") if isinstance(body, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        raise BadRequest("Paste the text of a Booking Confirmation")
+    if len(text) > extraction.MAX_TEXT:  # checked again by extract(); here so a refused paste isn't counted
+        raise BadRequest(f"A Booking Confirmation can be at most {extraction.MAX_TEXT:,} characters")
+    if os.environ["STAGE"] == "demo" and not store.count_demo_extraction(_today(), DEMO_EXTRACTIONS_PER_DAY):
+        return _json(429, {"error": "The demo has read all the confirmations it can today, try tomorrow"})
+    if not store.count_extraction(viewer.trip.id, _today(), EXTRACTIONS_PER_DAY):
+        return _json(429, {"error": "Daily limit reached, try tomorrow"})
+    try:
+        draft = extraction.extract(text, viewer.trip.currency, claude.claude)
+    except extraction.TooLong as error:
+        raise BadRequest(str(error)) from None
+    except extraction.ModelUnavailable as error:
+        return _json(503, {"error": str(error)})
+    return _json(200, _draft_view(draft))
+
+
+EXTRACTIONS_PER_DAY = 30
+"""Per Trip, counted from the start of each day in UTC: a cap on what a Trip can spend on the model (ADR 0006)."""
+
+
+DEMO_EXTRACTIONS_PER_DAY = 10
+"""For the whole demo stage, on top of the per-Trip limit. Every demo visitor signs in as the same
+Conductor and can make new Trips, so only a cap on the stage itself bounds what the demo can spend:
+at most about $0.008 a call (a 20,000-character paste), so about $2.50 in a month of maxed-out days."""
+
+
+def _today() -> str:
+    """Today's date in UTC, as YYYY-MM-DD. Tests set it to check the daily limit resets."""
+    return datetime.now(UTC).date().isoformat()
+
+
+def _draft_view(draft: extraction.Draft) -> dict:
+    """Each value with the line it came from and any flag, under the API's names for the Expense's fields."""
+    fields = {key: getattr(draft, rule.name) for key, rule in extraction.RULES.items()}
+    return {key: {"value": f.value, "source": f.source, "flag": f.flag} for key, f in fields.items()} | {
+        "flags": list(draft.flags)
+    }
 
 
 @on_trip
@@ -599,6 +652,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/expenses", list_expenses),
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/expenses", add_expense),
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/expenses/split", split_expense),
+        ("POST", r"/api/trips/(?P<trip_id>[^/]+)/expenses/extract", extract_expense),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", get_expense),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", edit_expense),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/expenses/(?P<expense_id>[^/]+)", delete_expense),

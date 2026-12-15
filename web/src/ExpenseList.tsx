@@ -1,11 +1,12 @@
 import { type FormEvent, useEffect, useId, useState } from "react";
-import { apiDelete, apiGet, apiSend, Refused, SignedOut } from "./api";
+import { apiDelete, apiGet, apiSend, NotFound, Refused, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { CategoryGroups } from "./CategoryGroups";
 import {
   CATEGORIES,
   type Draft,
   type Expense,
+  type ExpenseDraft,
   type ExpenseRequest,
   type ExtractRequest,
   type Found,
@@ -33,8 +34,9 @@ import {
 type State =
   | { kind: "loading" }
   | { kind: "error" }
-  /** editing: "new" while adding an Expense, or the ID of the one being edited. */
-  | { kind: "ok"; expenses: Expense[]; editing: string | null };
+  /** editing: "new" while adding an Expense, or the ID of the one being edited.
+   * reviewing: the ID of the Expense Draft open in the form. */
+  | { kind: "ok"; expenses: Expense[]; editing: string | null; reviewing?: string };
 
 /**
  * The Conductor's Expenses tab: every Expense, with all of its Shares and its private note, behind
@@ -58,12 +60,23 @@ export function Expenses({
   const [problem, setProblem] = useState<string | null>(null);
   const path = `/api/trips/${trip.id}/expenses`;
   const travelers = trip.travelers ?? [];
+  const [drafts, setDrafts] = useState<ExpenseDraft[]>([]);
+  const [showDrafts, setShowDrafts] = useState(false);
+  /** Bumped after a draft is saved or discarded, to load the drafts again: the others' duplicate warnings may have changed. */
+  const [draftsChanged, setDraftsChanged] = useState(0);
 
   useEffect(() => {
     apiGet<{ expenses: Expense[] }>(auth, path)
       .then(({ expenses }) => setState({ kind: "ok", expenses, editing: null }))
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
   }, [auth, path, onSignedOut]);
+
+  useEffect(() => {
+    // Drafts are extra: if they can't be loaded, the Expenses still show, and they're there next time.
+    apiGet<{ drafts: ExpenseDraft[] }>(auth, `/api/trips/${trip.id}/drafts`)
+      .then(({ drafts }) => setDrafts(drafts))
+      .catch(() => setDrafts([]));
+  }, [auth, trip.id, draftsChanged]);
 
   if (state.kind === "loading") return <Loading>Loading Expenses…</Loading>;
   if (state.kind === "error") return <Problem>Couldn't load the Expenses.</Problem>;
@@ -74,6 +87,7 @@ export function Expenses({
     onChanged();
   };
   const editingExpense = expenses.find((e) => e.id === editing);
+  const reviewing = drafts.find((d) => d.id === state.reviewing);
 
   async function save(request: ExpenseRequest) {
     if (editingExpense) {
@@ -82,6 +96,22 @@ export function Expenses({
     } else {
       show([await apiSend<Expense>(auth, "POST", path, request), ...expenses]);
     }
+  }
+
+  /** Save the draft being reviewed: the API makes the Expense and deletes the draft together. */
+  async function saveDraft(draft: ExpenseDraft, request: ExpenseRequest) {
+    const saved = await draftGone(apiSend<Expense>(auth, "POST", `/api/trips/${trip.id}/drafts/${draft.id}/save`, request));
+    setDrafts(drafts.filter((d) => d.id !== draft.id));
+    setDraftsChanged((n) => n + 1);
+    show([saved, ...expenses]);
+  }
+
+  /** Discard the draft being reviewed. */
+  async function discardDraft(draft: ExpenseDraft) {
+    await draftGone(apiDelete(auth, `/api/trips/${trip.id}/drafts/${draft.id}`));
+    setDrafts(drafts.filter((d) => d.id !== draft.id));
+    setDraftsChanged((n) => n + 1);
+    if (state.kind === "ok") setState({ ...state, reviewing: undefined });
   }
 
   async function splitOf(request: SplitRequest): Promise<Share[]> {
@@ -110,7 +140,17 @@ export function Expenses({
       <h2 id={headingId} className="sr-only">
         Expenses
       </h2>
-      {editing ? (
+      {reviewing ? (
+        <ExpenseForm
+          key={`draft-${reviewing.id}`}
+          travelers={travelers}
+          fromDraft={reviewing}
+          splitOf={splitOf}
+          onSubmit={(request) => saveDraft(reviewing, request)}
+          onDiscard={() => discardDraft(reviewing)}
+          onCancel={() => setState({ ...state, reviewing: undefined })}
+        />
+      ) : editing ? (
         <ExpenseForm
           key={editing}
           travelers={travelers}
@@ -132,6 +172,14 @@ export function Expenses({
           >
             Add an Expense
           </button>
+          {drafts.length > 0 && (
+            <DraftList
+              drafts={drafts}
+              open={showDrafts}
+              onToggle={() => setShowDrafts(!showDrafts)}
+              onReview={(draft) => setState({ ...state, reviewing: draft.id })}
+            />
+          )}
           {problem && <Problem className="mb-4">{problem}</Problem>}
           <CategoryGroups
             expenses={expenses}
@@ -152,6 +200,84 @@ export function Expenses({
       )}
     </section>
   );
+}
+
+/** "N drafts to review", opening to the list of them, newest first as the API lists them. */
+function DraftList({
+  drafts,
+  open,
+  onToggle,
+  onReview,
+}: {
+  drafts: ExpenseDraft[];
+  open: boolean;
+  onToggle: () => void;
+  onReview: (draft: ExpenseDraft) => void;
+}) {
+  return (
+    <div className="mb-4 rounded-2xl bg-white p-4">
+      <button type="button" aria-expanded={open} onClick={onToggle} className="w-full text-left text-sm font-bold text-accent-text">
+        {drafts.length} {drafts.length === 1 ? "draft" : "drafts"} to review
+      </button>
+      {open && (
+        <ul className="mt-2 space-y-2">
+          {drafts.map((draft) => (
+            <li key={draft.id} className="flex items-center justify-between gap-2 text-sm">
+              <span className="min-w-0 flex-1 truncate">
+                {draftName(draft)}
+                <span className="block text-xs text-muted">Forwarded {formatMoment(draft.receivedAt)}</span>
+              </span>
+              <button
+                type="button"
+                aria-label={`Review ${draftName(draft)}`}
+                onClick={() => onReview(draft)}
+                className={smallButton}
+              >
+                Review
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Above a draft's form: the email it came from, anything about the email as a whole, and a possible duplicate. */
+function DraftNotes({ draft }: { draft: ExpenseDraft }) {
+  const duplicate = draft.duplicateOf;
+  return (
+    <>
+      <p className={hint}>Forwarded email: “{draft.subject}”</p>
+      {draft.flags.map((flag) => (
+        <Problem key={flag}>{flag}</Problem>
+      ))}
+      {duplicate && (
+        // Only a warning: one booking can rightly make two charges, such as a deposit and then the balance.
+        <p className="mt-2 text-sm font-semibold text-accent-text">
+          Looks like {duplicate.kind === "expense" ? "Expense" : "the draft"} ‘{duplicate.description}’ (same booking
+          reference)
+        </p>
+      )}
+    </>
+  );
+}
+
+/** A request about a draft, where not-found means the draft is gone: trying again would never work. */
+async function draftGone<T>(request: Promise<T>): Promise<T> {
+  try {
+    return await request;
+  } catch (error) {
+    if (error instanceof NotFound) throw new Refused(DRAFT_GONE);
+    throw error;
+  }
+}
+
+const DRAFT_GONE = "This draft is gone: it was already saved or discarded, or it expired. Reload to see the Expenses.";
+
+/** What to call a draft: its description, or the email's subject when none could be read. */
+function draftName(draft: ExpenseDraft): string {
+  return draft.fields.description.value ?? draft.subject;
 }
 
 /** The order the API lists them in: newest charge first, then most recently updated. */
@@ -236,14 +362,18 @@ export function BookingRef({ value }: { value: string }) {
 function ExpenseForm({
   travelers,
   initial,
+  fromDraft,
   splitOf,
   readConfirmation,
   samples,
   onSubmit,
+  onDiscard,
   onCancel,
 }: {
   travelers: RosterTraveler[];
   initial?: Expense;
+  /** An Expense Draft being reviewed: the form starts filled from it, as a paste fills it, but with nobody ticked. */
+  fromDraft?: ExpenseDraft;
   /** Asks the API what each Traveler would owe, saving nothing. */
   splitOf: (request: SplitRequest) => Promise<Share[]>;
   /** Has the API read a Booking Confirmation into values for this form, saving nothing. None when editing. */
@@ -251,22 +381,31 @@ function ExpenseForm({
   /** On the demo, the sample confirmations offered in place of a text box. */
   samples?: readonly { name: string; label: string }[];
   onSubmit: (request: ExpenseRequest) => Promise<void>;
+  /** Only when reviewing a draft: delete it (once the Conductor has confirmed). */
+  onDiscard?: () => Promise<void>;
   onCancel: () => void;
 }) {
   const saved = new Map(initial?.shares.map((s) => [s.travelerId, s.amount]));
   // New Shares only go to active Travelers; a deactivated one keeps a Share they already had.
   const choosable = travelers.filter((t) => t.active || saved.has(t.id));
-  const [included, setIncluded] = useState(() => new Set(initial ? saved.keys() : choosable.map((t) => t.id)));
+  // A draft is reviewed later and with less attention than a paste, so nobody is ticked until the
+  // Conductor says who's in: splitting among the wrong people is the mistake drafts must not make (ADR 0007).
+  const [included, setIncluded] = useState(
+    () => new Set(initial ? saved.keys() : fromDraft ? [] : choosable.map((t) => t.id)),
+  );
   const [custom, setCustom] = useState(Boolean(initial));
-  const [description, setDescription] = useState(initial?.description ?? "");
-  const [dateCharged, setDateCharged] = useState(initial?.dateCharged ?? "");
-  const [total, setTotal] = useState(initial ? formatAmount(initial.total) : "");
-  const [category, setCategory] = useState<string>(initial?.category ?? CATEGORIES[0]);
+  const read = fromDraft?.fields;
+  const [description, setDescription] = useState(initial?.description ?? read?.description.value ?? "");
+  const [dateCharged, setDateCharged] = useState(initial?.dateCharged ?? read?.dateCharged.value ?? "");
+  const [total, setTotal] = useState(
+    initial ? formatAmount(initial.total) : read?.total.value != null ? formatAmount(read.total.value) : "",
+  );
+  const [category, setCategory] = useState<string>(initial?.category ?? read?.category.value ?? CATEGORIES[0]);
   /** A new Expense's Category shows the first one until someone picks: until then it counts as empty. */
-  const [categoryChosen, setCategoryChosen] = useState(Boolean(initial));
-  const [bookingRef, setBookingRef] = useState(initial?.bookingRef ?? "");
+  const [categoryChosen, setCategoryChosen] = useState(Boolean(initial) || read?.category.value != null);
+  const [bookingRef, setBookingRef] = useState(initial?.bookingRef ?? read?.bookingRef.value ?? "");
   /** What the last Booking Confirmation read said, kept to show beside each field. */
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(fromDraft ? { ...fromDraft.fields, flags: fromDraft.flags } : null);
   /** What's typed in each Traveler's custom amount box, by Traveler ID. */
   const [amounts, setAmounts] = useState<Record<string, string>>(() =>
     Object.fromEntries([...saved].map(([id, amount]) => [id, formatAmount(amount)])),
@@ -331,6 +470,18 @@ function ExpenseForm({
     if (!bookingRef.trim() && ref.value !== null) setBookingRef(ref.value);
   }
 
+  async function discard() {
+    if (!window.confirm("Discard this draft? No Expense is made from it.")) return;
+    setProblem(null);
+    setBusy(true);
+    try {
+      await onDiscard!(); // the form closes
+    } catch (error) {
+      setProblem(error instanceof Refused ? error.message : "Couldn't discard right now. Try again in a minute.");
+      setBusy(false);
+    }
+  }
+
   function toggle(id: string) {
     const next = new Set(included);
     if (!next.delete(id)) next.add(id);
@@ -339,7 +490,8 @@ function ExpenseForm({
 
   return (
     <form onSubmit={submit} className={card}>
-      <h3 className="text-lg font-bold">{initial ? "Edit Expense" : "New Expense"}</h3>
+      <h3 className="text-lg font-bold">{initial ? "Edit Expense" : fromDraft ? "Review draft" : "New Expense"}</h3>
+      {fromDraft && <DraftNotes draft={fromDraft} />}
       {readConfirmation && <FillFromConfirmation read={readConfirmation} samples={samples} onRead={fillFrom} />}
       <label className={`mt-4 ${fieldLabel}`}>
         Description
@@ -430,6 +582,15 @@ function ExpenseForm({
       <div className="mt-5 border-t border-line pt-4">
         <fieldset>
           <legend className={label}>Who it's for</legend>
+          {fromDraft && (
+            <button
+              type="button"
+              onClick={() => setIncluded(new Set(choosable.filter((t) => t.active).map((t) => t.id)))}
+              className={`mt-2 ${smallButton}`}
+            >
+              Tick everyone
+            </button>
+          )}
           {choosable.map((traveler) => (
             <div key={traveler.id} className="mt-2 flex min-h-10 items-center gap-2 text-sm">
               <label className="flex flex-1 items-center gap-3">
@@ -477,6 +638,11 @@ function ExpenseForm({
         <button type="submit" disabled={busy} className={`flex-1 ${primaryButton}`}>
           Save Expense
         </button>
+        {onDiscard && (
+          <button type="button" disabled={busy} onClick={discard} className={secondaryButton}>
+            Discard draft
+          </button>
+        )}
         <button type="button" onClick={onCancel} className={textButton}>
           Cancel
         </button>

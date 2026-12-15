@@ -74,6 +74,20 @@ export type Draft = {
   flags: string[];
 };
 
+/** What GET .../drafts lists: an Expense Draft made from a forwarded Booking Confirmation (ADR 0007),
+ * waiting for the Conductor to review it. Only the Conductor ever gets these. */
+export type ExpenseDraft = {
+  id: string;
+  /** The forwarded email's subject: all there is to go on when nothing could be read from it. */
+  subject: string;
+  receivedAt: string;
+  fields: Omit<Draft, "flags">;
+  /** About the email as a whole, such as "Couldn't read this email". */
+  flags: string[];
+  /** An Expense, or another draft, with the same booking reference. A warning only. */
+  duplicateOf: { kind: "expense" | "draft"; description: string } | null;
+};
+
 /** What the form sends to have a Booking Confirmation read: the pasted text, or on the demo a sample's name. */
 export type ExtractRequest = { text: string } | { sample: string };
 

@@ -15,6 +15,9 @@ export function previewing(auth: Auth, travelerId: string): Auth {
  * The message is its reason, in plain words. */
 export class Refused extends Error {}
 
+/** The API found no such thing (404): never there, or gone since, such as an Expense Draft already saved. */
+export class NotFound extends Error {}
+
 /** GET from our API with the signed-in person's ID token. Throws SignedOut on 401. */
 export function apiGet<T>(auth: Auth, path: string): Promise<T> {
   return request<T>(auth, "GET", path);
@@ -47,6 +50,7 @@ async function request<T>(auth: Auth, method: string, path: string, body?: objec
     const reason = await response.json().then((body) => body?.error, () => null);
     if (typeof reason === "string") throw new Refused(reason);
   }
+  if (response.status === 404) throw new NotFound(`${method} ${path} answered 404`);
   if (!response.ok) throw new Error(`${method} ${path} answered ${response.status}`);
   return response.json() as Promise<T>;
 }

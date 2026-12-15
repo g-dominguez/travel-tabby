@@ -17,7 +17,8 @@ RECEIPT_TYPES = ("AWS::SES::ReceiptRuleSet", "AWS::SES::ReceiptRule")
 def template() -> Template:
     app = cdk.App()
     stack = EmailReceivingStack(
-        app, "EmailReceiving", env=cdk.Environment(account="111111111111", region="us-east-1"), domain=DOMAIN
+        app, "EmailReceiving", env=cdk.Environment(account="111111111111", region="us-east-1"), domain=DOMAIN,
+        api_src=API_SRC,
     )
     return Template.from_stack(stack)
 
@@ -124,19 +125,62 @@ def inbound_email_function(template: Template) -> tuple[str, dict]:
     return found
 
 
-def test_function_can_only_delete_emails_from_the_inbox(template):
+def function_statements(template: Template) -> list[dict]:
     _, function = inbound_email_function(template)
     role = ref_id(function["Properties"]["Role"])
-    statements = [
+    return [
         s
         for policy in template.find_resources("AWS::IAM::Policy").values()
         if policy["Properties"]["Roles"] == [{"Ref": role}]
         for s in policy["Properties"]["PolicyDocument"]["Statement"]
     ]
-    (statement,) = statements
-    assert statement["Action"] == "s3:DeleteObject"
+
+
+def statement_for(template: Template, action_prefix: str) -> dict:
+    (statement,) = [
+        s for s in function_statements(template)
+        if all(a.startswith(action_prefix) for a in (s["Action"] if isinstance(s["Action"], list) else [s["Action"]]))
+    ]
+    return statement
+
+
+def test_function_runs_the_apis_inbound_email_code(template):
+    _, function = inbound_email_function(template)
+    assert function["Properties"]["Handler"] == "travel_tabby_api.inbound_email.handler"
+    assert function["Properties"]["Timeout"] == 60
+
+
+def test_function_can_only_read_and_delete_emails_in_the_inbox(template):
+    statement = statement_for(template, "s3:")
+    assert sorted(statement["Action"]) == ["s3:DeleteObject", "s3:GetObject"]
     bucket, pattern = objects_under(statement["Resource"])
     assert bucket.startswith("Inbox") and pattern == f"/{KEY_PREFIX}*"
+
+
+def joined(value) -> str:
+    """An ARN built with Fn::Join, with its pseudo parameters written as ${...}."""
+    parts = value["Fn::Join"][1]
+    return "".join(p if isinstance(p, str) else "${" + p["Ref"] + "}" for p in parts)
+
+
+def test_function_reads_only_prods_table_name_parameter(template):
+    statement = statement_for(template, "ssm:")
+    assert statement["Action"] == "ssm:GetParameter"
+    assert joined(statement["Resource"]).endswith(":parameter/travel-tabby/prod/table-name")
+
+
+def test_function_reaches_only_prods_table_and_only_the_item_calls_it_makes(template):
+    statement = statement_for(template, "dynamodb:")
+    assert sorted(statement["Action"]) == ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"]
+    assert joined(statement["Resource"]).endswith(":table/Prod-TravelTabby-Table*")
+
+
+def test_function_may_call_the_model_only_through_its_inference_profile(template):
+    resources = [s["Resource"] for s in function_statements(template) if s["Action"] == "bedrock:InvokeModel"]
+    assert len(resources) == 2
+    assert "inference-profile/us.anthropic.claude-haiku-4-5" in json.dumps(resources)
+    (direct,) = [s for s in function_statements(template) if s["Action"] == "bedrock:InvokeModel" and "Condition" in s]
+    assert "bedrock:InferenceProfileArn" in direct["Condition"]["StringEquals"]
 
 
 def test_function_knows_where_the_emails_are(template):
@@ -144,6 +188,7 @@ def test_function_knows_where_the_emails_are(template):
     variables = function["Properties"]["Environment"]["Variables"]
     assert ref_id(variables["BUCKET"]).startswith("Inbox")
     assert variables["KEY_PREFIX"] == KEY_PREFIX
+    assert variables["TABLE_NAME_PARAMETER"] == "/travel-tabby/prod/table-name"
 
 
 def test_mx_record_points_the_receiving_host_at_ses_in_us_east_1(template):

@@ -56,6 +56,8 @@ CLAUDE_PROFILE_REGIONS = ("us-east-1", "us-east-2", "us-west-2")
 # model needs its name here too, or the budget stops counting it without any error.
 CLAUDE_BILLING_SERVICE = "Claude Haiku 4.5 (Amazon Bedrock Edition)"
 
+APP_STACK_ID = "TravelTabby"
+
 
 @dataclass(frozen=True)
 class Domain:
@@ -103,6 +105,17 @@ class StageConfig:
         """
         return f"/travel-tabby/{self.name}/conductor-emails"
 
+    @property
+    def table_name_parameter(self) -> str:
+        """SSM parameter the stage writes its table's name to, for code outside the stage that
+        needs the table: the email function (stacks/email_receiving.py), which is one per account."""
+        return f"/travel-tabby/{self.name}/table-name"
+
+    def table_name_pattern(self) -> str:
+        """Matches this stage's table name and no other, for IAM: CloudFormation names it
+        <stack name>-Table<hash>-<random>, and the stack name is <Stage>-TravelTabby."""
+        return f"{self.name.title()}-{APP_STACK_ID}-Table*"
+
     def host(self, domain: Domain) -> str:
         return domain.name if self.subdomain is None else f"{self.subdomain}.{domain.name}"
 
@@ -138,7 +151,7 @@ class TravelTabbyStage(cdk.Stage):
         **kwargs,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
-        AppStack(self, "TravelTabby", config=config, domain=domain, web_dist=web_dist, api_src=api_src)
+        AppStack(self, APP_STACK_ID, config=config, domain=domain, web_dist=web_dist, api_src=api_src)
 
 
 class AppStack(Stack):
@@ -196,6 +209,14 @@ class AppStack(Stack):
             removal_policy=RemovalPolicy.RETAIN if config.keep_data else RemovalPolicy.DESTROY,
         )
 
+        ssm.StringParameter(
+            self,
+            "TableNameParameter",
+            parameter_name=config.table_name_parameter,
+            string_value=table.table_name,
+            description=f"The Travel Tabby {config.name} table's name, for the email function",
+        )
+
         conductor_emails = ssm.StringParameter.from_string_parameter_attributes(
             self,
             "ConductorEmails",
@@ -246,7 +267,7 @@ class AppStack(Stack):
         # if they already have one, looks it up. Nothing else, and only in this pool.
         user_pool.grant(api_function, "cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser")
 
-        _allow_claude(self, api_function)
+        allow_claude(self, api_function)
 
         if demo_users:
             _demo_reset(self, config=config, table=table, user_pool=user_pool, demo_users=demo_users, api_src=api_src)
@@ -574,7 +595,7 @@ def _demo_reset(
     cdk.CfnOutput(scope, "DemoResetFunctionName", value=reset.function_name)
 
 
-def _allow_claude(stack: Stack, function: lambda_.Function) -> None:
+def allow_claude(stack: Stack, function: lambda_.Function) -> None:
     """Let the function call one model, only through its inference profile. No wildcard for the model.
 
     Calling through a cross-Region profile needs the profile itself, plus the model in every

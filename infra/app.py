@@ -39,7 +39,7 @@ ClaudeBudgetStack(app, "ClaudeBudget", env=env)
 
 # One per account, not per stage: SES allows one active receipt rule set per region,
 # and only prod receives email (ADR 0007). CI deploys it with the stages.
-EmailReceivingStack(app, "EmailReceiving", env=env, domain=DOMAIN)
+EmailReceivingStack(app, "EmailReceiving", env=env, domain=DOMAIN, api_src=API_SRC)
 
 for config in (PROD, DEMO):
     TravelTabbyStage(

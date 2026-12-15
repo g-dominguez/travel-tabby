@@ -16,7 +16,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
-from travel_tabby_api import access, accounts, claude, expense_details, extraction, forwarding, money, repayment_details, roster, samples, store, trip_details
+from travel_tabby_api import access, accounts, claude, duplicates, expense_details, extraction, forwarding, money, repayment_details, roster, samples, store, trip_details
 from travel_tabby_api.access import Viewer
 from travel_tabby_api.identity import Caller, caller_from
 from travel_tabby_api.trip_details import BadRequest
@@ -597,6 +597,50 @@ def turn_off_forwarding(event: Event, viewer: Viewer) -> Response:
     return _json(200, _forwarding_view(None))
 
 
+@on_trip
+@conductor_only
+def list_drafts(event: Event, viewer: Viewer) -> Response:
+    """The Trip's Expense Drafts, for the Conductor to review (ADR 0007)."""
+    expenses = store.expenses(viewer.trip.id)
+    drafts = sorted(store.expense_drafts(viewer.trip.id), key=lambda d: d.received_at, reverse=True)  # newest first
+    return _json(200, {"drafts": [_draft_view(d, duplicates.duplicate_of(d, expenses, drafts)) for d in drafts]})
+
+
+@on_trip
+@conductor_only
+def save_draft(event: Event, viewer: Viewer, draft_id: str) -> Response:
+    """The Conductor saves a reviewed draft: it becomes an Expense, sent like Add Expense's,
+    and the draft is gone. A draft already saved, discarded or expired is not-found."""
+    expense = _expense(_new_id(), expense_details.expense(_body(event), viewer.trip.travelers))
+    try:
+        store.save_expense_draft(viewer.trip.id, draft_id, expense)
+    except store.NoSuchDraft:
+        return NOT_FOUND
+    return _json(201, _expense_view(expense, viewer.trip))
+
+
+@on_trip
+@conductor_only
+def discard_draft(event: Event, viewer: Viewer, draft_id: str) -> Response:
+    """The Conductor discards a draft: it's deleted, and no Expense is made from it."""
+    try:
+        store.discard_expense_draft(viewer.trip.id, draft_id)
+    except store.NoSuchDraft:
+        return NOT_FOUND
+    return _json(200, {"deleted": draft_id})
+
+
+def _draft_view(draft: store.ExpenseDraft, duplicate_of: dict | None) -> dict:
+    return {
+        "id": draft.id,
+        "subject": draft.subject,
+        "receivedAt": draft.received_at,
+        "fields": draft.fields,
+        "flags": list(draft.flags),
+        "duplicateOf": duplicate_of,
+    }
+
+
 def _forwarding_view(address: str | None) -> dict:
     """The address, and whether email sent to it arrives: only prod receives email (ADR 0007).
     The demo has the same screens, and says so next to the address."""
@@ -679,6 +723,9 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/repayments/(?P<repayment_id>[^/]+)", delete_repayment),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/balance", my_balance),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/dashboard", dashboard),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/drafts", list_drafts),
+        ("POST", r"/api/trips/(?P<trip_id>[^/]+)/drafts/(?P<draft_id>[^/]+)/save", save_draft),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/drafts/(?P<draft_id>[^/]+)", discard_draft),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/forwarding", get_forwarding),
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/forwarding", new_forwarding_address),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/forwarding", turn_off_forwarding),

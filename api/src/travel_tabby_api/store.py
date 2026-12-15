@@ -465,12 +465,68 @@ def has_expense_draft(trip_id: str, draft_id: str) -> bool:
 
 
 def expense_drafts(trip_id: str) -> list[ExpenseDraft]:
-    """Every Expense Draft on a Trip, in no particular order."""
+    """Every Expense Draft on a Trip that hasn't expired, in no particular order."""
     items = _query_all(
         KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with("DRAFT#"),
         ConsistentRead=True,
     )
-    return [_expense_draft_from(item) for item in items]
+    return [_expense_draft_from(item) for item in items if not _expired(item)]
+
+
+class NoSuchDraft(Exception):
+    """The Expense Draft isn't there any more: saved, discarded or expired."""
+
+
+def save_expense_draft(trip_id: str, draft_id: str, expense: Expense) -> None:
+    """Turn a draft into this Expense: the Expense is added and the draft deleted in one
+    transaction, so both happen or neither does. Raises NoSuchDraft, adding nothing, if the
+    draft was already saved or discarded, or has expired."""
+    try:
+        _client().transact_write_items(
+            TransactItems=[
+                {
+                    "Put": {
+                        "TableName": _table().name,
+                        "Item": _expense_item(trip_id, expense),
+                        "ConditionExpression": "attribute_not_exists(pk)",
+                    }
+                },
+                {"Delete": {"TableName": _table().name, "Key": _draft_key(trip_id, draft_id), **_live_draft()}},
+            ]
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "TransactionCanceledException":
+            raise NoSuchDraft from None
+        raise
+
+
+def discard_expense_draft(trip_id: str, draft_id: str) -> None:
+    """Delete a draft. Raises NoSuchDraft if it was already saved or discarded, or has expired."""
+    try:
+        _table().delete_item(Key=_draft_key(trip_id, draft_id), **_live_draft())
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchDraft from None
+        raise
+
+
+def _live_draft() -> dict:
+    """The condition that a draft is there and not past its 30 days."""
+    return {"ConditionExpression": "attribute_exists(pk) AND expiresAt > :now", "ExpressionAttributeValues": {":now": _epoch_now()}}
+
+
+def _draft_key(trip_id: str, draft_id: str) -> dict:
+    return {"pk": _trip_pk(trip_id), "sk": f"DRAFT#{draft_id}"}
+
+
+def _expired(item: dict) -> bool:
+    """Whether a draft is past its 30 days. DynamoDB's TTL deletes it only some time after
+    that (usually within a few days), so until then the draft is still there and must be skipped."""
+    return int(item["expiresAt"]) <= _epoch_now()
+
+
+def _epoch_now() -> int:
+    return int(datetime.now(UTC).timestamp())
 
 
 def _expense_draft_from(item: dict) -> ExpenseDraft:

@@ -56,10 +56,27 @@ const HARBOR_VIEW = {
   flags: [],
 };
 
-/** Signed in as the Conductor of one Trip. Stands in for our API, Expenses included. */
+type ExpenseDraft = typeof HARBOR_VIEW_DRAFT;
+
+/** What GET .../drafts lists for an Expense Draft made from a forwarded email (ADR 0007). */
+const HARBOR_VIEW_DRAFT = {
+  id: "msg-1",
+  subject: "Fwd: Your stay is confirmed",
+  receivedAt: "2027-02-14T18:30:00.000Z",
+  fields: (({ flags, ...fields }) => fields)(HARBOR_VIEW),
+  flags: [] as string[],
+  duplicateOf: null as { kind: string; description: string } | null,
+};
+
+function draft(overrides: Partial<ExpenseDraft> = {}): ExpenseDraft {
+  return { ...HARBOR_VIEW_DRAFT, ...overrides };
+}
+
+/** Signed in as the Conductor of one Trip. Stands in for our API, Expenses and Expense Drafts included. */
 function fakeApi({
   travelers = [OLIVIA, MAX, THEO] as Traveler[],
   expenses = [] as Expense[],
+  drafts = [] as ExpenseDraft[],
   extracted = HARBOR_VIEW as object,
   extractStatus = 200,
   demo = false,
@@ -103,6 +120,19 @@ function fakeApi({
       if (url === "/api/trips/europe/expenses" && method === "GET") return Response.json({ expenses });
       if (url === "/api/trips/europe/repayments") return Response.json({ repayments: [] });
       if (url === "/api/trips/europe/dashboard") return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 }, travelers: [] });
+      if (url === "/api/trips/europe/drafts" && method === "GET") return Response.json({ drafts });
+      const reviewed = drafts.findIndex((d) => url.startsWith(`/api/trips/europe/drafts/${d.id}`));
+      if (reviewed >= 0 && method === "POST" && url.endsWith("/save")) {
+        const [saved] = drafts.splice(reviewed, 1);
+        const { evenAmong, shares, ...details } = body;
+        const added = { ...details, id: `from-${saved.id}`, lastUpdated: "2027-02-15T09:00:00+00:00", shares: sharesFor(body) };
+        expenses.unshift(added);
+        return Response.json(added, { status: 201 });
+      }
+      if (reviewed >= 0 && method === "DELETE") {
+        const [discarded] = drafts.splice(reviewed, 1);
+        return Response.json({ deleted: discarded.id });
+      }
       if (url === "/api/trips/europe/expenses/extract" && method === "POST")
         return Response.json(extracted, { status: extractStatus });
       if (url === "/api/trips/europe/expenses/split" && method === "POST") return Response.json({ shares: sharesFor(body) });
@@ -546,4 +576,146 @@ test("editing an Expense doesn't offer to fill it from a confirmation", async ()
 
   expect(screen.getByLabelText("Description")).toHaveValue("Hotel in Lisbon");
   expect(screen.queryByRole("button", { name: "Fill from confirmation" })).not.toBeInTheDocument();
+});
+
+test("the Conductor sees how many drafts there are, and opens one in the Add Expense form with nobody ticked", async () => {
+  const flights = { ...HARBOR_VIEW_DRAFT.fields, description: { value: "Flights to Lisbon", source: "Flights to Lisbon", flag: null } };
+  fakeApi({ drafts: [draft(), draft({ id: "msg-2", subject: "Fwd: Flights", fields: flights })] });
+  render(<App />);
+  await openTab("Expenses");
+
+  fireEvent.click(await screen.findByRole("button", { name: "2 drafts to review" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review Harbor View Inn" }));
+
+  expect(screen.getByLabelText("Description")).toHaveValue("Harbor View Inn");
+  expect(screen.getByLabelText("Date charged")).toHaveValue("2027-02-14");
+  expect(screen.getByLabelText("Total")).toHaveValue("1,234.50");
+  expect(screen.getByLabelText("Category")).toHaveValue("Lodging");
+  expect(screen.getByLabelText("Booking link or reference")).toHaveValue("HV-48213");
+  expect(notesFor("Total")).toContain("From the confirmation: “Total charged to Visa ending 4242: $1,234.50”");
+  for (const name of ["Olivia", "Max", "Theo"]) expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
+  expect(screen.getByText("Confirmation says 3 people, 0 ticked")).toBeInTheDocument();
+});
+
+test("with no drafts there's nothing to review", async () => {
+  fakeApi({ expenses: [expense()] });
+  render(<App />);
+  await openTab("Expenses");
+
+  await screen.findByRole("listitem", { name: "Hotel in Lisbon" });
+  expect(screen.queryByRole("button", { name: /to review/ })).not.toBeInTheDocument();
+});
+
+/** Open the drafts list and one draft in it. */
+async function review(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name: /to review$/ }));
+  fireEvent.click(screen.getByRole("button", { name: `Review ${name}` }));
+}
+
+test("Tick everyone ticks every active Traveler, and Save makes the Expense and removes the draft", async () => {
+  const ADA = { id: "ada", name: "Ada", email: "ada@example.com", isConductor: false, active: false };
+  const { sent } = fakeApi({ travelers: [OLIVIA, MAX, THEO, ADA], drafts: [draft()] });
+  render(<App />);
+  await openTab("Expenses");
+  await review("Harbor View Inn");
+
+  fireEvent.click(screen.getByRole("button", { name: "Tick everyone" }));
+  for (const name of ["Olivia", "Max", "Theo"]) expect(screen.getByRole("checkbox", { name })).toBeChecked();
+  expect(screen.queryByRole("checkbox", { name: /Ada/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+
+  expect(await screen.findByRole("listitem", { name: "Harbor View Inn" })).toBeInTheDocument();
+  expect(sent.find((c) => c.method === "POST" && c.url.includes("/drafts/"))).toEqual({
+    method: "POST",
+    url: "/api/trips/europe/drafts/msg-1/save",
+    body: {
+      description: "Harbor View Inn",
+      dateCharged: "2027-02-14",
+      total: 1_234_50,
+      category: "Lodging",
+      bookingRef: "HV-48213",
+      privateNote: "",
+      evenAmong: ["olivia", "max", "theo"],
+    },
+  });
+  expect(sent.some((c) => c.url === "/api/trips/europe/expenses" && c.method === "POST")).toBe(false);
+  expect(screen.queryByRole("button", { name: /to review/ })).not.toBeInTheDocument();
+});
+
+test("Discard deletes the draft after confirming, and makes no Expense", async () => {
+  const flights = { ...HARBOR_VIEW_DRAFT.fields, description: { value: "Flights to Lisbon", source: "Flights to Lisbon", flag: null } };
+  const { sent } = fakeApi({ drafts: [draft(), draft({ id: "msg-2", fields: flights })] });
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  vi.stubGlobal("confirm", confirm);
+  render(<App />);
+  await openTab("Expenses");
+  await review("Harbor View Inn");
+
+  fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+  expect(sent.filter((c) => c.method === "DELETE")).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+
+  expect(await screen.findByRole("button", { name: "1 draft to review" })).toBeInTheDocument();
+  expect(confirm).toHaveBeenCalledWith("Discard this draft? No Expense is made from it.");
+  expect(sent.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual(["/api/trips/europe/drafts/msg-1"]);
+  expect(sent.some((c) => c.method === "POST" && !c.url.endsWith("/split"))).toBe(false);
+});
+
+const BLANK_FIELDS = Object.fromEntries(
+  Object.keys(HARBOR_VIEW_DRAFT.fields).map((key) => [key, { value: null, source: null, flag: null }]),
+) as unknown as ExpenseDraft["fields"];
+
+test("a draft that couldn't be read opens blank, saying so, with the email's subject as a hint", async () => {
+  fakeApi({ drafts: [draft({ subject: "Fwd: Your tickets", fields: BLANK_FIELDS, flags: ["Couldn't read this email"] })] });
+  render(<App />);
+  await openTab("Expenses");
+
+  await review("Fwd: Your tickets");
+
+  expect(screen.getByText("Couldn't read this email")).toBeInTheDocument();
+  expect(screen.getByText("Forwarded email: “Fwd: Your tickets”")).toBeInTheDocument();
+  expect(screen.getByLabelText("Description")).toHaveValue("");
+  expect(screen.getByLabelText("Total")).toHaveValue("");
+  expect(screen.getByLabelText("Date charged")).toHaveValue("");
+});
+
+test("a draft with a booking reference already on the Trip warns, but still saves", async () => {
+  const { sent } = fakeApi({
+    drafts: [draft({ duplicateOf: { kind: "expense", description: "Harbor View deposit" } })],
+  });
+  render(<App />);
+  await openTab("Expenses");
+  await review("Harbor View Inn");
+
+  expect(screen.getByText("Looks like Expense ‘Harbor View deposit’ (same booking reference)")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Tick everyone" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+
+  expect(await screen.findByRole("listitem", { name: "Harbor View Inn" })).toBeInTheDocument();
+  expect(sent.some((c) => c.url === "/api/trips/europe/drafts/msg-1/save")).toBe(true);
+});
+
+test("a draft matching another draft says which one", async () => {
+  fakeApi({ drafts: [draft({ duplicateOf: { kind: "draft", description: "Fwd: Balance due" } })] });
+  render(<App />);
+  await openTab("Expenses");
+  await review("Harbor View Inn");
+
+  expect(screen.getByText("Looks like the draft ‘Fwd: Balance due’ (same booking reference)")).toBeInTheDocument();
+});
+
+test("saving a draft that's already gone says so, instead of asking to try again", async () => {
+  const drafts = [draft()];
+  fakeApi({ drafts });
+  render(<App />);
+  await openTab("Expenses");
+  await review("Harbor View Inn");
+  drafts.splice(0); // saved or discarded meanwhile, say in another tab
+
+  fireEvent.click(screen.getByRole("button", { name: "Tick everyone" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+
+  expect(
+    await screen.findByText("This draft is gone: it was already saved or discarded, or it expired. Reload to see the Expenses."),
+  ).toBeInTheDocument();
 });

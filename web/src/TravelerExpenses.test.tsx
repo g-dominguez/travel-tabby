@@ -133,3 +133,14 @@ test("a Traveler with no Expenses is told so", async () => {
 
   expect(await screen.findByText("Nothing for you yet.")).toBeInTheDocument();
 });
+
+test("a Traveler never asks for Expense Drafts or sees how many there are", async () => {
+  fakeApi();
+  render(<App />);
+  await openExpenses();
+
+  expect(await screen.findByRole("listitem", { name: "Hotel in Lisbon" })).toBeInTheDocument();
+  const asked = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+  expect(asked.filter((url) => url.includes("/drafts"))).toEqual([]);
+  expect(screen.queryByText(/to review/)).not.toBeInTheDocument();
+});

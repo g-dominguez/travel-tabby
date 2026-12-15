@@ -1,4 +1,4 @@
-"""Receives email at in.<domain>, for forwarded booking confirmations (ADR 0007, #74)."""
+"""Receives email at in.<domain>, for forwarded booking confirmations (ADR 0007, #74, #76)."""
 
 from pathlib import Path
 
@@ -13,13 +13,13 @@ from aws_cdk import aws_ses_actions as ses_actions
 from aws_cdk import custom_resources as cr
 from constructs import Construct
 
-from stacks.app_stage import LOG_RETENTION, PROD, Domain
+from stacks.app_stage import LOG_RETENTION, PROD, Domain, allow_claude
 
-INBOUND_EMAIL_SRC = Path(__file__).resolve().parent / "inbound_email"
 RECEIVING_SUBDOMAIN = "in"
 RULE_SET_NAME = "travel-tabby-inbound"
 KEY_PREFIX = "inbound/"
 """SES saves each email at this prefix plus its message ID."""
+INBOUND_TIMEOUT = Duration.seconds(60)
 
 
 def receiving_host(domain: Domain) -> str:
@@ -28,14 +28,15 @@ def receiving_host(domain: Domain) -> str:
 
 
 class EmailReceivingStack(Stack):
-    """SES receiving for in.<domain>: save each email to S3, then hand it to a function.
+    """SES receiving for in.<domain>: save each email to S3, then hand it to a function
+that makes an Expense Draft from it on prod's table.
 
     One per account, not per stage, like ClaudeBudget: an account can have only one
     active receipt rule set per region. Uses SES's classic receipt rules, not Mail
     Manager, whose endpoint for an MX record costs $50 a month (ADR 0007).
     """
 
-    def __init__(self, scope: Construct, construct_id: str, *, domain: Domain, **kwargs) -> None:
+    def __init__(self, scope: Construct, construct_id: str, *, domain: Domain, api_src: Path, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
         host = receiving_host(domain)
 
@@ -52,21 +53,46 @@ class EmailReceivingStack(Stack):
             removal_policy=RemovalPolicy.DESTROY,
         )
 
+        # The API's own code (api/.../inbound_email.py), so a forward is read by the same extract() as a paste.
         function = lambda_.Function(
             self,
             "InboundEmail",
             runtime=lambda_.Runtime.PYTHON_3_13,
             architecture=lambda_.Architecture.ARM_64,
-            handler="index.handler",
-            code=lambda_.Code.from_asset(str(INBOUND_EMAIL_SRC), exclude=["**/__pycache__"]),
-            timeout=Duration.seconds(30),
-            environment={"BUCKET": bucket.bucket_name, "KEY_PREFIX": KEY_PREFIX},
+            handler="travel_tabby_api.inbound_email.handler",
+            code=lambda_.Code.from_asset(str(api_src), exclude=["**/__pycache__"]),
+            memory_size=256,
+            # One model call (at most about 24 s, api/.../claude.py) per Trip the email is sent to.
+            timeout=INBOUND_TIMEOUT,
+            environment={
+                "BUCKET": bucket.bucket_name,
+                "KEY_PREFIX": KEY_PREFIX,
+                # This stack is one per account, so CDK can't hand it prod's table: it reads the name when it runs.
+                "TABLE_NAME_PARAMETER": PROD.table_name_parameter,
+            },
             log_group=_log_group(self, "InboundEmailLogs"),
         )
-        # Delete only, and only the emails: it never needs to read them yet.
+        # Read each email, then delete it. Nothing else in the bucket.
         function.add_to_role_policy(
-            iam.PolicyStatement(actions=["s3:DeleteObject"], resources=[bucket.arn_for_objects(f"{KEY_PREFIX}*")])
+            iam.PolicyStatement(
+                actions=["s3:GetObject", "s3:DeleteObject"], resources=[bucket.arn_for_objects(f"{KEY_PREFIX}*")]
+            )
         )
+        function.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["ssm:GetParameter"],
+                resources=[self.format_arn(service="ssm", resource="parameter", resource_name=PROD.table_name_parameter.lstrip("/"))],
+            )
+        )
+        # Prod's table only, by its name's pattern (its exact name isn't known here), and only what the function does:
+        # look up the address, the Trip and an existing draft; count toward the daily limit; save the draft.
+        function.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["dynamodb:GetItem", "dynamodb:Query", "dynamodb:UpdateItem", "dynamodb:PutItem"],
+                resources=[self.format_arn(service="dynamodb", resource="table", resource_name=PROD.table_name_pattern())],
+            )
+        )
+        allow_claude(self, function)
 
         rule_set = ses.ReceiptRuleSet(
             self,

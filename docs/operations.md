@@ -31,11 +31,18 @@ Every function's logs are kept for a month. In a normal month the app costs abou
 Prod receives forwarded booking emails at any address on `in.<domain>` ([ADR 0007](adr/0007-forward-booking-emails-as-expense-drafts.md)). The demo receives none. The `EmailReceiving` stack is one per account, like `ClaudeBudget`, because SES allows only one active receipt rule set per region. It holds:
 
 - an MX record for `in.<domain>` pointing at `inbound-smtp.us-east-1.amazonaws.com` (the domain itself still has no MX record),
-- an SES receipt rule set using classic receipt rules, not Mail Manager (Mail Manager's endpoint for an MX record costs $50 a month). One rule for `in.<domain>` requires TLS, scans for spam and viruses, saves the raw email to a private S3 bucket, then calls a function,
+- an SES receipt rule set using classic receipt rules, not Mail Manager (Mail Manager's endpoint for an MX record costs $50 a month). One rule for `in.<domain>` requires TLS, scans for spam and viruses, saves the raw email to a private S3 bucket, then calls the inbound email function,
 - a deploy step that makes that rule set the active one, since CloudFormation can't. Deleting the stack switches email receiving off,
-- the bucket, which deletes everything after a day; the function deletes each email as soon as it has handled it.
+- the bucket, which deletes everything after a day; the function deletes each email as soon as it has handled it,
+- the inbound email function (`api/src/travel_tabby_api/inbound_email.py`), which turns an email into an Expense Draft on prod's table.
 
-For now the function is a stub (#74). It logs each email's message ID, recipients, `From:` address and SES's SPF, DKIM, DMARC, spam and virus verdicts, never the subject or body, then deletes the email. `in.<domain>` has no SES identity of its own: the SES docs say receipt rules cover a verified domain's subdomains.
+**How the function finds prod's table.** The stack is one per account, and CDK can't pass a resource from the `Prod` stage into it. So each stage writes its table's name to SSM (`/travel-tabby/<stage>/table-name`), and the function reads prod's when it starts. Its IAM grant names the table by pattern (`table/Prod-TravelTabby-Table*`), because the exact name isn't known when CDK builds the template. On a brand-new account, email that arrives before `Prod` is first deployed fails and is retried.
+
+**What it accepts.** An email is accepted only if it was sent to a Trip's current Forwarding Address (SES's envelope recipients), its `From:` is that Trip's Conductor's email, and SES's DMARC, spam and virus verdicts are all `PASS`. Anything else is dropped without a reply. Each email logs one line per recipient: its message ID with either `draftOnTrip` or `dropped` and the reason. The sender, the address, the subject and the body are never logged.
+
+**What a draft holds.** An accepted email always makes a draft: the fields extract() read from its body, or every field blank with "Couldn't read this email" (no body, an empty one, or over 20,000 characters) or "Daily limit reached, fill it in by hand" (the Trip's 30 a day, shared with paste). It holds the subject and when it arrived, never the email. DynamoDB deletes an untouched draft 30 days after it arrived. When the model can't be reached, the function fails and Lambda retries it (twice, by default). The email stays in S3 until then, and the draft's ID is SES's message ID, so a retry never makes a second draft.
+
+To watch a real forward: `aws logs tail --region us-east-1 --follow` on the `EmailReceiving` stack's `InboundEmailLogs` log group.
 
 ## Sign-in
 

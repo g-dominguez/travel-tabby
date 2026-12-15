@@ -23,6 +23,10 @@ from travel_tabby_api.expense_details import BOOKING_REF_MAX, CATEGORIES, DESCRI
 MAX_TEXT = 20_000
 """Longer pastes are refused before any model call: a cap on cost per paste (ADR 0006)."""
 
+EXTRACTIONS_PER_DAY = 30
+"""Per Trip, pastes and forwards together, counted from the start of each day in UTC:
+a cap on what a Trip can spend on the model (ADR 0006, ADR 0007)."""
+
 Model = Callable[[str], str]
 """Takes the pasted text (and nothing else) and returns the model's raw reply."""
 
@@ -153,6 +157,14 @@ def extract(text: str, trip_currency: str, model: Model) -> Draft:
     # One plain message instead of seven "Not found" notes, so a wrong paste is obvious.
     flags = (NOT_A_BOOKING,) if all(field.flag == NOT_FOUND for field in fields.values()) else ()
     return Draft(**fields | _currency_flags(fields["currency"], fields["total"], trip_currency), flags=flags)
+
+
+def view(draft: Draft) -> dict:
+    """Each value with the line it came from and any flag, under the API's names for the Expense's fields."""
+    fields = {key: getattr(draft, rule.name) for key, rule in RULES.items()}
+    return {key: {"value": f.value, "source": f.source, "flag": f.flag} for key, f in fields.items()} | {
+        "flags": list(draft.flags)
+    }
 
 
 def _currency_flags(currency: Field, total: Field, trip_currency: str) -> dict[str, Field]:

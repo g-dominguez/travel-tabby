@@ -295,7 +295,7 @@ def extract_expense(event: Event, viewer: Viewer) -> Response:
         raise BadRequest(f"A Booking Confirmation can be at most {extraction.MAX_TEXT:,} characters")
     if os.environ["STAGE"] == "demo" and not store.count_demo_extraction(_today(), DEMO_EXTRACTIONS_PER_DAY):
         return _json(429, {"error": "The demo has read all the confirmations it can today, try tomorrow"})
-    if not store.count_extraction(viewer.trip.id, _today(), EXTRACTIONS_PER_DAY):
+    if not store.count_extraction(viewer.trip.id, _today(), extraction.EXTRACTIONS_PER_DAY):
         return _json(429, {"error": "Daily limit reached, try tomorrow"})
     try:
         draft = extraction.extract(text, viewer.trip.currency, claude.claude)
@@ -303,11 +303,7 @@ def extract_expense(event: Event, viewer: Viewer) -> Response:
         raise BadRequest(str(error)) from None
     except extraction.ModelUnavailable as error:
         return _json(503, {"error": str(error)})
-    return _json(200, _draft_view(draft))
-
-
-EXTRACTIONS_PER_DAY = 30
-"""Per Trip, counted from the start of each day in UTC: a cap on what a Trip can spend on the model (ADR 0006)."""
+    return _json(200, extraction.view(draft))
 
 
 DEMO_EXTRACTIONS_PER_DAY = 10
@@ -319,14 +315,6 @@ at most about $0.008 a call (a 20,000-character paste), so about $2.50 in a mont
 def _today() -> str:
     """Today's date in UTC, as YYYY-MM-DD. Tests set it to check the daily limit resets."""
     return datetime.now(UTC).date().isoformat()
-
-
-def _draft_view(draft: extraction.Draft) -> dict:
-    """Each value with the line it came from and any flag, under the API's names for the Expense's fields."""
-    fields = {key: getattr(draft, rule.name) for key, rule in extraction.RULES.items()}
-    return {key: {"value": f.value, "source": f.source, "flag": f.flag} for key, f in fields.items()} | {
-        "flags": list(draft.flags)
-    }
 
 
 @on_trip

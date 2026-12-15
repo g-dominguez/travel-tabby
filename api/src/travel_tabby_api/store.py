@@ -11,6 +11,7 @@ with everything in it:
     TRIP#<trip id>   REPAYMENT#<id>      a Repayment: which Traveler, amount, date, method, note
     TRIP#<trip id>   EXTRACTIONS#<day>   how many Booking Confirmations the Trip has had read that day (UTC)
     TRIP#<trip id>   FORWARDING          the Trip's current Forwarding Address, if forwarding is on
+    TRIP#<trip id>   DRAFT#<message id>  an Expense Draft from a forwarded email: extracted fields, subject, when it arrived
     ADDRESS#<addr>   ADDRESS             which Trip a current Forwarding Address belongs to: one read from address to Trip
     DEMO             EXTRACTIONS#<day>   on the demo stage only: how many it has had read that day, across every Trip
 
@@ -24,6 +25,7 @@ This module knows nothing about who is allowed to do what: that's access.py.
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from functools import cache
 
 import boto3
@@ -415,6 +417,74 @@ def _count(key: dict, day: str, limit: int) -> bool:
             return False
         raise
     return True
+
+
+@dataclass(frozen=True)
+class ExpenseDraft:
+    """A proposed Expense made from a forwarded Booking Confirmation (ADR 0007). Never the email itself."""
+
+    id: str
+    """SES's message ID, so a retried email lands on the same draft."""
+    fields: dict[str, dict]
+    """Each field the API's way: {"description": {"value": ..., "source": ..., "flag": ...}, ...}."""
+    flags: tuple[str, ...]
+    """Notes about the draft as a whole, like "Couldn't read this email"."""
+    subject: str
+    received_at: str
+    """When SES received the email (ISO 8601, UTC)."""
+
+
+DRAFT_DAYS = 30
+"""An untouched draft is deleted (by DynamoDB TTL) this long after its email arrived."""
+
+
+def add_expense_draft(trip_id: str, draft: ExpenseDraft) -> None:
+    """Save a draft, unless one with its ID is already there: then nothing changes."""
+    received = datetime.fromisoformat(draft.received_at)
+    item = {
+        "pk": _trip_pk(trip_id),
+        "sk": f"DRAFT#{draft.id}",
+        "fields": draft.fields,
+        "flags": list(draft.flags),
+        "subject": draft.subject,
+        "receivedAt": draft.received_at,
+        "expiresAt": int((received + timedelta(days=DRAFT_DAYS)).timestamp()),
+    }
+    try:
+        _table().put_item(Item=item, ConditionExpression="attribute_not_exists(pk)")
+    except ClientError as error:
+        if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+
+
+def has_expense_draft(trip_id: str, draft_id: str) -> bool:
+    item = _table().get_item(
+        Key={"pk": _trip_pk(trip_id), "sk": f"DRAFT#{draft_id}"}, ConsistentRead=True, ProjectionExpression="pk"
+    )
+    return "Item" in item
+
+
+def expense_drafts(trip_id: str) -> list[ExpenseDraft]:
+    """Every Expense Draft on a Trip, in no particular order."""
+    items = _query_all(
+        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with("DRAFT#"),
+        ConsistentRead=True,
+    )
+    return [_expense_draft_from(item) for item in items]
+
+
+def _expense_draft_from(item: dict) -> ExpenseDraft:
+    def whole(value):
+        # DynamoDB hands numbers back as Decimal; totals and party sizes are whole numbers.
+        return int(value) if isinstance(value, Decimal) else value
+
+    return ExpenseDraft(
+        id=item["sk"].removeprefix("DRAFT#"),
+        fields={key: field | {"value": whole(field["value"])} for key, field in item["fields"].items()},
+        flags=tuple(item["flags"]),
+        subject=item["subject"],
+        received_at=item["receivedAt"],
+    )
 
 
 def forwarding_address(trip_id: str) -> str | None:

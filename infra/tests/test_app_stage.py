@@ -75,6 +75,24 @@ def test_table_uses_pk_and_sk_keys(prod: Template):
     )
 
 
+def test_each_stage_publishes_its_table_name_for_the_email_function(prod: Template, demo: Template):
+    for template, stage in ((prod, "prod"), (demo, "demo")):
+        (parameter,) = template.find_resources("AWS::SSM::Parameter").values()
+        assert parameter["Properties"]["Name"] == f"/travel-tabby/{stage}/table-name"
+        assert parameter["Properties"]["Value"]["Ref"].startswith("Table")
+
+
+def test_the_email_functions_name_pattern_matches_prods_table_and_not_demos():
+    from fnmatch import fnmatch
+
+    from stacks.app_stage import DEMO, PROD
+
+    # The live prod table's name, as CloudFormation made it (checked 2026-12-14).
+    assert fnmatch("Prod-TravelTabby-TableCD117FA1-84ZO0T8YY6KQ", PROD.table_name_pattern())
+    assert not fnmatch("Demo-TravelTabby-TableCD117FA1-ABCDEFGHIJKL", PROD.table_name_pattern())
+    assert DEMO.table_name_pattern() != PROD.table_name_pattern()
+
+
 def test_prod_table_is_protected_and_backed_up(prod: Template):
     prod.has_resource(
         "AWS::DynamoDB::GlobalTable",

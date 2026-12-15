@@ -4,6 +4,7 @@ import type { Auth } from "./auth";
 import { TripForm, type TripFields } from "./TripForm";
 import { Dashboard } from "./Dashboard";
 import { Expenses } from "./ExpenseList";
+import { Forwarding } from "./Forwarding";
 import { MyExpenses } from "./MyExpenses";
 import { MyBalance } from "./MyBalance";
 import { Repayments } from "./RepaymentList";
@@ -136,6 +137,7 @@ function TripContent({
                 }}
                 onRosterChanged={changed}
                 onPreview={onPreview}
+                onSignedOut={onSignedOut}
                 tripControls={tripControls}
               />
             ),
@@ -147,7 +149,7 @@ function TripContent({
 }
 
 /**
- * The Conductor's Trip tab: who's coming (and adding or deactivating them), how to pay, the
+ * The Conductor's Trip tab: who's coming (and adding or deactivating them), how to pay, email forwarding, the
  * Trip's details with Edit Trip, and Preview as Traveler. Editing shows the Trip form in place
  * of the tab, so saving comes back here.
  */
@@ -157,6 +159,7 @@ function ConductorTrip({
   onChanged,
   onRosterChanged,
   onPreview,
+  onSignedOut,
   tripControls,
 }: {
   auth: Auth;
@@ -165,6 +168,7 @@ function ConductorTrip({
   onChanged: (trip: Trip) => void;
   onRosterChanged: (trip: Trip) => void;
   onPreview: (preview: Preview) => void;
+  onSignedOut: () => void;
   tripControls: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
@@ -186,6 +190,8 @@ function ConductorTrip({
       <Roster auth={auth} trip={trip} onChanged={onRosterChanged} />
 
       <HowToPay howToPay={trip.howToPay} />
+
+      <Forwarding auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
 
       <section className={`mt-4 ${card} text-sm`}>
         <h2 className={label}>Dates</h2>

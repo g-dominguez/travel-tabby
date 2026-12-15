@@ -5,6 +5,7 @@ import aws_cdk as cdk
 
 from stacks.app_stage import DEMO, PROD, Domain, TravelTabbyStage
 from stacks.claude_budget import ClaudeBudgetStack
+from stacks.email_receiving import EmailReceivingStack
 from stacks.github_oidc import GitHubOidcStack
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -35,6 +36,10 @@ DOMAIN = Domain(name="travel-tabby.com", hosted_zone_id="Z04673507SY78UN5YBNU")
 
 # One per account, not per stage: prod and demo call the same model. CI deploys it with the stages.
 ClaudeBudgetStack(app, "ClaudeBudget", env=env)
+
+# One per account, not per stage: SES allows one active receipt rule set per region,
+# and only prod receives email (ADR 0007). CI deploys it with the stages.
+EmailReceivingStack(app, "EmailReceiving", env=env, domain=DOMAIN)
 
 for config in (PROD, DEMO):
     TravelTabbyStage(

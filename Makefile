@@ -48,10 +48,10 @@ build-web:
 synth: build-web
 	$(CDK) synth --quiet
 
-## Deploy both stages and the Claude budget. CI runs this on pushes to main.
+## Deploy both stages, the Claude budget and email receiving. CI runs this on pushes to main.
 ## Writes the stacks' outputs to infra/cdk-outputs.json: CI's smoke tests find the demo's address there.
 deploy: build-web
-	$(CDK) deploy ClaudeBudget "Prod/*" "Demo/*" --require-approval never --outputs-file cdk-outputs.json
+	$(CDK) deploy ClaudeBudget EmailReceiving "Prod/*" "Demo/*" --require-approval never --outputs-file cdk-outputs.json
 
 ## Reset the deployed demo to its seed data now, instead of waiting for the nightly run.
 ## Needs AWS credentials for the account. Prints the reset's one-line summary.

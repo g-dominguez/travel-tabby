@@ -17,18 +17,20 @@ A phone-first web app for the person who books a group trip on their own card an
 
 The **Conductor** of a group trip books the lodging, flights and trains ahead of time, then has to track what each **Traveler** owes and has paid back. This used to live in two linked Google Sheets: a private master tracker and a sheet the group could see. Keeping them in sync was manual. Even splits drifted by a cent or two, totals and per-person rows disagreed, and bookings that belonged to one person had to be hidden from the shared sheet by hand.
 
-Travel Tabby replaces both. The Conductor logs each **Expense** and how it's split into **Shares**, and records **Repayments** as people pay back by Venmo, Zelle or cash. The app never moves money. Each Traveler signs in with a one-time email code and sees only their own **Balance**. Terms in bold are defined in the [glossary](GLOSSARY.md).
+Travel Tabby replaces both. The Conductor logs each **Expense** and how it's split into **Shares**, by hand or filled in from the booking's confirmation email, and records **Repayments** as people pay back by Venmo, Zelle or cash. The app never moves money. Each Traveler signs in with a one-time email code and sees only their own **Balance**. Terms in bold are defined in the [glossary](GLOSSARY.md).
 
 ## Features
 
 - **Trips** with their own Travelers, Expenses and Repayments. One person can be on many Trips with one login.
 - **Exact splits.** An even split of $1,000.00 six ways gives each Traveler $166.66 and the Conductor $166.70, so the Shares always add up to the total. Custom amounts are checked against the total too.
+- **Fill an Expense from the booking email.** Paste a Booking Confirmation into the Add Expense form, and Claude (on Amazon Bedrock) fills in the description, date charged, total, Category and booking reference. Each value shows the line of the email it came from. Anything it isn't sure of is left blank and flagged, never guessed, and nothing is saved until the Conductor checks the form and presses Save.
+- **Or forward it.** Each Trip can have a private Forwarding Address. A confirmation the Conductor forwards there becomes an **Expense Draft** waiting on the Expenses tab: "N drafts to review". A draft opens in the same form with nobody ticked, so the Conductor chooses who's splitting it, and it warns when the booking reference matches something already on the Trip.
 - **Balances that can't drift.** Balances and Repayment Status (Unpaid, Partially paid, Paid, Credit) are calculated from the Shares and Repayments every time, never stored.
 - **Private by design.** A Traveler never sees anyone else's Shares, Repayments or Balance, Expenses they aren't part of, or the Conductor's private notes.
 - **Preview as Traveler.** The Conductor can see the app exactly as any Traveler will before inviting them, read-only.
 - **Invite-only, passwordless sign-in.** The Conductor adds Travelers by email, and Travelers sign in with an emailed code. A device stays signed in for a year.
 - **Installable** on a phone's home screen.
-- **A public demo** that's completely separate from the real app, with made-up data that resets nightly.
+- **A public demo** that's completely separate from the real app, with made-up data that resets nightly. It offers sample confirmations to paste. Forwarding works only in the real app.
 
 ## Architecture
 
@@ -43,13 +45,21 @@ flowchart LR
     CF -->|"/api/*"| APIGW["API Gateway<br/>checks the sign-in token"]
     APIGW --> Lambda["AWS Lambda<br/>(Python API)"]
     Lambda --> DDB["Amazon DynamoDB<br/>(one table)"]
+    Lambda -->|"read a pasted confirmation"| Bedrock["Amazon Bedrock<br/>(Claude)"]
+    Mail["Forwarded email"] -->|"in.travel-tabby.com"| SESIn["Amazon SES<br/>receiving"]
+    SESIn -->|"saves the email"| Inbox["Amazon S3<br/>(inbox, kept 1 day)"]
+    SESIn -->|"then calls"| MailFn["AWS Lambda<br/>(email to draft)"]
+    MailFn --> Inbox
+    MailFn --> Bedrock
+    MailFn -->|"Expense Draft"| DDB
 ```
 
 - **One address for the site and the API.** CloudFront sends `/api/*` to API Gateway and everything else to S3, so the browser never makes cross-origin requests (no CORS) and the app needs no API URL baked in.
 - **Two checks on every request.** API Gateway verifies each request's Cognito sign-in token before any code runs. The API then decides what that person may see, from the identity in the token.
+- **Forwarded email has its own path.** SES receives it, saves it to S3 and calls a separate function, which turns it into an Expense Draft and then deletes the email. Receiving is one stack for the whole account, and it serves prod only.
 - **The demo is a separate copy** with its own user pool, table and subdomain (`demo.travel-tabby.com`), so a visitor can never reach real data.
 
-**Stack:** React 19, Vite and Tailwind (TypeScript) · Python 3.13 on Lambda · DynamoDB · Cognito with SES · API Gateway (HTTP API) · S3 and CloudFront · Route 53 and ACM · AWS CDK (Python) · GitHub Actions · Vitest, pytest and Playwright
+**Stack:** React 19, Vite and Tailwind (TypeScript) · Python 3.13 on Lambda · DynamoDB · Claude (Haiku 4.5) on Amazon Bedrock · Cognito with SES · SES email receiving · API Gateway (HTTP API) · S3 and CloudFront · Route 53 and ACM · AWS CDK (Python) · GitHub Actions · Vitest, pytest and Playwright
 
 ## Design highlights
 
@@ -57,14 +67,18 @@ flowchart LR
 - **Preview uses the real rules.** "Preview as Traveler" runs the same code path as that Traveler's own requests, with every write refused, so what the Conductor previews is what the Traveler gets.
 - **Money in whole cents.** All money logic lives in one pure module (`api/src/travel_tabby_api/money.py`) and works in integer cents, so there's no floating-point rounding. Each Trip has one currency ([ADR 0001](docs/adr/0001-one-currency-per-trip.md)).
 - **One DynamoDB table.** A Trip with everything in it is one query. An email index finds a person's Trips and recognizes someone added to a second Trip ([ADR 0005](docs/adr/0005-travelers-found-by-verified-email-single-table.md)). An Expense stores its Shares inside it, so the two are always saved together.
+- **The AI proposes, the Conductor decides** ([ADR 0006](docs/adr/0006-fill-expenses-from-booking-confirmations.md)). The model gets only the email's text, has no tools, and can't save anything. Plain Python checks every value it returns. A value whose quoted source line isn't really in the email, or that fails a check, comes back blank and flagged rather than repaired. So even an email written to trick the model can do no more than put a wrong value in a form the Conductor reviews. A set of sample confirmations is used to score the real model field by field (`make eval`).
+- **Only the Conductor can forward** ([ADR 0007](docs/adr/0007-forward-booking-emails-as-expense-drafts.md)). An email is accepted only if it was sent to a Trip's current Forwarding Address, its From: is that Trip's Conductor, and it passed DMARC and the spam and virus checks. Anything else is dropped without a reply. A draft holds only the values read from the email, never the email itself, and is deleted after 30 days if nobody reviews it.
+- **A draft can't be saved twice.** Saving adds the Expense and deletes the draft in one DynamoDB transaction, which goes through only if the draft is still there. A double tap, or a second tab, can't record the same charge twice.
 - **No stored AWS keys.** GitHub Actions deploys through OpenID Connect: each run gets short-lived credentials for a role that only trusts runs on `main` of this repository.
-- **Cheap to run.** Everything is pay-per-use, with log retention limits and a budget alert. It costs about $0.50 a month, for the DNS hosted zone.
+- **Cheap to run.** Everything is pay-per-use, with log retention limits and a budget alert. It costs about $0.50 a month for the DNS hosted zone, plus a fraction of a cent for each confirmation Claude reads. Those reads are capped at 30 a day per Trip, with a lower daily cap for the whole demo, and a separate budget emails an alert if Claude ever costs more than $5 a month.
 
 ## Testing
 
 - **API:** the handlers run in-process against DynamoDB Local, with each request carrying already-verified sign-in claims, which is exactly what the code receives in production. The tests cover the money rules and every access rule, for example that a Traveler can't read another Traveler's Balance or an Expense they're not in. Money, access and privacy rules were built test-first.
 - **Infrastructure:** CDK assertion tests check the synthesized templates. For example, the prod table is protected and backed up, API routes need a token, the demo is prod plus only its demo extras, and browsers cache files correctly.
 - **Frontend:** Vitest and Testing Library tests drive the React app through a fake API, the way a person would use it.
+- **The model:** tests use a fake model, so they're free and repeatable. The real one is scored by hand with `make eval` against sample confirmations, never in CI.
 - **Smoke tests:** after every deploy, Playwright signs in to the live demo on a phone-sized screen. The Conductor adds an Expense and a Repayment, and the Traveler checks that their Balance moved by exactly that much.
 
 Every push runs the tests. Every push to `main` also deploys both stages and then runs the smoke tests.
@@ -80,8 +94,8 @@ make synth     # build the frontend and synthesize the CloudFormation templates
 ```
 
 ```
-api/     the API: Lambda handlers, money and access rules (Python)
-infra/   the AWS CDK app: prod and demo stages, Claude budget, GitHub deploy role (Python)
+api/     the API and the email-to-draft function: money, access and extraction rules (Python)
+infra/   the AWS CDK app: prod and demo stages, email receiving, Claude budget, GitHub deploy role (Python)
 web/     the React app (TypeScript, Vite, Tailwind), plus the Playwright smoke tests
 docs/    design decisions (adr/), operations, screenshots
 ```
@@ -98,6 +112,8 @@ Deploying your own copy, sign-in setup, and looking after the demo: see [docs/op
   3. [Python for the API and infrastructure, TypeScript only for the frontend](docs/adr/0003-python-backend-and-infra-typescript-frontend.md)
   4. [Email sign-in codes: Cognito Essentials, sent through our own SES domain](docs/adr/0004-cognito-essentials-and-ses-for-email-codes.md)
   5. [Travelers are found by verified email, in one table with an email index](docs/adr/0005-travelers-found-by-verified-email-single-table.md)
+  6. [Fill Expenses from pasted Booking Confirmations, with Claude on Bedrock](docs/adr/0006-fill-expenses-from-booking-confirmations.md)
+  7. [Forward booking emails to a Trip as Expense Drafts](docs/adr/0007-forward-booking-emails-as-expense-drafts.md)
 
 ## Credits
 

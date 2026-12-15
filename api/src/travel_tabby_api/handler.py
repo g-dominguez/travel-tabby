@@ -16,7 +16,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
-from travel_tabby_api import access, accounts, claude, expense_details, extraction, money, repayment_details, roster, samples, store, trip_details
+from travel_tabby_api import access, accounts, claude, expense_details, extraction, forwarding, money, repayment_details, roster, samples, store, trip_details
 from travel_tabby_api.access import Viewer
 from travel_tabby_api.identity import Caller, caller_from
 from travel_tabby_api.trip_details import BadRequest
@@ -587,6 +587,34 @@ def dashboard(event: Event, viewer: Viewer) -> Response:
     )
 
 
+@on_trip
+@conductor_only
+def get_forwarding(event: Event, viewer: Viewer) -> Response:
+    """The Trip's Forwarding Address (null while forwarding is off)."""
+    return _json(200, _forwarding_view(forwarding.current(viewer.trip.id)))
+
+
+@on_trip
+@conductor_only
+def new_forwarding_address(event: Event, viewer: Viewer) -> Response:
+    """Turn forwarding on, or replace the address with a new one: the old one stops working at once."""
+    return _json(200, _forwarding_view(forwarding.replace(viewer.trip.id)))
+
+
+@on_trip
+@conductor_only
+def turn_off_forwarding(event: Event, viewer: Viewer) -> Response:
+    """Turn forwarding off: the address stops working at once."""
+    forwarding.turn_off(viewer.trip.id)
+    return _json(200, _forwarding_view(None))
+
+
+def _forwarding_view(address: str | None) -> dict:
+    """The address, and whether email sent to it arrives: only prod receives email (ADR 0007).
+    The demo has the same screens, and says so next to the address."""
+    return {"address": address, "receivesEmail": os.environ["STAGE"] == "prod"}
+
+
 def _own_repayments(viewer: Viewer) -> list[store.Repayment]:
     return _newest_first(r for r in store.repayments(viewer.trip.id) if r.traveler_id == viewer.traveler.id)
 
@@ -663,6 +691,9 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/repayments/(?P<repayment_id>[^/]+)", delete_repayment),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/balance", my_balance),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/dashboard", dashboard),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/forwarding", get_forwarding),
+        ("POST", r"/api/trips/(?P<trip_id>[^/]+)/forwarding", new_forwarding_address),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/forwarding", turn_off_forwarding),
     ]
 ]
 

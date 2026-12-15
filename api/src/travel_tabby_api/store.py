@@ -10,6 +10,8 @@ with everything in it:
     TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together
     TRIP#<trip id>   REPAYMENT#<id>      a Repayment: which Traveler, amount, date, method, note
     TRIP#<trip id>   EXTRACTIONS#<day>   how many Booking Confirmations the Trip has had read that day (UTC)
+    TRIP#<trip id>   FORWARDING          the Trip's current Forwarding Address, if forwarding is on
+    ADDRESS#<addr>   ADDRESS             which Trip a current Forwarding Address belongs to: one read from address to Trip
     DEMO             EXTRACTIONS#<day>   on the demo stage only: how many it has had read that day, across every Trip
 
 Each Traveler item with an email is also copied into the ByEmail index (gsi1pk is the
@@ -415,6 +417,60 @@ def _count(key: dict, day: str, limit: int) -> bool:
     return True
 
 
+def forwarding_address(trip_id: str) -> str | None:
+    """The Trip's current Forwarding Address, or None while forwarding is off."""
+    item = _table().get_item(Key={"pk": _trip_pk(trip_id), "sk": "FORWARDING"}, ConsistentRead=True)
+    return item["Item"]["address"] if "Item" in item else None
+
+
+class AddressChanged(Exception):
+    """The Trip's Forwarding Address wasn't the one expected: it changed meanwhile."""
+
+
+def replace_forwarding_address(trip_id: str, old: str | None, new: str | None) -> None:
+    """Retire the Trip's Forwarding Address `old` (None: it had none) and make `new` its
+    address (None: forwarding off), all in one write. The old address leads nowhere from
+    that moment. Raises AddressChanged if `old` isn't the Trip's current address any more
+    (or `new` is somehow already taken), so two changes at once can't leave a stray address."""
+    table = _table().name
+    forwarding_key = {"pk": _trip_pk(trip_id), "sk": "FORWARDING"}
+    current = (
+        {"ConditionExpression": "address = :old", "ExpressionAttributeValues": {":old": old}}
+        if old
+        else {"ConditionExpression": "attribute_not_exists(pk)"}
+    )
+    items: list[dict] = []
+    if new:
+        items.append({"Put": {"TableName": table, "Item": forwarding_key | {"address": new}, **current}})
+        items.append(
+            {
+                "Put": {
+                    "TableName": table,
+                    "Item": {"pk": _address_pk(new), "sk": "ADDRESS", "tripId": trip_id},
+                    "ConditionExpression": "attribute_not_exists(pk)",
+                }
+            }
+        )
+    elif old:
+        items.append({"Delete": {"TableName": table, "Key": forwarding_key, **current}})
+    if old:
+        items.append({"Delete": {"TableName": table, "Key": {"pk": _address_pk(old), "sk": "ADDRESS"}}})
+    if not items:
+        return  # turning off forwarding that's already off
+    try:
+        _client().transact_write_items(TransactItems=items)
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "TransactionCanceledException":
+            raise AddressChanged from None
+        raise
+
+
+def trip_for_address(address: str) -> str | None:
+    """The ID of the Trip whose current Forwarding Address this is, or None."""
+    item = _table().get_item(Key={"pk": _address_pk(address), "sk": "ADDRESS"}, ConsistentRead=True)
+    return item["Item"]["tripId"] if "Item" in item else None
+
+
 def get_trip(trip_id: str) -> Trip | None:
     """A Trip with its Travelers, or None if there's no such Trip."""
     items = _query_all(KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)), ConsistentRead=True)
@@ -505,6 +561,10 @@ def _email_guard(trip_id: str, email: str) -> dict:
 
 def _trip_pk(trip_id: str) -> str:
     return f"TRIP#{trip_id}"
+
+
+def _address_pk(address: str) -> str:
+    return f"ADDRESS#{address.lower()}"
 
 
 def _email_pk(email: str) -> str:

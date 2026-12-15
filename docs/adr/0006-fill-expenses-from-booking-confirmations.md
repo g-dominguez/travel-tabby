@@ -21,7 +21,7 @@ A personal Claude subscription gives no API key and isn't meant to be wired into
 **Considered and not chosen (for now)**
 
 - **Gmail access (OAuth):** the app would hold a token that can read the whole inbox, and Gmail read access is a Google "restricted" scope with a heavy review for production use.
-- **A per-Trip forwarding address** (SES receiving, saved drafts to review): it may come later as its own decision, once pasting has been used on a real Trip. It would add an Expense Draft concept and inbound email infrastructure.
+- **A per-Trip forwarding address** (SES receiving, saved drafts to review): it may come later as its own decision, once pasting has been used on a real Trip. It would add an Expense Draft concept and inbound email infrastructure. Decided in ADR 0007.
 - **A chat box for Travelers over Trip data:** it puts the rule that a Traveler never sees another Traveler's money at risk, for little value.
 
 **Consequences**

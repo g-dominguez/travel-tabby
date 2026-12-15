@@ -34,8 +34,16 @@ A pre-trip booking the Conductor paid for, on behalf of some or all Travelers (f
 _Avoid_: Booking, charge, cost
 
 **Booking Confirmation**:
-The text of a vendor's email about a booking, which the Conductor pastes in so an Expense can be filled in from it. The Conductor reviews it, and nothing is saved until they press Save. A Booking Confirmation is never stored and isn't a receipt.
+The text of a vendor's email about a booking, which the Conductor pastes in or forwards to the Trip's Forwarding Address so an Expense can be filled in from it. No Expense exists until the Conductor reviews it and presses Save. A Booking Confirmation is never kept whole and isn't a receipt: a forwarded one lives on only as an Expense Draft.
 _Avoid_: Receipt, booking email, invoice
+
+**Forwarding Address**:
+A Trip's private email address that the Conductor forwards Booking Confirmations to. Only email from the Conductor is accepted. Replacing it retires the old address at once.
+_Avoid_: Inbox, Trip email
+
+**Expense Draft**:
+A proposed Expense made from a forwarded Booking Confirmation, waiting for the Conductor to review it. Only the Conductor sees it. Save turns it into an Expense; otherwise it is discarded, or removed after 30 days.
+_Avoid_: Pending expense, suggestion
 
 **Category**:
 One of a fixed set of Expense kinds: Lodging, Flights, Trains, Activities, Other.

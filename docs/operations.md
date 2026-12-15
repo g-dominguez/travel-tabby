@@ -26,6 +26,17 @@ The budget finds the model's charges by the model's name on the bill (`CLAUDE_BI
 
 Every function's logs are kept for a month. In a normal month the app costs about $0.50, for the hosted zone. The domain renews once a year.
 
+## Receiving email
+
+Prod receives forwarded booking emails at any address on `in.<domain>` ([ADR 0007](adr/0007-forward-booking-emails-as-expense-drafts.md)). The demo receives none. The `EmailReceiving` stack is one per account, like `ClaudeBudget`, because SES allows only one active receipt rule set per region. It holds:
+
+- an MX record for `in.<domain>` pointing at `inbound-smtp.us-east-1.amazonaws.com` (the domain itself still has no MX record),
+- an SES receipt rule set using classic receipt rules, not Mail Manager (Mail Manager's endpoint for an MX record costs $50 a month). One rule for `in.<domain>` requires TLS, scans for spam and viruses, saves the raw email to a private S3 bucket, then calls a function,
+- a deploy step that makes that rule set the active one, since CloudFormation can't. Deleting the stack switches email receiving off,
+- the bucket, which deletes everything after a day; the function deletes each email as soon as it has handled it.
+
+For now the function is a stub (#74). It logs each email's message ID, recipients, `From:` address and SES's SPF, DKIM, DMARC, spam and virus verdicts, never the subject or body, then deletes the email. `in.<domain>` has no SES identity of its own: the SES docs say receipt rules cover a verified domain's subdomains.
+
 ## Sign-in
 
 Sign-in is invite-only: a one-time code by email ([ADR 0004](adr/0004-cognito-essentials-and-ses-for-email-codes.md)). Two things live outside the repo.

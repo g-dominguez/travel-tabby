@@ -1,7 +1,26 @@
 /** The API's Stop shapes (see api/src/travel_tabby_api/handler.py; ADR 0003 explains the copy). */
 
-/** A place the group stays, with arrival and departure dates like 2027-06-01, within the Trip's dates (ADR 0008). */
-export type Stop = { id: string; name: string; arrivalDate: string; departureDate: string };
+/**
+ * What everyone on the Trip needs to know about a Stop (ADR 0008). Every field is optional,
+ * and the API sends only the ones filled in. Times are plain local times like 15:00.
+ */
+export type GroupDetails = {
+  lodgingName?: string;
+  address?: string;
+  checkIn?: string;
+  checkOut?: string;
+  wifiName?: string;
+  wifiPassword?: string;
+  notes?: string;
+};
 
-/** What the app sends to add or edit a Stop. */
-export type StopRequest = Omit<Stop, "id">;
+/** A place the group stays, with arrival and departure dates like 2027-06-01, within the Trip's dates (ADR 0008). */
+export type Stop = { id: string; name: string; arrivalDate: string; departureDate: string; groupDetails: GroupDetails };
+
+/** What the app sends to add or edit a Stop. Its Group Details are saved separately, on its Stop page. */
+export type StopRequest = Omit<Stop, "id" | "groupDetails">;
+
+/** A link that opens the address in a map: Google Maps' cross-platform search URL, which works in any browser or the app. */
+export function mapLink(address: string): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
+}

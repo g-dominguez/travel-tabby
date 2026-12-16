@@ -471,14 +471,14 @@ def add_stop(event: Event, viewer: Viewer) -> Response:
 @on_trip
 @conductor_only
 def edit_stop(event: Event, viewer: Viewer, stop_id: str) -> Response:
-    """The Conductor changes a Stop, sending all of it again."""
+    """The Conductor changes a Stop's name and dates, sending all of them again. Its Group Details stay."""
     stops = store.stops(viewer.trip.id)
     if not any(s.id == stop_id for s in stops):
         return NOT_FOUND
     others = [s for s in stops if s.id != stop_id]
-    stop = _stop(stop_id, stop_details.stop(_body(event), viewer.trip, others))
+    edited = _stop(stop_id, stop_details.stop(_body(event), viewer.trip, others))
     try:
-        store.replace_stop(viewer.trip.id, stop)
+        stop = store.replace_stop(viewer.trip.id, edited)
     except store.NoSuchStop:
         return NOT_FOUND
     return _json(200, _stop_view(stop))
@@ -496,6 +496,18 @@ def delete_stop(event: Event, viewer: Viewer, stop_id: str) -> Response:
     return _json(200, {"deleted": stop_id})
 
 
+@on_trip
+@conductor_only
+def save_group_details(event: Event, viewer: Viewer, stop_id: str) -> Response:
+    """The Conductor saves a Stop's Group Details, sending all of them again."""
+    details = stop_details.group_details(_body(event))
+    try:
+        stop = store.set_group_details(viewer.trip.id, stop_id, details)
+    except store.NoSuchStop:
+        return NOT_FOUND
+    return _json(200, _stop_view(stop))
+
+
 def _stop(stop_id: str, details: stop_details.Details) -> store.Stop:
     return store.Stop(id=stop_id, name=details.name, arrival_date=details.arrival_date, departure_date=details.departure_date)
 
@@ -508,7 +520,13 @@ def list_stops(event: Event, viewer: Viewer) -> Response:
 
 
 def _stop_view(stop: store.Stop) -> dict:
-    return {"id": stop.id, "name": stop.name, "arrivalDate": stop.arrival_date, "departureDate": stop.departure_date}
+    return {
+        "id": stop.id,
+        "name": stop.name,
+        "arrivalDate": stop.arrival_date,
+        "departureDate": stop.departure_date,
+        "groupDetails": stop.group_details,
+    }
 
 
 def _repayment(repayment_id: str, details: repayment_details.Details) -> store.Repayment:
@@ -779,6 +797,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/stops", add_stop),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)", edit_stop),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)", delete_stop),
+        ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)/group-details", save_group_details),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/balance", my_balance),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/dashboard", dashboard),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/drafts", list_drafts),

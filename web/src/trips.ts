@@ -56,3 +56,11 @@ const LOCAL_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "nume
 export function formatMoment(timestamp: string): string {
   return LOCAL_DATE.format(new Date(timestamp));
 }
+
+const CLOCK = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+
+/** "3:00 PM" for a plain local time like 15:00. No time zone is applied: the time is
+ * wherever the group is that day (ADR 0008), so it's read and formatted in UTC to stay put. */
+export function formatTime(time: string): string {
+  return CLOCK.format(new Date(`1970-01-01T${time}:00Z`));
+}

@@ -86,14 +86,14 @@ test("a Traveler sees their Shares, what they've repaid, their Balance and Repay
   expect(screen.getByText("Partially paid")).toBeInTheDocument();
 });
 
-test("the Balance tab opens first, under the party cats", async () => {
+test("the Balance is on Home, the tab that opens first, under the party cats", async () => {
   fakeApi(PARTLY_PAID);
   render(<App />);
 
   await screen.findByRole("list", { name: "Your Balance" });
   const tabs = screen.getByRole("navigation", { name: "Screens" });
-  expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["Balance", "Expenses", "Itinerary", "Trip"]);
-  expect(within(tabs).getByRole("button", { name: "Balance" })).toHaveAttribute("aria-current", "page");
+  expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["Home", "Itinerary", "Expenses", "Trip"]);
+  expect(within(tabs).getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
   // Decorative: empty alt text, so screen readers skip it.
   const region = screen.getByRole("region", { name: "My Balance" });
   expect(region.querySelector("img")).toHaveAttribute("alt", "");
@@ -102,7 +102,7 @@ test("the Balance tab opens first, under the party cats", async () => {
 
   expect(screen.queryByRole("region", { name: "My Balance" })).not.toBeInTheDocument();
   expect(within(tabs).getByRole("button", { name: "Trip" })).toHaveAttribute("aria-current", "page");
-  expect(within(tabs).getByRole("button", { name: "Balance" })).not.toHaveAttribute("aria-current");
+  expect(within(tabs).getByRole("button", { name: "Home" })).not.toHaveAttribute("aria-current");
 });
 
 test("a Traveler sees their Repayments newest first, and how to pay the Conductor", async () => {

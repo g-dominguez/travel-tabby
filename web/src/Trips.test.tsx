@@ -193,8 +193,9 @@ test("opens on the most recent Trip and shows its details and roster", async () 
 
   await tripOpened("Japan 2028");
   await openTab("Trip");
-  // On the Trip tab, as well as under the name in the header.
-  expect(within(screen.getByRole("main")).getByText("Jun 1 – Jun 15, 2027")).toBeInTheDocument();
+  // On the Trip tab, as well as under the name in the header (and on Home, hidden behind another tab).
+  const shown = within(screen.getByRole("main")).getAllByText("Jun 1 – Jun 15, 2027").filter((el) => !el.closest("[hidden]"));
+  expect(shown).toHaveLength(1);
   expect(screen.getByText("Venmo @olivia")).toBeInTheDocument();
   const roster = screen.getByRole("list", { name: "Travelers" });
   expect(within(roster).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Olivia", "Theo"]);

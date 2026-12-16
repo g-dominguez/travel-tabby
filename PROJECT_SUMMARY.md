@@ -1,12 +1,12 @@
 # Travel Tabby: Project Summary
 
-> Agreed design for v1. Vocabulary lives in [GLOSSARY.md](GLOSSARY.md); significant decisions are recorded in [docs/adr/](docs/adr/).
+> Agreed design for v1, plus the itinerary added in Release A ([ADR 0008](docs/adr/0008-a-simple-travel-app-with-the-conductor-as-planner.md)). Vocabulary lives in [GLOSSARY.md](GLOSSARY.md); significant decisions are recorded in [docs/adr/](docs/adr/).
 
 ## What it is
 
-Travel Tabby is a small web app for tracking pre-trip expenses on a group trip. The **Conductor** books things up front, logs each **Expense** and how it's split into **Shares**, and records **Repayments** as **Travelers** pay them back. Each Traveler signs in and sees their own **Balance**: what they owe, what they've repaid, and what's left.
+Travel Tabby is a simple travel app for a group trip. The **Conductor** plans the Trip as a series of **Stops** and **Plans**, and everyone on the Trip reads it: where the group is staying, the address and Wi-Fi, what's on each day. It grew out of tracking pre-trip expenses, which is still at its core. On the money side, the Conductor books things up front, logs each **Expense** and how it's split into **Shares**, and records **Repayments** as **Travelers** pay them back. Each Traveler signs in and sees their own **Balance**: what they owe, what they've repaid, and what's left.
 
-It replaces two linked Google Sheets: a private one the Conductor maintains and a group-facing one showing each booking and the per-person cost.
+It replaces two linked Google Sheets: a private one the Conductor maintains and a group-facing one showing each booking and the per-person cost. The itinerary is meant to replace the group's use of Wanderlog, which holds the same information but which the group found convoluted and slow to learn. Simplicity is the point.
 
 The app **does not** move money. Repayments happen outside the app (Venmo, Zelle, cash). The Conductor records them.
 
@@ -18,6 +18,8 @@ The app **does not** move money. Repayments happen outside the app (Venmo, Zelle
 ## Scope
 
 v1 covers **pre-trip expenses only** (lodging, flights, trains booked ahead of time). The Conductor fronts every Expense, and every debt is owed to the Conductor. See [ADR 0002](docs/adr/0002-pre-trip-scope-conductor-fronts-everything.md).
+
+Release A adds the **itinerary**: Stops, their Group Details, and Plans, all written by the Conductor. The money rules don't change. See [ADR 0008](docs/adr/0008-a-simple-travel-app-with-the-conductor-as-planner.md).
 
 The app is generic and reusable: each **Trip** is its own named space with its own Travelers, Expenses and Repayments. One Traveler can be on many Trips; each Trip has exactly one Conductor.
 
@@ -31,10 +33,10 @@ The app is generic and reusable: each **Trip** is its own named space with its o
 
 | Role | Can do |
 |---|---|
-| **Conductor** | Create Trips, add Travelers, add/edit/delete Expenses and Repayments, see every Traveler's Balance, preview the app as any Traveler |
-| **Traveler** | See the Trip roster (names only), the Expenses they have a Share in, and their own Balance, Repayments and Repayment Status |
+| **Conductor** | Create Trips, add Travelers, add/edit/delete Expenses and Repayments, add/edit/delete Stops, Group Details and Plans, see every Traveler's Balance, preview the app as any Traveler |
+| **Traveler** | See the Trip roster (names only), every Stop, its Group Details and every Plan, the Expenses they have a Share in, and their own Balance, Repayments and Repayment Status |
 
-A Traveler **never** sees another Traveler's Shares, Repayments or Balance, or an Expense they have no Share in. This is enforced in the API based on the signed-in identity, not just hidden in the UI.
+A Traveler **never** sees another Traveler's Shares, Repayments or Balance, or an Expense they have no Share in. A Plan or Stop linked to an Expense shows its price only to Travelers with a Share in it. This is enforced in the API based on the signed-in identity, not just hidden in the UI.
 
 ## Money rules
 
@@ -55,12 +57,22 @@ A Traveler **never** sees another Traveler's Shares, Repayments or Balance, or a
 - Add Travelers by name and email; deactivate (never remove) a Traveler with money history
 - Add an Expense: description, date charged, total, Category, booking link/reference (visible to included Travelers), private note (Conductor only), and Shares
 - Record a Repayment: Traveler, amount, date, method, note
-- Dashboard: total charged, the Conductor's own Shares, total owed by others, Repayments received, outstanding; plus a row per Traveler with Shares, repaid, Balance and Repayment Status
+- Dashboard: the same overview as a Traveler's Home on top (dates, countdown or Today, Stops), then total charged, the Conductor's own Shares, total owed by others, Repayments received, outstanding; plus a row per Traveler with Shares, repaid, Balance and Repayment Status
 - **Preview as Traveler:** read-only view of exactly what a given Traveler sees, through the same API rules
+
+**Itinerary (Release A)**
+- The Conductor adds **Stops** (name, arrival and departure dates). Stops never overlap and must fall within the Trip's dates. Shortening the Trip so that a Stop falls outside it is refused, with the Stop named.
+- Each Stop has **Group Details**: lodging name, address (a map link), check-in and check-out times, Wi-Fi name and password (copied with a tap), and a free-text Group notes box.
+- The Conductor adds **Plans**: a title and a date, with an optional time (local, no time zone), place and note for the group. **Travel** Plans are drawn between Stops. Within a day, untimed Plans come first, then by time.
+- A Plan's Stop is worked out from its date. On a travel day, non-Travel Plans go under the arriving Stop. Plans on days with no Stop show in date order under a plain heading.
+- An Expense can link to one Stop (its lodging) or one Plan, optionally and one-to-one. Deleting the Stop or Plan keeps the Expense and only removes the link.
+- **Itinerary tab:** Stops in date order with Travel between them. Tapping a Stop opens its page, with its Group Details and Plans.
+- Everyone on the Trip, deactivated Travelers included, sees every Stop and Plan.
 
 **Traveler**
 - Sign in (invite-only)
-- **My Balance:** total Shares, total repaid, Balance, Repayment Status, Repayment history, and the Conductor's "How to pay me" text
+- **Home:** the Trip's dates, a countdown, the Stops, and their Balance card. Once the Trip starts, Home opens with **Today**: the current Stop and today's Plans (by the phone's date).
+- **My Balance** (on Home): total Shares, total repaid, Balance, Repayment Status, Repayment history, and the Conductor's "How to pay me" text
 - **Expenses:** each Expense they have a Share in, with its total and their Share; a by-Category breakdown of their own Shares
 - **Roster:** names of the Trip's Travelers
 - Lands on their most recent Trip; a small Trip switcher appears only when they're on more than one
@@ -73,7 +85,9 @@ Deactivated Travelers can still sign in to see their own Balance and Repayments.
 
 - **Trip**: name, dates, Trip Currency, "How to pay me" text
 - **Traveler**: a person on a Trip (name, email, active/deactivated); one is the Conductor
-- **Expense**: belongs to a Trip; description, date charged, total, Category, booking reference, private note, last updated
+- **Stop**: belongs to a Trip; name, arrival and departure dates, Group Details
+- **Plan**: belongs to a Trip (its Stop comes from its date); title, date, optional time, place and group note, whether it's Travel
+- **Expense**: belongs to a Trip; description, date charged, total, Category, booking reference, private note, last updated, optional link to one Stop or one Plan
 - **Share**: what one Traveler owes for one Expense
 - **Repayment**: money one Traveler sent the Conductor on a Trip; amount, date, method, note, last updated
 
@@ -88,7 +102,7 @@ Deactivated Travelers can still sign in to see their own Balance and Repayments.
 
 Chosen in #32 from three prototypes (kept on the `32-prototype-look-and-feel` branch): the **"Boarding pass"** direction with **"Midnight party"** colours. Playful in its picture and its cat, calm where the money is.
 
-- **Layout:** app-like, with a bottom tab bar instead of one long scroll. A Traveler gets **Balance**, **Expenses** and **Trip** tabs. The Conductor gets **Dashboard**, **Expenses**, **Repayments** and **Trip**, where Trip holds the roster, How to pay, Edit Trip and Preview as Traveler. A preview shows the Traveler's tabs, with the preview banner always visible. A dark header holds the cat logo, the Trip's name and dates, and who's signed in.
+- **Layout:** app-like, with a bottom tab bar instead of one long scroll. A Traveler gets **Home**, **Itinerary**, **Expenses** and **Trip** tabs (the Balance ticket card moves to Home). The Conductor gets **Dashboard**, **Itinerary**, **Expenses**, **Repayments** and **Trip**, where Trip holds the roster, How to pay, Edit Trip and Preview as Traveler. A preview shows the Traveler's tabs, with the preview banner always visible. A dark header holds the cat logo, the Trip's name and dates, and who's signed in.
 - **Balance:** a ticket card. The amount is large on top, then a perforated line, then a stub with Shares, Repaid and Repayment Status.
 - **Expenses:** Category chips filter the list. With "All", the list is grouped by Category, each heading with its subtotal.
 - **Colours:** set once as theme colours in `index.css`, never written into a screen.
@@ -123,13 +137,13 @@ Chosen in #32 from three prototypes (kept on the `32-prototype-look-and-feel` br
 
 ## Portfolio demo
 
-A **separate demo deployment** from the same CDK code, with fake seed data, "Try as Conductor" and "Try as Traveler" buttons, and a nightly reset. It never shares a user pool or data with the real deployment.
+A **separate demo deployment** from the same CDK code, with fake seed data (Expenses and Repayments, and from Release A also Stops and Plans), "Try as Conductor" and "Try as Traveler" buttons, and a nightly reset. It never shares a user pool or data with the real deployment.
 
 ## Testing
 
 1. **Unit tests** on the money logic: even splits, leftover cents, Balance, Repayment Status.
 2. **API tests** proving a Traveler can't read another Traveler's Shares, Repayments or Balance, or an Expense they have no Share in.
-3. **A few Playwright end-to-end tests** on the main paths: the Conductor adds an Expense; a Traveler sees their Balance.
+3. **A few Playwright end-to-end tests** on the main paths: the Conductor adds an Expense; a Traveler sees their Balance; a Traveler sees the itinerary.
 
 ## Estimated cost
 
@@ -140,10 +154,23 @@ A **separate demo deployment** from the same CDK code, with fake seed data, "Try
 
 - Accepting or sending payments in the app
 - Expenses during the trip; anyone other than the Conductor paying a vendor; debts between Travelers
-- Travelers adding or editing anything
+- Travelers adding or editing anything (Release B plans to let Travelers write their own Personal Notes and Checklists, see below)
+- Travelers adding Stops or Plans; Plans with end times, reminders or a "who's going" list; time zone conversion
 - Multiple currencies or exchange-rate tracking
 - Co-Conductors
 - Receipts, email notifications, due dates, a full audit trail
 - Trip states such as archived or closed
 - CSV import (the first Trip's data is entered by hand) (filling one Expense from a pasted Booking Confirmation is in scope: ADR 0006)
-- Offline mode, a native iOS/Android app
+- Offline mode (offline reading of the itinerary is a later ticket), a native iOS/Android app
+
+## Planned next
+
+**Release B: Travelers write their own things.** This is the first time a Traveler writes data, so it gets its own ADR and access tests when it's built. Agreed so far (2026-12-15):
+- A **Personal Note**: one free-text note per Traveler on each Plan, each Stop and the Trip (for example their own flight's booking reference).
+- A **Checklist**: one per Traveler per Trip. The Conductor can add **Group Items** that appear on everyone's list, and each person ticks off their own.
+- Each Personal Note and Checklist item is **Private** or **Shared** with the whole Trip. Nothing in between. Private means hidden from the Conductor too, and left out of "Preview as Traveler". Shared items show the author's name. Only the author edits a shared item, and the Conductor can delete one but not edit it.
+- Deleting a Stop or Plan deletes its Personal Notes, after a warning that says how many.
+- The Conductor has their own Personal Notes and Checklist. Deactivated Travelers can read theirs but not change them, and what they shared stays visible.
+- The Checklist and the Trip-wide Personal Note live on the Trip tab.
+
+**Later:** filling a Stop or Plan from a forwarded booking email (extending Expense Drafts, ADR 0007), and offline reading of the itinerary.

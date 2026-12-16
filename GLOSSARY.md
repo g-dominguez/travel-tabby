@@ -1,13 +1,13 @@
 # Travel Tabby
 
-Tracks what each person on a group trip owes the organizer for pre-trip bookings, and what they've paid back. No money moves through the app.
+A simple app for a group trip: where the group is going and when, and what each person owes the organizer for pre-trip bookings and has paid back. No money moves through the app.
 
 ## Language
 
 ### Trips and people
 
 **Trip**:
-A named, reusable space for one group journey, with its own people, Expenses and Repayments. Each Trip has a single Trip Currency.
+A named, reusable space for one group journey, with its own people, Stops, Plans, Expenses and Repayments. Each Trip has a single Trip Currency.
 
 **Traveler**:
 A person on a Trip, the Conductor included. The same person can be a Traveler on many Trips. A Traveler with any Shares or Repayments is never removed, only deactivated. One with no money history, such as a duplicate added by mistake, can be deleted once deactivated.
@@ -23,6 +23,24 @@ _Avoid_: Joined, invited, active (active means not deactivated)
 The one Traveler who organizes a Trip, fronts every Expense, and receives every Repayment. A Trip has exactly one Conductor.
 _Avoid_: Admin, organizer, cardholder
 
+### Itinerary
+
+**Stop**:
+A place the group stays during a Trip, with arrival and departure dates within the Trip's dates. Stops follow one another and never overlap, though a travel day can end one Stop and begin the next.
+_Avoid_: City, destination, leg
+
+**Group Details**:
+What everyone on the Trip needs to know about a Stop: its lodging, address, check-in and check-out times, Wi-Fi and any notes for the group.
+_Avoid_: Stop info, logistics
+
+**Plan**:
+Something on the itinerary for a given date, with an optional time and place: a dinner, a boat tour, a flight. A Plan belongs to whichever Stop its date falls in, and on a travel day to the Stop being arrived at. Its time is local to wherever the group is that day. It can have an Expense or not.
+_Avoid_: Event, activity (Activities is a Category), itinerary item, reminder
+
+**Travel**:
+A Plan for getting from one Stop to the next, such as a flight or a train.
+_Avoid_: Journey, transfer, leg
+
 ### Money
 
 **Trip Currency**:
@@ -30,7 +48,7 @@ The single currency every amount on a Trip is recorded in. Anything paid in anot
 _Avoid_: Settlement currency, base currency
 
 **Expense**:
-A pre-trip booking the Conductor paid for, on behalf of some or all Travelers (for example lodging, flights or trains). Its date is the day the card was charged.
+A pre-trip booking the Conductor paid for, on behalf of some or all Travelers (for example lodging, flights or trains). Its date is the day the card was charged. It can be for one Stop (its lodging) or one Plan.
 _Avoid_: Booking, charge, cost
 
 **Booking Confirmation**:

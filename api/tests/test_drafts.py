@@ -153,6 +153,25 @@ def test_saving_a_draft_makes_it_an_expense_and_removes_the_draft(api: Api, trip
     assert drafts(api, trip_id).body["drafts"] == []
 
 
+def test_a_draft_can_be_saved_linked_to_a_stop_but_not_to_one_already_linked(api: Api, trip_id: str):
+    stop = {"name": "Harbor", "arrivalDate": "2027-06-01", "departureDate": "2027-06-05"}
+    harbor = api("POST", f"/api/trips/{trip_id}/stops", claims=OWNER, body=stop).body["id"]
+    add_draft(trip_id, "msg-1")
+    add_draft(trip_id, "msg-2", bookingRef=found("HV-99999"))
+
+    linked = save(api, trip_id, "msg-1", stopId=harbor)
+    refused = save(api, trip_id, "msg-2", stopId=harbor)
+
+    assert linked.status == 201, linked.body
+    assert linked.body["stopId"] == harbor
+    assert refused.status == 400
+    assert refused.body == {"error": "Harbor already has an Expense: Harbor View Inn"}
+    assert [d["id"] for d in drafts(api, trip_id).body["drafts"]] == ["msg-2"]
+    # The Stop's guard was set as the draft was saved: deleting the Expense frees it.
+    assert api("DELETE", f"/api/trips/{trip_id}/expenses/{linked.body['id']}", claims=OWNER).status == 200
+    assert save(api, trip_id, "msg-2", stopId=harbor).status == 201
+
+
 def test_saving_a_draft_twice_makes_only_one_expense(api: Api, trip_id: str):
     add_draft(trip_id, "msg-1")
     first = save(api, trip_id, "msg-1")

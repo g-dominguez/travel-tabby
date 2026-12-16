@@ -7,10 +7,10 @@ with everything in it:
     TRIP#<trip id>   TRIP                the Trip: name, dates, currency, how to pay
     TRIP#<trip id>   TRAVELER#<id>       a Traveler on it: name, email (if any yet), Conductor or not, active or not, when first seen
     TRIP#<trip id>   EMAIL#<email>       a guard: this email is taken on this Trip
-    TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together
+    TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together, and any linked Stop or Plan
     TRIP#<trip id>   REPAYMENT#<id>      a Repayment: which Traveler, amount, date, method, note
-    TRIP#<trip id>   STOP#<id>           a Stop on the itinerary: name, arrival and departure dates, Group Details
-    TRIP#<trip id>   PLAN#<id>           a Plan on the itinerary: title, date, and any time, place, note; Travel or not
+    TRIP#<trip id>   STOP#<id>           a Stop on the itinerary: name, arrival and departure dates, Group Details, any linked Expense
+    TRIP#<trip id>   PLAN#<id>           a Plan on the itinerary: title, date, and any time, place, note; Travel or not; any linked Expense
     TRIP#<trip id>   EXTRACTIONS#<day>   how many Booking Confirmations the Trip has had read that day (UTC)
     TRIP#<trip id>   FORWARDING          the Trip's current Forwarding Address, if forwarding is on
     TRIP#<trip id>   DRAFT#<message id>  an Expense Draft from a forwarded email: extracted fields, subject, when it arrived
@@ -20,6 +20,10 @@ with everything in it:
 Each Traveler item with an email is also copied into the ByEmail index (gsi1pk is the
 Traveler's email, gsi1sk the Trip's creation time), which answers
 "which Trips is this signed-in person on, newest first?"
+
+An Expense linked to a Stop or Plan (ADR 0008) records the link on both items: stopId or planId
+on the Expense, expenseId on the Stop or Plan. Every change to a link writes both in one
+transaction, and the Stop or Plan's expenseId is the guard that keeps links one-to-one.
 
 This module knows nothing about who is allowed to do what: that's access.py.
 """
@@ -55,6 +59,10 @@ class NoSuchStop(Exception):
 
 class NoSuchPlan(Exception):
     """The Plan isn't there (any more)."""
+
+
+class LinkChanged(Exception):
+    """An Expense's Stop or Plan was deleted, or linked to another Expense, while it was being saved."""
 
 
 @dataclass(frozen=True)
@@ -240,32 +248,117 @@ class Expense:
     private_note: str
     last_updated: str
     shares: list[Share]
+    stop_id: str = ""
+    """The Stop this Expense is linked to, or "" if none."""
+    plan_id: str = ""
+    """The Plan this Expense is linked to, or "" if none."""
 
 
 def add_expense(trip_id: str, expense: Expense) -> None:
-    """Save a new Expense and its Shares, in one item."""
-    _table().put_item(Item=_expense_item(trip_id, expense), ConditionExpression="attribute_not_exists(pk)")
+    """Save a new Expense and its Shares, in one item, and link its Stop or Plan (if any)
+    to it in the same transaction. Raises LinkChanged, saving nothing, if that Stop or
+    Plan is gone or already linked to another Expense."""
+    _transact_linked(
+        [{"Put": {"TableName": _table().name, "Item": _expense_item(trip_id, expense), "ConditionExpression": "attribute_not_exists(pk)"}}],
+        _link(trip_id, expense),
+    )
 
 
-def replace_expense(trip_id: str, expense: Expense) -> None:
-    """Save an edited Expense over the old one, Shares and all. Raises
-    NoSuchExpense if it was deleted meanwhile, rather than bringing it back."""
+def _link_key(trip_id: str, expense: Expense) -> dict | None:
+    """The key of the Stop or Plan item an Expense is linked to, if any."""
+    if expense.stop_id:
+        return {"pk": _trip_pk(trip_id), "sk": f"STOP#{expense.stop_id}"}
+    if expense.plan_id:
+        return {"pk": _trip_pk(trip_id), "sk": f"PLAN#{expense.plan_id}"}
+    return None
+
+
+def _link(trip_id: str, expense: Expense) -> list[dict]:
+    """Mark the Expense's Stop or Plan as linked to it. The Stop or Plan item is the guard that
+    keeps links one-to-one: this fails if it's gone, or already linked to another Expense."""
+    key = _link_key(trip_id, expense)
+    if key is None:
+        return []
+    return [
+        {
+            "Update": {
+                "TableName": _table().name,
+                "Key": key,
+                "UpdateExpression": "SET expenseId = :expense",
+                "ConditionExpression": "attribute_exists(pk) AND (attribute_not_exists(expenseId) OR expenseId = :expense)",
+                "ExpressionAttributeValues": {":expense": expense.id},
+            }
+        }
+    ]
+
+
+def _transact_linked(items: list[dict], link_items: list[dict]) -> None:
+    """Write items together with link changes, all or nothing. A failed link condition raises
+    LinkChanged; any other failed condition is left to the caller as TransactionCanceledException."""
+    if not link_items:
+        _client().transact_write_items(TransactItems=items)
+        return
     try:
-        _table().put_item(Item=_expense_item(trip_id, expense), ConditionExpression="attribute_exists(pk)")
+        _client().transact_write_items(TransactItems=items + link_items)
     except ClientError as error:
-        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+        reasons = error.response.get("CancellationReasons", [])
+        if any(r.get("Code") == "ConditionalCheckFailed" for r in reasons[len(items):]):
+            raise LinkChanged from None
+        raise
+
+
+def replace_expense(trip_id: str, expense: Expense, was: Expense) -> None:
+    """Save an edited Expense over the old one (`was`), Shares and all. If its link changed,
+    the old Stop or Plan is freed and the new one linked in the same transaction. Raises
+    NoSuchExpense if it was deleted meanwhile, rather than bringing it back, and LinkChanged
+    if its new Stop or Plan is gone or linked to another Expense."""
+    links = [] if _link_key(trip_id, expense) == _link_key(trip_id, was) else _unlink(trip_id, was) + _link(trip_id, expense)
+    put = {"Put": {"TableName": _table().name, "Item": _expense_item(trip_id, expense), "ConditionExpression": "attribute_exists(pk)"}}
+    try:
+        _transact_linked([put], links)
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "TransactionCanceledException":
             raise NoSuchExpense from None
         raise
 
 
+def _unlink(trip_id: str, expense: Expense) -> list[dict]:
+    """Free the Expense's Stop or Plan. The condition also stops DynamoDB re-creating, as a bare
+    key, a Stop or Plan deleted meanwhile; the transaction then fails as LinkChanged."""
+    key = _link_key(trip_id, expense)
+    if key is None:
+        return []
+    return [
+        {
+            "Update": {
+                "TableName": _table().name,
+                "Key": key,
+                "UpdateExpression": "REMOVE expenseId",
+                "ConditionExpression": "expenseId = :expense",
+                "ExpressionAttributeValues": {":expense": expense.id},
+            }
+        }
+    ]
+
+
 def delete_expense(trip_id: str, expense_id: str) -> None:
-    """Delete an Expense. Its Shares are inside it, so they go too. Raises NoSuchExpense if it isn't there."""
+    """Delete an Expense. Its Shares are inside it, so they go too. Its Stop or Plan stays,
+    freed in the same transaction (ADR 0008). Raises NoSuchExpense if it isn't there, and
+    LinkChanged if its link changed meanwhile."""
+    expense = get_expense(trip_id, expense_id)
+    if expense is None:
+        raise NoSuchExpense
+    delete = {
+        "Delete": {
+            "TableName": _table().name,
+            "Key": {"pk": _trip_pk(trip_id), "sk": f"EXPENSE#{expense_id}"},
+            "ConditionExpression": "attribute_exists(pk)",
+        }
+    }
     try:
-        _table().delete_item(
-            Key={"pk": _trip_pk(trip_id), "sk": f"EXPENSE#{expense_id}"}, ConditionExpression="attribute_exists(pk)"
-        )
+        _transact_linked([delete], _unlink(trip_id, expense))
     except ClientError as error:
-        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+        if error.response["Error"]["Code"] == "TransactionCanceledException":
             raise NoSuchExpense from None
         raise
 
@@ -287,6 +380,8 @@ def _expense_item(trip_id: str, expense: Expense) -> dict:
         "privateNote": expense.private_note,
         "lastUpdated": expense.last_updated,
         "shares": [{"traveler": s.traveler_id, "amount": s.amount} for s in expense.shares],
+        "stopId": expense.stop_id,
+        "planId": expense.plan_id,
     }
 
 
@@ -311,6 +406,9 @@ def _expense_from(item: dict) -> Expense:
         private_note=item["privateNote"],
         last_updated=item["lastUpdated"],
         shares=[Share(s["traveler"], int(s["amount"])) for s in item["shares"]],
+        # Expenses saved before links existed have neither field.
+        stop_id=item.get("stopId", ""),
+        plan_id=item.get("planId", ""),
     )
 
 
@@ -426,13 +524,10 @@ def replace_stop(trip_id: str, stop: Stop) -> Stop:
 
 
 def delete_stop(trip_id: str, stop_id: str) -> None:
-    """Delete a Stop. Raises NoSuchStop if it isn't there."""
-    try:
-        _table().delete_item(Key={"pk": _trip_pk(trip_id), "sk": f"STOP#{stop_id}"}, ConditionExpression="attribute_exists(pk)")
-    except ClientError as error:
-        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            raise NoSuchStop from None
-        raise
+    """Delete a Stop. A linked Expense stays, and only loses its link (ADR 0008).
+    Raises NoSuchStop if it isn't there, and LinkChanged if its link changed meanwhile."""
+    if not _delete_linked(trip_id, f"STOP#{stop_id}", "stopId"):
+        raise NoSuchStop
 
 
 def set_group_details(trip_id: str, stop_id: str, details: dict[str, str]) -> Stop:
@@ -581,11 +676,12 @@ class NoSuchDraft(Exception):
 
 def save_expense_draft(trip_id: str, draft_id: str, expense: Expense) -> None:
     """Turn a draft into this Expense: the Expense is added and the draft deleted in one
-    transaction, so both happen or neither does. Raises NoSuchDraft, adding nothing, if the
-    draft was already saved or discarded, or has expired."""
+    transaction, so both happen or neither does, along with linking its Stop or Plan (if any).
+    Raises NoSuchDraft, adding nothing, if the draft was already saved or discarded, or has
+    expired, and LinkChanged if the Stop or Plan is gone or linked to another Expense."""
     try:
-        _client().transact_write_items(
-            TransactItems=[
+        _transact_linked(
+            [
                 {
                     "Put": {
                         "TableName": _table().name,
@@ -594,7 +690,8 @@ def save_expense_draft(trip_id: str, draft_id: str, expense: Expense) -> None:
                     }
                 },
                 {"Delete": {"TableName": _table().name, "Key": _draft_key(trip_id, draft_id), **_live_draft()}},
-            ]
+            ],
+            _link(trip_id, expense),
         )
     except ClientError as error:
         if error.response["Error"]["Code"] == "TransactionCanceledException":
@@ -806,9 +903,18 @@ def add_plan(trip_id: str, plan: Plan) -> None:
 
 
 def replace_plan(trip_id: str, plan: Plan) -> None:
-    """Save an edited Plan over the old one. Raises NoSuchPlan if it isn't there, rather than bringing it back."""
+    """Save an edited Plan's fields over the old ones, keeping its link to an Expense.
+    Raises NoSuchPlan if it isn't there, rather than bringing it back."""
+    fields = {k: v for k, v in _plan_item(trip_id, plan).items() if k not in ("pk", "sk")}
     try:
-        _table().put_item(Item=_plan_item(trip_id, plan), ConditionExpression="attribute_exists(pk)")
+        _table().update_item(
+            Key={"pk": _trip_pk(trip_id), "sk": f"PLAN#{plan.id}"},
+            # Every field goes by a placeholder: "date" and "time" are DynamoDB reserved words.
+            UpdateExpression="SET " + ", ".join(f"#{k} = :{k}" for k in fields),
+            ExpressionAttributeNames={f"#{k}": k for k in fields},
+            ExpressionAttributeValues={f":{k}": v for k, v in fields.items()},
+            ConditionExpression="attribute_exists(pk)",
+        )
     except ClientError as error:
         if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
             raise NoSuchPlan from None
@@ -816,13 +922,49 @@ def replace_plan(trip_id: str, plan: Plan) -> None:
 
 
 def delete_plan(trip_id: str, plan_id: str) -> None:
-    """Delete a Plan. Raises NoSuchPlan if it isn't there."""
+    """Delete a Plan. A linked Expense stays, and only loses its link (ADR 0008).
+    Raises NoSuchPlan if it isn't there, and LinkChanged if its link changed meanwhile."""
+    if not _delete_linked(trip_id, f"PLAN#{plan_id}", "planId"):
+        raise NoSuchPlan
+
+
+def _delete_linked(trip_id: str, sk: str, link_field: str) -> bool:
+    """Delete a Stop or Plan item and, in the same transaction, remove the link to it from
+    its Expense, if it has one. False if the item isn't there."""
+    key = {"pk": _trip_pk(trip_id), "sk": sk}
+    item = _table().get_item(Key=key, ConsistentRead=True).get("Item")
+    if item is None:
+        return False
+    # The Stop or Plan must still be linked to the same Expense (or none) when it's deleted.
+    expense_id = item.get("expenseId")
+    delete = {
+        "Delete": {
+            "TableName": _table().name,
+            "Key": key,
+            "ConditionExpression": "expenseId = :expense" if expense_id else "attribute_exists(pk) AND attribute_not_exists(expenseId)",
+            **({"ExpressionAttributeValues": {":expense": expense_id}} if expense_id else {}),
+        }
+    }
+    unlink = []
+    if expense_id:
+        unlink = [
+            {
+                "Update": {
+                    "TableName": _table().name,
+                    "Key": {"pk": _trip_pk(trip_id), "sk": f"EXPENSE#{expense_id}"},
+                    "UpdateExpression": f"SET {link_field} = :none",
+                    "ConditionExpression": f"{link_field} = :linked",
+                    "ExpressionAttributeValues": {":none": "", ":linked": sk.split("#", 1)[1]},
+                }
+            }
+        ]
     try:
-        _table().delete_item(Key={"pk": _trip_pk(trip_id), "sk": f"PLAN#{plan_id}"}, ConditionExpression="attribute_exists(pk)")
+        _client().transact_write_items(TransactItems=[delete, *unlink])
     except ClientError as error:
-        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
-            raise NoSuchPlan from None
+        if error.response["Error"]["Code"] == "TransactionCanceledException":
+            raise LinkChanged from None
         raise
+    return True
 
 
 def plans(trip_id: str) -> list[Plan]:

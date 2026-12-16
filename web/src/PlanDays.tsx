@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { formatAmount, type LinkedPrice } from "./expenses";
 import type { Day, Plan } from "./plans";
 import { mapLink } from "./stops";
 import { formatDay, formatTime } from "./trips";
@@ -57,7 +58,19 @@ function PlanRow({ plan, controls }: { plan: Plan; controls?: (plan: Plan) => Re
         </a>
       )}
       {plan.note && <p className="whitespace-pre-wrap text-muted">{plan.note}</p>}
+      {plan.expense && <Price price={plan.expense} />}
       {controls && <div className="mt-1 flex justify-end gap-2">{controls(plan)}</div>}
     </div>
+  );
+}
+
+/** A linked Expense's total and the viewer's own Share. The API sends a price only to the Conductor
+ * and to Travelers with a Share in it, and leaves out myShare for a Conductor with no Share. */
+export function Price({ price }: { price: LinkedPrice }) {
+  return (
+    <p className="tabular-nums text-muted">
+      Total {formatAmount(price.total)}
+      {price.myShare !== undefined && ` · Your Share ${formatAmount(price.myShare)}`}
+    </p>
   );
 }

@@ -6,8 +6,9 @@ import { openTab } from "./testing";
 const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
 
 type GroupDetails = Partial<Record<"lodgingName" | "address" | "checkIn" | "checkOut" | "wifiName" | "wifiPassword" | "notes", string>>;
-type Stop = { id: string; name: string; arrivalDate: string; departureDate: string; groupDetails: GroupDetails };
-type Plan = { id: string; title: string; date: string; time?: string; place?: string; note?: string; travel: boolean };
+type LinkedPrice = { id: string; description: string; total: number; myShare?: number };
+type Stop = { id: string; name: string; arrivalDate: string; departureDate: string; groupDetails: GroupDetails; expense?: LinkedPrice };
+type Plan = { id: string; title: string; date: string; time?: string; place?: string; note?: string; travel: boolean; expense?: LinkedPrice };
 
 const TRIP = {
   id: "europe",
@@ -448,4 +449,30 @@ test("a Stop page lists its Plans by day, with Travel on a shared travel day at 
   const sintra = await openStop("Sintra");
   expect(sintra).toHaveTextContent(/Sat, Jun 5\s*8:00 PM\s*Dinner in Sintra/);
   expect(sintra).not.toHaveTextContent("Train to Sintra");
+});
+
+test("a linked Expense's total and the viewer's own Share show on its Stop page and its Plan", async () => {
+  const lisbon = { ...LISBON, expense: { id: "apartment", description: "Lisbon apartment", total: 900_00, myShare: 300_00 } };
+  const tour = { ...BOAT_TOUR, expense: { id: "tour", description: "Boat tour", total: 120_00, myShare: 60_00 } };
+  fakeApi({ isConductor: false, stops: [lisbon, PORTO], plans: [tour] });
+  render(<App />);
+  await openTab("Itinerary");
+
+  expect(await stopCard("Lisbon")).toHaveTextContent(/Boat tour.*Total 120\.00 · Your Share 60\.00/);
+  const page = await openStop("Lisbon");
+  expect(within(page).getByRole("region", { name: "Cost" })).toHaveTextContent(/Lisbon apartment\s*Total 900\.00 · Your Share 300\.00/);
+  expect(within(page).getByRole("region", { name: "Plans" })).toHaveTextContent("Total 120.00 · Your Share 60.00");
+});
+
+test("with no Share in it, a Stop or Plan shows no price: the API sends none, and the Conductor with no Share sees just the total", async () => {
+  const tour = { ...BOAT_TOUR, expense: { id: "tour", description: "Boat tour", total: 120_00 } };
+  fakeApi({ stops: [LISBON, PORTO], plans: [tour] });
+  render(<App />);
+  await openTab("Itinerary");
+
+  const lisbon = await stopCard("Lisbon");
+  expect(lisbon).toHaveTextContent("Total 120.00");
+  expect(lisbon).not.toHaveTextContent("Your Share");
+  const page = await openStop("Lisbon");
+  expect(within(page).queryByRole("region", { name: "Cost" })).not.toBeInTheDocument();
 });

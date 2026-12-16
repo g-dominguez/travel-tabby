@@ -11,7 +11,7 @@ from typing import Any
 
 from travel_tabby_api import money
 from travel_tabby_api.roster import roster_order
-from travel_tabby_api.store import Traveler
+from travel_tabby_api.store import Expense, Plan, Stop, Traveler
 from travel_tabby_api.trip_details import BadRequest, checked_date, expect_fields, required
 
 CATEGORIES = ("Lodging", "Flights", "Trains", "Activities", "Other")
@@ -30,9 +30,13 @@ class Details:
     private_note: str
     shares: list[money.Share]
     """Traveler IDs and amounts that add up exactly to the total."""
+    stop_id: str = ""
+    """The Stop this Expense is for (its lodging), or "" if none."""
+    plan_id: str = ""
+    """The Plan this Expense is for (a boat tour), or "" if none."""
 
 
-FIELDS = {"description", "dateCharged", "total", "category", "bookingRef", "privateNote", "evenAmong", "shares"}
+FIELDS = {"description", "dateCharged", "total", "category", "bookingRef", "privateNote", "evenAmong", "shares", "stopId", "planId"}
 
 
 def expense(body: Any, travelers: list[Traveler], had_shares: frozenset[str] = frozenset()) -> Details:
@@ -42,6 +46,8 @@ def expense(body: Any, travelers: list[Traveler], had_shares: frozenset[str] = f
     Expense. One of them who has since been deactivated may keep it.
     """
     expect_fields(body, FIELDS)
+    if body.get("stopId") and body.get("planId"):
+        raise BadRequest("link to a Stop or a Plan, not both")
     total = _total(body)
     category = required(body, "category")
     if category not in CATEGORIES:
@@ -54,7 +60,37 @@ def expense(body: Any, travelers: list[Traveler], had_shares: frozenset[str] = f
         booking_ref=_text(body.get("bookingRef", ""), "bookingRef", BOOKING_REF_MAX),
         private_note=_text(body.get("privateNote", ""), "privateNote", PRIVATE_NOTE_MAX),
         shares=_shares(body, total, travelers, had_shares),
+        stop_id=_link_id(body, "stopId"),
+        plan_id=_link_id(body, "planId"),
     )
+
+
+def check_link(details: Details, expense_id: str, stops: list[Stop], plans: list[Plan], expenses: list[Expense]) -> None:
+    """Refuse a link to a Stop or Plan that isn't on the Trip, or that another Expense
+    already links to: the link is one-to-one (ADR 0008). The store refuses a second
+    link too, as a backstop; this check is here to name what's in the way."""
+    if details.stop_id:
+        stop = next((s for s in stops if s.id == details.stop_id), None)
+        if stop is None:
+            raise BadRequest("There's no such Stop on this Trip")
+        _not_taken(stop.name, [e for e in expenses if e.stop_id == stop.id and e.id != expense_id])
+    if details.plan_id:
+        plan = next((p for p in plans if p.id == details.plan_id), None)
+        if plan is None:
+            raise BadRequest("There's no such Plan on this Trip")
+        _not_taken(plan.title, [e for e in expenses if e.plan_id == plan.id and e.id != expense_id])
+
+
+def _not_taken(name: str, others: list[Expense]) -> None:
+    if others:
+        raise BadRequest(f"{name} already has an Expense: {others[0].description}")
+
+
+def _link_id(body: dict, field: str) -> str:
+    value = body.get(field, "")
+    if not isinstance(value, str):
+        raise BadRequest(f"{field} must be text")
+    return value
 
 
 def split(body: Any, travelers: list[Traveler], had_shares: frozenset[str] = frozenset()) -> list[money.Share]:

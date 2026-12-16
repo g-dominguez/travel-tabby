@@ -3,50 +3,70 @@ import { apiDelete, apiGet, apiSend, Refused, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { formatAmount, parseAmount } from "./expenses";
 import type { ConductorRepayment, RepaymentRequest } from "./repayments";
-import { EmptyCat } from "./Cat";
+import { ChipGroups } from "./ChipGroups";
+import { BalanceAmount, type DashboardData, StatusBadge } from "./Dashboard";
 import { formatDate, formatMoment, type RosterTraveler, type Trip } from "./trips";
-import { card, fieldLabel, hint, input, Loading, primaryButton, Problem, smallButton, textButton } from "./ui";
+import { card, fieldLabel, hint, input, label as smallCaps, Loading, primaryButton, Problem, smallButton, textButton } from "./ui";
 
 type State =
   | { kind: "loading" }
   | { kind: "error" }
-  /** editing: "new" while recording a Repayment, or the ID of the one being edited. */
-  | { kind: "ok"; repayments: ConductorRepayment[]; editing: string | null };
+  /** editing: "new" while recording a Repayment, or the ID of the one being edited.
+   * balances: each Traveler's row from the Dashboard, for the summary card. */
+  | { kind: "ok"; repayments: ConductorRepayment[]; balances: DashboardData["travelers"]; editing: string | null };
 
 /**
- * The Conductor's Repayments tab: every one recorded on the Trip, with who it was from. Recording
- * or editing one shows its form in place of the list.
+ * The Conductor's Repayments tab: every one recorded on the Trip, behind Traveler chips. With All
+ * they're grouped by who they were from; a Traveler's chip shows their figures, as on the Dashboard,
+ * then their Repayments. Recording or editing one shows its form in place of the list.
  */
 export function Repayments({
   auth,
   trip,
   onSignedOut,
   onChanged,
+  travelerShown,
+  onShowTraveler,
 }: {
   auth: Auth;
   trip: Trip;
   onSignedOut: () => void;
   /** After a Repayment is recorded, edited or deleted: the Dashboard's figures have changed. */
   onChanged: () => void;
+  /** The ID of the Traveler whose chip is on, or null for All. Kept outside, so the Dashboard can choose it. */
+  travelerShown: string | null;
+  onShowTraveler: (travelerId: string | null) => void;
 }) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const headingId = useId();
   const [problem, setProblem] = useState<string | null>(null);
   const path = `/api/trips/${trip.id}/repayments`;
 
+  const dashboardPath = `/api/trips/${trip.id}/dashboard`;
+
   useEffect(() => {
-    apiGet<{ repayments: ConductorRepayment[] }>(auth, path)
-      .then(({ repayments }) => setState({ kind: "ok", repayments, editing: null }))
+    Promise.all([
+      apiGet<{ repayments: ConductorRepayment[] }>(auth, path),
+      apiGet<DashboardData>(auth, dashboardPath),
+    ])
+      .then(([{ repayments }, { travelers }]) => setState({ kind: "ok", repayments, balances: travelers, editing: null }))
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
-  }, [auth, path, onSignedOut]);
+  }, [auth, path, dashboardPath, onSignedOut]);
 
   if (state.kind === "loading") return <Loading>Loading Repayments…</Loading>;
   if (state.kind === "error") return <Problem>Couldn't load the Repayments.</Problem>;
 
-  const { repayments, editing } = state;
+  const { repayments, balances, editing } = state;
   const show = (next: ConductorRepayment[]) => {
-    setState({ kind: "ok", repayments: newestFirst(next), editing: null });
+    const sorted = newestFirst(next);
+    setState({ kind: "ok", repayments: sorted, balances, editing: null });
     onChanged();
+    // The summary card's figures have changed too. Until they're back, the old ones show.
+    apiGet<DashboardData>(auth, dashboardPath)
+      .then(({ travelers }) => setState((now) => (now.kind === "ok" ? { ...now, balances: travelers } : now)))
+      .catch((error) => {
+        if (error instanceof SignedOut) onSignedOut();
+      });
   };
   const editingRepayment = repayments.find((r) => r.id === editing);
   // The Conductor has no Balance, so never repays themselves. A deactivated Traveler gets no new
@@ -54,6 +74,11 @@ export function Repayments({
   const payers = (trip.travelers ?? []).filter(
     (t) => !t.isConductor && (t.active || t.id === editingRepayment?.travelerId),
   );
+  // A chip per Traveler, in roster order. Never the Conductor; a deactivated Traveler only if they have Repayments.
+  const chips = (trip.travelers ?? []).filter(
+    (t) => !t.isConductor && (t.active || repayments.some((r) => r.travelerId === t.id)),
+  );
+  const nameOf = (id: string) => chips.find((t) => t.id === id)?.name ?? "";
 
   async function save(request: RepaymentRequest) {
     if (editingRepayment) {
@@ -99,21 +124,62 @@ export function Repayments({
             Record a Repayment
           </button>
           {problem && <Problem>{problem}</Problem>}
-          {repayments.length === 0 ? (
-            <EmptyCat>No Repayments yet.</EmptyCat>
-          ) : (
-            <ul aria-label="Repayments" className="mt-4 space-y-2">
-              {repayments.map((repayment) => (
+          <div className="mt-4">
+            <ChipGroups
+              chipsName="Traveler"
+              keys={chips.map((t) => t.id)}
+              keyOf={(repayment) => repayment.travelerId}
+              nameOf={nameOf}
+              items={repayments}
+              noun={["Repayment", "Repayments"]}
+              subtotal={(_, theirs) => theirs.reduce((sum, r) => sum + r.amount, 0)}
+              totalName="Total"
+              nothingYet="No Repayments yet."
+              nothingIn={() => "No Repayments yet."}
+              summary={(travelerId) => (
+                <TravelerSummary name={nameOf(travelerId)} row={balances.find((b) => b.travelerId === travelerId)} />
+              )}
+              renderItem={(repayment) => (
                 <RepaymentRow
                   key={repayment.id}
                   repayment={repayment}
                   onEdit={() => setState({ ...state, editing: repayment.id })}
                   onDelete={() => remove(repayment)}
                 />
-              ))}
-            </ul>
-          )}
+              )}
+              selected={travelerShown}
+              onSelect={onShowTraveler}
+            />
+          </div>
         </>
+      )}
+    </section>
+  );
+}
+
+/** A Traveler's figures, the same as their Dashboard row. */
+function TravelerSummary({ name, row }: { name: string; row?: DashboardData["travelers"][number] }) {
+  return (
+    <section aria-label={`${name}'s Balance`} className={`mt-4 ${card} text-sm`}>
+      <div className="flex items-start justify-between gap-3">
+        <h3 className="text-lg font-bold">{name}</h3>
+        {row && <StatusBadge status={row.status} />}
+      </div>
+      {row && (
+        <dl className="mt-3 grid grid-cols-3 gap-2">
+          {(
+            [
+              ["Shares", formatAmount(row.shares)],
+              ["Repaid", formatAmount(row.repaid)],
+              ["Balance", <BalanceAmount balance={row.balance} />],
+            ] as const
+          ).map(([term, value]) => (
+            <div key={term}>
+              <dt className={smallCaps}>{term}</dt>
+              <dd className="mt-1 font-mono font-bold tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
       )}
     </section>
   );

@@ -80,6 +80,9 @@ function TripContent({
   /** Counts changes to Expenses and Repayments: the Dashboard loads again after each. */
   const [moneyChanges, setMoneyChanges] = useState(0);
   const moneyChanged = useCallback(() => setMoneyChanges((n) => n + 1), []);
+  /** The Conductor's open tab, and the Traveler chip on their Repayments tab (null for All): kept here so a Dashboard row can open both. */
+  const [tab, setTab] = useState("Dashboard");
+  const [repaymentsOf, setRepaymentsOf] = useState<string | null>(null);
 
   useEffect(() => {
     setState({ kind: "loading" });
@@ -111,11 +114,24 @@ function TripContent({
   return (
     <Content>
       <Tabs
+        current={tab}
+        onSelect={setTab}
         tabs={[
           {
             name: "Dashboard",
             // A new Dashboard after each money change, so it never shows stale figures.
-            content: <Dashboard key={moneyChanges} auth={auth} trip={trip} onSignedOut={onSignedOut} />,
+            content: (
+              <Dashboard
+                key={moneyChanges}
+                auth={auth}
+                trip={trip}
+                onSignedOut={onSignedOut}
+                onOpenTraveler={(travelerId) => {
+                  setRepaymentsOf(travelerId);
+                  setTab("Repayments");
+                }}
+              />
+            ),
           },
           {
             name: "Expenses",
@@ -123,7 +139,16 @@ function TripContent({
           },
           {
             name: "Repayments",
-            content: <Repayments auth={auth} trip={trip} onSignedOut={onSignedOut} onChanged={moneyChanged} />,
+            content: (
+              <Repayments
+                auth={auth}
+                trip={trip}
+                onSignedOut={onSignedOut}
+                onChanged={moneyChanged}
+                travelerShown={repaymentsOf}
+                onShowTraveler={setRepaymentsOf}
+              />
+            ),
           },
           {
             name: "Trip",

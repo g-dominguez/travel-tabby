@@ -35,10 +35,21 @@ export type DashboardData = {
 
 /**
  * The Conductor's Dashboard tab: the Trip's totals as a ticket, with what's still owed on top,
- * then a row per Traveler. Read-only. Loaded afresh each time it's mounted: TripView remounts it
+ * then a row per Traveler. Read-only: tapping a row opens that Traveler's Repayments. Loaded afresh each time it's mounted: TripView remounts it
  * after an Expense or a Repayment changes.
  */
-export function Dashboard({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; onSignedOut: () => void }) {
+export function Dashboard({
+  auth,
+  trip,
+  onSignedOut,
+  onOpenTraveler,
+}: {
+  auth: Auth;
+  trip: Trip;
+  onSignedOut: () => void;
+  /** A Traveler's row was tapped: show their Repayments. */
+  onOpenTraveler: (travelerId: string) => void;
+}) {
   const [state, setState] = useState<{ kind: "loading" } | { kind: "error" } | { kind: "ok"; data: DashboardData }>({
     kind: "loading",
   });
@@ -60,7 +71,7 @@ export function Dashboard({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip;
       {state.kind === "ok" && (
         <>
           <TotalsTicket totals={state.data.totals} currency={trip.currency} />
-          <TravelerBalances travelers={state.data.travelers} />
+          <TravelerBalances travelers={state.data.travelers} onOpen={onOpenTraveler} />
         </>
       )}
     </section>
@@ -84,11 +95,42 @@ function TotalsTicket({ totals, currency }: { totals: DashboardData["totals"]; c
   );
 }
 
+/** A Balance. A Credit is shown as a positive amount the Conductor owes back, never as a negative debt. */
+export function BalanceAmount({ balance }: { balance: number }) {
+  if (balance >= 0) return <>{formatAmount(balance)}</>;
+  return (
+    <>
+      {formatAmount(-balance)}
+      <span className="block font-sans font-normal text-muted"> Credit</span>
+    </>
+  );
+}
+
+/** A Repayment Status as a small pill, or a dash before there is one. */
+export function StatusBadge({ status }: { status: RepaymentStatus | null }) {
+  if (!status) return <>—</>;
+  return (
+    <span
+      className={`inline-block rounded-full px-1 py-0.5 text-[10px] font-bold leading-tight ${
+        NEEDS_PAYING.includes(status) ? "bg-accent-text text-white" : "bg-bg text-brand"
+      }`}
+    >
+      {status}
+    </span>
+  );
+}
+
 /** Repayment Statuses that still need something from the Traveler stand out in pink. */
 const NEEDS_PAYING: (RepaymentStatus | null)[] = ["Unpaid", "Partially paid"];
 
 /** A row per Traveler: a table, so the amounts line up in columns. */
-function TravelerBalances({ travelers }: { travelers: DashboardData["travelers"] }) {
+function TravelerBalances({
+  travelers,
+  onOpen,
+}: {
+  travelers: DashboardData["travelers"];
+  onOpen: (travelerId: string) => void;
+}) {
   const figure = "py-3 pl-1 text-right font-mono text-[11px] tabular-nums";
   return (
     <div className="mt-4 rounded-3xl bg-white px-2.5 pb-4 pt-3">
@@ -111,38 +153,23 @@ function TravelerBalances({ travelers }: { travelers: DashboardData["travelers"]
             </thead>
             <tbody className="divide-y divide-line border-t border-line">
               {travelers.map((row) => (
-                <tr key={row.travelerId} className="align-top">
+                // The whole row can be tapped; the name is a button so a keyboard can reach it too (its click reaches the row).
+                <tr key={row.travelerId} onClick={() => onOpen(row.travelerId)} className="cursor-pointer align-top">
                   <td className={`break-words py-3 font-semibold ${row.active ? "" : "text-muted"}`}>
-                    {row.name}
+                    <button type="button" aria-label={`${row.name}'s Repayments`} className="text-left font-semibold underline decoration-line underline-offset-4">
+                      {row.name}
+                    </button>
                     {!row.active && <span className="block text-xs font-normal"> (deactivated)</span>}
                     {/* So the Conductor knows whose email to ask for, and who to nudge to open the app. */}
                     <span className="block text-xs font-normal text-muted"> {SIGN_IN_LABELS[row.signIn]}</span>
                   </td>
                   <td className={figure}>{formatAmount(row.shares)}</td>
                   <td className={figure}>{formatAmount(row.repaid)}</td>
-                  {/* A Credit is shown as a positive amount the Conductor owes back, never as a negative debt. */}
                   <td className={`${figure} font-bold`}>
-                    {row.balance < 0 ? (
-                      <>
-                        {formatAmount(-row.balance)}
-                        <span className="block font-sans font-normal text-muted"> Credit</span>
-                      </>
-                    ) : (
-                      formatAmount(row.balance)
-                    )}
+                    <BalanceAmount balance={row.balance} />
                   </td>
                   <td className="py-3 pl-1 text-right">
-                    {row.status ? (
-                      <span
-                        className={`inline-block rounded-full px-1 py-0.5 text-[10px] font-bold leading-tight ${
-                          NEEDS_PAYING.includes(row.status) ? "bg-accent-text text-white" : "bg-bg text-brand"
-                        }`}
-                      >
-                        {row.status}
-                      </span>
-                    ) : (
-                      "—"
-                    )}
+                    <StatusBadge status={row.status} />
                   </td>
                 </tr>
               ))}

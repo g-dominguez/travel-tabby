@@ -7,6 +7,7 @@ const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClie
 
 type GroupDetails = Partial<Record<"lodgingName" | "address" | "checkIn" | "checkOut" | "wifiName" | "wifiPassword" | "notes", string>>;
 type Stop = { id: string; name: string; arrivalDate: string; departureDate: string; groupDetails: GroupDetails };
+type Plan = { id: string; title: string; date: string; time?: string; place?: string; note?: string; travel: boolean };
 
 const TRIP = {
   id: "europe",
@@ -35,18 +36,24 @@ const LISBON: Stop = {
   groupDetails: { lodgingName: "Casa Azul", address: "Rua da Rosa 12, Lisboa", checkIn: "15:00", wifiPassword: "sardinhas2027" },
 };
 const PORTO: Stop = { id: "porto", name: "Porto", arrivalDate: "2027-06-10", departureDate: "2027-06-15", groupDetails: {} };
+const SINTRA: Stop = { id: "sintra", name: "Sintra", arrivalDate: "2027-06-05", departureDate: "2027-06-10", groupDetails: {} };
+
+const BOAT_TOUR: Plan = { id: "boat", title: "Boat tour", date: "2027-06-03", time: "10:30", place: "Cais do Sodré", note: "Bring a jacket", travel: false };
+const TRAIN: Plan = { id: "train", title: "Train to Sintra", date: "2027-06-05", time: "09:00", travel: true };
 
 type Sent = { method: string; url: string; body: any };
 
 /**
- * Signed in as Olivia, the Conductor (or as Theo). Stands in for our API, Stops included: it
- * keeps the Stops it's sent, in date order, and refuses any that overlap, as the real one does.
+ * Signed in as Olivia, the Conductor (or as Theo). Stands in for our API, Stops and Plans included:
+ * it keeps the Stops it's sent, in date order, and refuses any that overlap, as the real one does.
+ * It keeps Plans as sent, and refuses a Plan from anyone but the Conductor.
  * A request carrying X-Preview-As gets what that Traveler would get.
  */
-function fakeApi({ isConductor = true, stops = [LISBON, PORTO] as Stop[] } = {}) {
+function fakeApi({ isConductor = true, stops = [LISBON, PORTO] as Stop[], plans = [] as Plan[] } = {}) {
   const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
   localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
   let saved = [...stops];
+  let savedPlans = [...plans];
   const sent: Sent[] = [];
   const inOrder = () => [...saved].sort((a, b) => a.arrivalDate.localeCompare(b.arrivalDate));
   const overlapping = (stop: Omit<Stop, "id" | "groupDetails">, id?: string) =>
@@ -63,6 +70,23 @@ function fakeApi({ isConductor = true, stops = [LISBON, PORTO] as Stop[] } = {})
       if (url === "/api/trips") return Response.json({ trips: [TRIP] });
       if (url === "/api/trips/europe") return Response.json(asConductor ? CONDUCTORS_TRIP : THEOS_TRIP);
       if (url === "/api/trips/europe/stops" && method === "GET") return Response.json({ stops: inOrder() });
+      if (url === "/api/trips/europe/plans" && method === "GET") return Response.json({ plans: savedPlans });
+      const plan = url.match(/^\/api\/trips\/europe\/plans(?:\/([^/]+))?$/);
+      if (plan && method !== "GET" && !asConductor) return Response.json({ error: "forbidden" }, { status: 403 });
+      if (plan && method === "POST") {
+        const added = { id: `plan-${savedPlans.length + 1}`, ...body };
+        savedPlans.push(added);
+        return Response.json(added, { status: 201 });
+      }
+      if (plan?.[1] && method === "PUT") {
+        const edited = { id: plan[1], ...body };
+        savedPlans = savedPlans.map((p) => (p.id === plan[1] ? edited : p));
+        return Response.json(edited);
+      }
+      if (plan?.[1] && method === "DELETE") {
+        savedPlans = savedPlans.filter((p) => p.id !== plan[1]);
+        return Response.json({ deleted: plan[1] });
+      }
       if (url === "/api/trips/europe/stops" && method === "POST") {
         const clash = overlapping(body);
         if (clash) return Response.json({ error: `This overlaps ${clash.name} (${clash.arrivalDate} to ${clash.departureDate})` }, { status: 400 });
@@ -100,10 +124,10 @@ function fakeApi({ isConductor = true, stops = [LISBON, PORTO] as Stop[] } = {})
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
 
-/** The Stops on the Itinerary tab, each as its text. */
+/** The Stops on the Itinerary tab, each as its card's text. */
 async function stopsShown(): Promise<string[]> {
-  const list = await screen.findByRole("list", { name: "Stops" });
-  return within(list).getAllByRole("listitem").map((item) => item.textContent ?? "");
+  const list = await screen.findByRole("list", { name: "Itinerary" });
+  return within(list).getAllByRole("article").map((card) => card.textContent ?? "");
 }
 
 test("a Traveler sees every Stop in date order, with no way to change them", async () => {
@@ -321,4 +345,107 @@ test("previewing as a Traveler, a Stop page has no way to edit its Group Details
 
   expect(page).toHaveTextContent("Casa Azul");
   expect(within(page).queryByRole("button", { name: "Edit Group Details" })).not.toBeInTheDocument();
+});
+
+/** A Stop's card on the Itinerary tab: its name, dates and Plans. */
+async function stopCard(name: string): Promise<HTMLElement> {
+  return screen.findByRole("article", { name });
+}
+
+test("a Traveler sees each Plan under its Stop, and Travel between the two Stops, with no way to change them", async () => {
+  fakeApi({ isConductor: false, stops: [LISBON, SINTRA], plans: [TRAIN, BOAT_TOUR] });
+  render(<App />);
+  await openTab("Itinerary");
+
+  const lisbon = await stopCard("Lisbon");
+  expect(lisbon).toHaveTextContent(/Thu, Jun 3\s*10:30 AM\s*Boat tour/);
+  expect(lisbon).toHaveTextContent("Bring a jacket");
+  const place = within(lisbon).getByRole("link", { name: "Cais do Sodré" });
+  expect(place).toHaveAttribute("href", "https://www.google.com/maps/search/?api=1&query=Cais%20do%20Sodr%C3%A9");
+  expect(lisbon).not.toHaveTextContent("Train to Sintra");
+  expect(await stopCard("Sintra")).not.toHaveTextContent("Train to Sintra");
+  expect(screen.getByRole("list", { name: "Itinerary" })).toHaveTextContent(/Lisbon.*Boat tour.*Sat, Jun 5\s*9:00 AM.*Train to Sintra\s*Sintra/);
+  expect(screen.queryByRole("button", { name: /add a plan/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /edit|delete/i })).not.toBeInTheDocument();
+});
+
+/** Fills in the open Plan form (titled formName) and saves it. Leaves out any field not given. */
+async function fillPlan(formName: string, fields: { title?: string; date?: string; time?: string; place?: string; note?: string; travel?: boolean }) {
+  const form = await screen.findByRole("form", { name: formName });
+  const labels = { title: "Title", date: "Date", time: "Time", place: "Place", note: "Note for the group" } as const;
+  for (const [field, label] of Object.entries(labels)) {
+    const value = fields[field as keyof typeof labels];
+    if (value !== undefined) fireEvent.change(within(form).getByLabelText(label), { target: { value } });
+  }
+  if (fields.travel !== undefined && (within(form).getByLabelText(/Travel/) as HTMLInputElement).checked !== fields.travel) {
+    fireEvent.click(within(form).getByLabelText(/Travel/));
+  }
+  fireEvent.click(within(form).getByRole("button", { name: "Save Plan" }));
+}
+
+test("the Conductor adds a Plan, and it shows under the Stop its date falls in", async () => {
+  const sent = fakeApi();
+  render(<App />);
+  await openTab("Itinerary");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add a Plan" }));
+  await fillPlan("New Plan", { title: "Port tasting", date: "2027-06-12", time: "17:00", place: "Graham's Lodge", note: "Wear good shoes", travel: false });
+
+  expect(await stopCard("Porto")).toHaveTextContent(/Sat, Jun 12\s*5:00 PM\s*Port tasting/);
+  expect(sent).toContainEqual({
+    method: "POST",
+    url: "/api/trips/europe/plans",
+    body: { title: "Port tasting", date: "2027-06-12", time: "17:00", place: "Graham's Lodge", note: "Wear good shoes", travel: false },
+  });
+});
+
+test("the Conductor edits a Plan, and moving its date moves it to another Stop", async () => {
+  const sent = fakeApi({ plans: [BOAT_TOUR] });
+  render(<App />);
+  await openTab("Itinerary");
+
+  fireEvent.click(within(await stopCard("Lisbon")).getByRole("button", { name: "Edit Boat tour" }));
+  const form = await screen.findByRole("form", { name: "Edit Plan" });
+  expect(within(form).getByLabelText("Title")).toHaveValue("Boat tour");
+  expect(within(form).getByLabelText("Time")).toHaveValue("10:30");
+  await fillPlan("Edit Plan", { date: "2027-06-11", time: "", note: "" });
+
+  expect(await stopCard("Porto")).toHaveTextContent("Boat tour");
+  expect(await stopCard("Lisbon")).not.toHaveTextContent("Boat tour");
+  expect(sent).toContainEqual({
+    method: "PUT",
+    url: "/api/trips/europe/plans/boat",
+    body: { title: "Boat tour", date: "2027-06-11", time: "", place: "Cais do Sodré", note: "", travel: false },
+  });
+});
+
+test("the Conductor deletes a Plan, once confirmed", async () => {
+  const sent = fakeApi({ plans: [BOAT_TOUR] });
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  render(<App />);
+  await openTab("Itinerary");
+
+  fireEvent.click(within(await stopCard("Lisbon")).getByRole("button", { name: "Delete Boat tour" }));
+
+  await waitFor(async () => expect(await stopCard("Lisbon")).not.toHaveTextContent("Boat tour"));
+  expect(window.confirm).toHaveBeenCalledWith("Delete the Plan Boat tour?");
+  expect(sent).toContainEqual({ method: "DELETE", url: "/api/trips/europe/plans/boat", body: undefined });
+});
+
+test("a Stop page lists its Plans by day, with Travel on a shared travel day at the bottom of the Stop being left", async () => {
+  const dinner: Plan = { id: "dinner", title: "Dinner in Sintra", date: "2027-06-05", time: "20:00", travel: false };
+  fakeApi({ isConductor: false, stops: [LISBON, SINTRA], plans: [TRAIN, dinner, BOAT_TOUR] });
+  render(<App />);
+  await openTab("Itinerary");
+
+  const lisbon = await openStop("Lisbon");
+  expect(within(lisbon).getByRole("region", { name: "Plans" })).toHaveTextContent(
+    /Thu, Jun 3\s*10:30 AM\s*Boat tour.*Sat, Jun 5\s*9:00 AM.*Train to Sintra$/,
+  );
+  expect(lisbon).not.toHaveTextContent("Dinner in Sintra");
+  fireEvent.click(within(lisbon).getByRole("button", { name: "← All Stops" }));
+
+  const sintra = await openStop("Sintra");
+  expect(sintra).toHaveTextContent(/Sat, Jun 5\s*8:00 PM\s*Dinner in Sintra/);
+  expect(sintra).not.toHaveTextContent("Train to Sintra");
 });

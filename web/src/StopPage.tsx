@@ -2,19 +2,23 @@ import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { apiSend, Refused, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { EmptyCat } from "./Cat";
+import { PlanDays } from "./PlanDays";
+import type { Day } from "./plans";
 import { type GroupDetails, mapLink, type Stop } from "./stops";
 import { dateRange, formatTime } from "./trips";
 import { card, fieldLabel, hint, input, label, primaryButton, Problem, smallButton, textButton } from "./ui";
 
 /**
  * One Stop's page: its Group Details, the same for everyone on the Trip, showing only the fields
- * filled in. The address opens a map and the Wi-Fi password copies with a tap. Only the Conductor
- * can edit them (canChange), which swaps the details for their form.
+ * filled in, then its Plans by day. The address opens a map and the Wi-Fi password copies with a
+ * tap. Only the Conductor can edit the Group Details (canChange), which swaps them for their form;
+ * Plans are changed from the Itinerary tab.
  */
 export function StopPage({
   auth,
   path,
   stop,
+  days,
   canChange,
   onSaved,
   onBack,
@@ -24,6 +28,8 @@ export function StopPage({
   /** The Stop's API path, like /api/trips/europe/stops/lisbon. */
   path: string;
   stop: Stop;
+  /** The Stop's Plans by day (plans.ts works out which ones are its). */
+  days: Day[];
   canChange: boolean;
   onSaved: (stop: Stop) => void;
   onBack: () => void;
@@ -31,6 +37,7 @@ export function StopPage({
 }) {
   const [editing, setEditing] = useState(false);
   const headingId = useId();
+  const plansHeadingId = useId();
 
   async function save(details: GroupDetails) {
     try {
@@ -63,6 +70,12 @@ export function StopPage({
           )}
         </>
       )}
+      <section aria-labelledby={plansHeadingId} className={`mt-4 ${card}`}>
+        <h4 id={plansHeadingId} className={label}>
+          Plans
+        </h4>
+        {days.length === 0 ? <p className="mt-2 text-sm text-muted">No Plans yet.</p> : <div className="mt-2"><PlanDays days={days} /></div>}
+      </section>
     </section>
   );
 }

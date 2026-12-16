@@ -50,6 +50,13 @@ export function formatDate(date: string): string {
   return `${MONTH_DAY.format(new Date(`${date}T00:00:00Z`))}, ${YEAR.format(new Date(`${date}T00:00:00Z`))}`;
 }
 
+const WEEKDAY_MONTH_DAY = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+
+/** "Thu, Jun 3" for a calendar date like 2027-06-03, the same in every time zone: a day's heading on the itinerary. */
+export function formatDay(date: string): string {
+  return WEEKDAY_MONTH_DAY.format(new Date(`${date}T00:00:00Z`));
+}
+
 const LOCAL_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
 
 /** "Jan 11, 2027" for a moment like 2027-01-11T09:00:00+00:00, on the viewer's own calendar. */

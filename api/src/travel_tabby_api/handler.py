@@ -16,7 +16,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
-from travel_tabby_api import access, accounts, claude, duplicates, expense_details, extraction, forwarding, money, repayment_details, roster, samples, stop_details, store, trip_details
+from travel_tabby_api import access, accounts, claude, duplicates, expense_details, extraction, forwarding, money, plan_details, repayment_details, roster, samples, stop_details, store, trip_details
 from travel_tabby_api.access import Viewer
 from travel_tabby_api.identity import Caller, caller_from
 from travel_tabby_api.trip_details import BadRequest
@@ -519,6 +519,68 @@ def list_stops(event: Event, viewer: Viewer) -> Response:
     return _json(200, {"stops": [_stop_view(s) for s in stops]})
 
 
+@on_trip
+@conductor_only
+def add_plan(event: Event, viewer: Viewer) -> Response:
+    """The Conductor adds a Plan to the itinerary."""
+    plan = _plan(_new_id(), plan_details.plan(_body(event)))
+    store.add_plan(viewer.trip.id, plan)
+    return _json(201, _plan_view(plan))
+
+
+@on_trip
+@conductor_only
+def edit_plan(event: Event, viewer: Viewer, plan_id: str) -> Response:
+    """The Conductor changes a Plan, sending all of it again."""
+    plan = _plan(plan_id, plan_details.plan(_body(event)))
+    try:
+        store.replace_plan(viewer.trip.id, plan)
+    except store.NoSuchPlan:
+        return NOT_FOUND
+    return _json(200, _plan_view(plan))
+
+
+@on_trip
+@conductor_only
+def delete_plan(event: Event, viewer: Viewer, plan_id: str) -> Response:
+    """The Conductor deletes a Plan. No Expense links to one yet (issue 87); when one can,
+    deleting the Plan must leave the Expense in place (ADR 0008)."""
+    try:
+        store.delete_plan(viewer.trip.id, plan_id)
+    except store.NoSuchPlan:
+        return NOT_FOUND
+    return _json(200, {"deleted": plan_id})
+
+
+def _plan(plan_id: str, details: plan_details.Details) -> store.Plan:
+    return store.Plan(
+        id=plan_id,
+        title=details.title,
+        date=details.date,
+        time=details.time,
+        place=details.place,
+        note=details.note,
+        travel=details.travel,
+    )
+
+
+@on_trip
+def list_plans(event: Event, viewer: Viewer) -> Response:
+    """Every Plan on the Trip, for everyone on it, by date."""
+    plans = sorted(store.plans(viewer.trip.id), key=lambda p: p.date)
+    return _json(200, {"plans": [_plan_view(p) for p in plans]})
+
+
+def _plan_view(plan: store.Plan) -> dict:
+    """Time, place and note are left out when not filled in, like Group Details."""
+    view: dict = {"id": plan.id, "title": plan.title, "date": plan.date}
+    for name in ("time", "place", "note"):
+        if getattr(plan, name):
+            view[name] = getattr(plan, name)
+    view["travel"] = plan.travel
+    return view
+
+
 def _stop_view(stop: store.Stop) -> dict:
     return {
         "id": stop.id,
@@ -798,6 +860,10 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)", edit_stop),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)", delete_stop),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)/group-details", save_group_details),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/plans", list_plans),
+        ("POST", r"/api/trips/(?P<trip_id>[^/]+)/plans", add_plan),
+        ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)", edit_plan),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)", delete_plan),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/balance", my_balance),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/dashboard", dashboard),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/drafts", list_drafts),

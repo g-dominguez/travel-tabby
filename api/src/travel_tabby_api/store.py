@@ -10,6 +10,7 @@ with everything in it:
     TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together
     TRIP#<trip id>   REPAYMENT#<id>      a Repayment: which Traveler, amount, date, method, note
     TRIP#<trip id>   STOP#<id>           a Stop on the itinerary: name, arrival and departure dates, Group Details
+    TRIP#<trip id>   PLAN#<id>           a Plan on the itinerary: title, date, and any time, place, note; Travel or not
     TRIP#<trip id>   EXTRACTIONS#<day>   how many Booking Confirmations the Trip has had read that day (UTC)
     TRIP#<trip id>   FORWARDING          the Trip's current Forwarding Address, if forwarding is on
     TRIP#<trip id>   DRAFT#<message id>  an Expense Draft from a forwarded email: extracted fields, subject, when it arrived
@@ -50,6 +51,10 @@ class NoSuchRepayment(Exception):
 
 class NoSuchStop(Exception):
     """The Stop isn't there (any more)."""
+
+
+class NoSuchPlan(Exception):
+    """The Plan isn't there (any more)."""
 
 
 @dataclass(frozen=True)
@@ -780,6 +785,78 @@ def _email_guards(trip_id: str, email: str | None) -> list[dict]:
 
 def _email_guard(trip_id: str, email: str) -> dict:
     return {"pk": _trip_pk(trip_id), "sk": f"EMAIL#{email.lower()}"}
+
+
+@dataclass(frozen=True)
+class Plan:
+    """Its date, never its Stop: the Stop is worked out from the date (ADR 0008).
+    Time, place and note are "" when not filled in."""
+
+    id: str
+    title: str
+    date: str
+    time: str
+    place: str
+    note: str
+    travel: bool
+
+
+def add_plan(trip_id: str, plan: Plan) -> None:
+    _table().put_item(Item=_plan_item(trip_id, plan), ConditionExpression="attribute_not_exists(pk)")
+
+
+def replace_plan(trip_id: str, plan: Plan) -> None:
+    """Save an edited Plan over the old one. Raises NoSuchPlan if it isn't there, rather than bringing it back."""
+    try:
+        _table().put_item(Item=_plan_item(trip_id, plan), ConditionExpression="attribute_exists(pk)")
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchPlan from None
+        raise
+
+
+def delete_plan(trip_id: str, plan_id: str) -> None:
+    """Delete a Plan. Raises NoSuchPlan if it isn't there."""
+    try:
+        _table().delete_item(Key={"pk": _trip_pk(trip_id), "sk": f"PLAN#{plan_id}"}, ConditionExpression="attribute_exists(pk)")
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchPlan from None
+        raise
+
+
+def plans(trip_id: str) -> list[Plan]:
+    """Every Plan on a Trip, in no particular order."""
+    items = _query_all(
+        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with("PLAN#"),
+        ConsistentRead=True,
+    )
+    return [_plan_from(item) for item in items]
+
+
+def _plan_item(trip_id: str, plan: Plan) -> dict:
+    return {
+        "pk": _trip_pk(trip_id),
+        "sk": f"PLAN#{plan.id}",
+        "title": plan.title,
+        "date": plan.date,
+        "time": plan.time,
+        "place": plan.place,
+        "note": plan.note,
+        "travel": plan.travel,
+    }
+
+
+def _plan_from(item: dict) -> Plan:
+    return Plan(
+        id=item["sk"].removeprefix("PLAN#"),
+        title=item["title"],
+        date=item["date"],
+        time=item["time"],
+        place=item["place"],
+        note=item["note"],
+        travel=item["travel"],
+    )
 
 
 def _trip_pk(trip_id: str) -> str:

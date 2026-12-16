@@ -9,7 +9,7 @@ import { label, Loading, Problem } from "./ui";
 import { formatDate, formatMoment, type Trip } from "./trips";
 
 /**
- * A Traveler's Balance tab: the party cats, a ticket with what they owe the Conductor (or their
+ * A Traveler's Balance, on their Home tab below the Overview: the party cats, a ticket with what they owe the Conductor (or their
  * Credit), how to pay, and the Repayments they've made. Read-only.
  */
 export function MyBalance({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; onSignedOut: () => void }) {

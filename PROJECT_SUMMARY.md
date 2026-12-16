@@ -118,7 +118,7 @@ Chosen in #32 from three prototypes (kept on the `32-prototype-look-and-feel` br
 
   The prototype's lighter pink and grey (`#e8338a` and `#8b84a6`) fall short of the WCAG AA contrast of 4.5:1 for small text, hence accent-text and the darker muted.
 - **Type:** system fonts only. Amounts use fixed-width (monospace) figures so columns of numbers line up.
-- **Imagery:** one picture, six tabby cats dancing at a beach party, shown as a short banner above the Balance on the Balance tab. It's cropped to the cats, shipped as a ~160 KB WebP, and purely decorative (empty `alt`). Nothing is ever written on it, and amounts never sit on any picture. It's AI-generated (Google Gemini) and credited as such in the README.
+- **Imagery:** one picture, six tabby cats dancing at a beach party, shown as a short banner above the Balance on the Traveler's Home tab. It's cropped to the cats, shipped as a ~160 KB WebP, and purely decorative (empty `alt`). Nothing is ever written on it, and amounts never sit on any picture. It's AI-generated (Google Gemini) and credited as such in the README.
 - **The cat:** the app icon's tabby head is the header logo, on a pink tile, and appears greyed out on empty lists. The app icon and the browser's theme colour follow the palette.
 
 ## Architecture (hand-built AWS serverless)

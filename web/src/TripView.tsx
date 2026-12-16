@@ -8,6 +8,7 @@ import { Forwarding } from "./Forwarding";
 import { Itinerary } from "./Itinerary";
 import { MyExpenses } from "./MyExpenses";
 import { MyBalance } from "./MyBalance";
+import { Overview } from "./Overview";
 import { Repayments } from "./RepaymentList";
 import { Roster, TravelerRoster } from "./Roster";
 import { Content, Tabs } from "./Shell";
@@ -31,8 +32,9 @@ type TripViewProps = {
 };
 
 /**
- * One Trip. A Traveler gets it as Balance, Expenses, Itinerary and Trip tabs; its Conductor gets
- * Dashboard, Expenses, Repayments, Itinerary and Trip tabs.
+ * One Trip. A Traveler gets it as Home, Itinerary, Expenses and Trip tabs; its Conductor gets
+ * Dashboard, Itinerary, Expenses, Repayments and Trip tabs. Home and the Dashboard both open with
+ * the Overview (where the Trip stands today), with the money below it.
  * The Conductor can also preview it as any Traveler: the same screens that
  * Traveler gets, fed by the API's answers for them, with every write refused.
  */
@@ -81,9 +83,19 @@ function TripContent({
   /** Counts changes to Expenses and Repayments: the Dashboard loads again after each. */
   const [moneyChanges, setMoneyChanges] = useState(0);
   const moneyChanged = useCallback(() => setMoneyChanges((n) => n + 1), []);
-  /** The Conductor's open tab, and the Traveler chip on their Repayments tab (null for All): kept here so a Dashboard row can open both. */
-  const [tab, setTab] = useState("Dashboard");
+  /** Counts the Conductor's changes to Stops and Plans: the Dashboard's overview loads again after each. */
+  const [itineraryChanges, setItineraryChanges] = useState(0);
+  /**
+   * The open tab (null for the first), the Traveler chip on the Conductor's Repayments tab (null for All) and the Stop
+   * page open on the Itinerary tab (null for the list): kept here so Home and the Dashboard can open them.
+   */
+  const [tab, setTab] = useState<string | null>(null);
   const [repaymentsOf, setRepaymentsOf] = useState<string | null>(null);
+  const [stopShown, setStopShown] = useState<string | null>(null);
+  const openStop = (stopId: string) => {
+    setStopShown(stopId);
+    setTab("Itinerary");
+  };
 
   useEffect(() => {
     setState({ kind: "loading" });
@@ -101,10 +113,25 @@ function TripContent({
     return (
       <Content>
         <Tabs
+          current={tab ?? undefined}
+          onSelect={setTab}
           tabs={[
-            { name: "Balance", content: <MyBalance auth={auth} trip={trip} onSignedOut={onSignedOut} /> },
+            {
+              name: "Home",
+              content: (
+                <section aria-label="Home">
+                  <Overview auth={auth} trip={trip} onSignedOut={onSignedOut} onOpenStop={openStop} />
+                  <MyBalance auth={auth} trip={trip} onSignedOut={onSignedOut} />
+                </section>
+              ),
+            },
+            {
+              name: "Itinerary",
+              content: (
+                <Itinerary auth={auth} trip={trip} onSignedOut={onSignedOut} stopShown={stopShown} onShowStop={setStopShown} />
+              ),
+            },
             { name: "Expenses", content: <MyExpenses auth={auth} trip={trip} onSignedOut={onSignedOut} /> },
-            { name: "Itinerary", content: <Itinerary auth={auth} trip={trip} onSignedOut={onSignedOut} /> },
             { name: "Trip", content: <TravelerTrip trip={trip} tripControls={tripControls} /> },
           ]}
         />
@@ -116,25 +143,41 @@ function TripContent({
   return (
     <Content>
       <Tabs
-        current={tab}
+        current={tab ?? undefined}
         onSelect={setTab}
         tabs={[
           {
             name: "Dashboard",
-            // A new Dashboard after each money change, so it never shows stale figures.
+            // Where the Trip stands on top, then the money. A new Dashboard after each money change, so it never shows stale figures.
             content: (
-              <Dashboard
-                key={moneyChanges}
-                auth={auth}
-                trip={trip}
-                onSignedOut={onSignedOut}
-                onOpenTraveler={(travelerId) => {
-                  setRepaymentsOf(travelerId);
-                  setTab("Repayments");
-                }}
-              />
+              <>
+                <Overview key={`overview-${itineraryChanges}`} auth={auth} trip={trip} onSignedOut={onSignedOut} onOpenStop={openStop} />
+                <Dashboard
+                  key={`money-${moneyChanges}`}
+                  auth={auth}
+                  trip={trip}
+                  onSignedOut={onSignedOut}
+                  onOpenTraveler={(travelerId) => {
+                    setRepaymentsOf(travelerId);
+                    setTab("Repayments");
+                  }}
+                />
+              </>
             ),
           },
+          {
+              name: "Itinerary",
+              content: (
+                <Itinerary
+                  auth={auth}
+                  trip={trip}
+                  onSignedOut={onSignedOut}
+                  stopShown={stopShown}
+                  onShowStop={setStopShown}
+                  onChanged={() => setItineraryChanges((n) => n + 1)}
+                />
+              ),
+            },
           {
             name: "Expenses",
             content: <Expenses auth={auth} trip={trip} onSignedOut={onSignedOut} onChanged={moneyChanged} />,
@@ -152,7 +195,6 @@ function TripContent({
               />
             ),
           },
-          { name: "Itinerary", content: <Itinerary auth={auth} trip={trip} onSignedOut={onSignedOut} /> },
           {
             name: "Trip",
             content: (
@@ -263,7 +305,7 @@ function ConductorTrip({
   );
 }
 
-/** How Travelers should pay the Conductor back: the dark card a Traveler sees on their Balance tab. */
+/** How Travelers should pay the Conductor back: the dark card a Traveler sees on their Home tab. */
 function HowToPay({ howToPay }: { howToPay: string }) {
   return (
     <section aria-labelledby="how-to-pay" className="mt-4 rounded-3xl bg-brand p-5 text-white">

@@ -137,7 +137,10 @@ test("a preview shows the Traveler's tabs, with the banner on every one", async 
   await screen.findByRole("list", { name: "Your Balance" });
 
   const tabs = screen.getByRole("navigation", { name: "Screens" });
-  for (const name of ["Expenses", "Trip", "Balance"]) {
+  expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["Home", "Itinerary", "Expenses", "Trip"]);
+  // It opens on Home, wherever the Conductor started it from.
+  expect(within(tabs).getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
+  for (const name of ["Itinerary", "Expenses", "Trip", "Home"]) {
     fireEvent.click(within(tabs).getByRole("button", { name }));
     expect(screen.getByRole("region", { name: "Preview" })).toBeInTheDocument();
   }

@@ -42,7 +42,8 @@ export function TravelPlans({ plans, controls }: { plans: Plan[]; controls?: (pl
   );
 }
 
-function PlanRow({ plan, controls }: { plan: Plan; controls?: (plan: Plan) => ReactNode }) {
+/** One Plan: its time, title, place, note and linked price. */
+export function PlanRow({ plan, controls }: { plan: Plan; controls?: (plan: Plan) => ReactNode }) {
   return (
     <div className="text-sm">
       <div className="flex gap-2">

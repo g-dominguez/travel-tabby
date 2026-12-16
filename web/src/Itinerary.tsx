@@ -13,19 +13,35 @@ type State =
   | { kind: "error" }
   /**
    * editing: "new" while adding a Stop, the ID of the one being edited, or null.
-   * editingPlan: the same for a Plan.
-   * viewing: the ID of the Stop whose page is open, or null. With none of them, the list shows.
+   * editingPlan: the same for a Plan. With neither, and no Stop page open, the list shows.
    */
-  | { kind: "ok"; stops: Stop[]; plans: Plan[]; editing: string | null; editingPlan: string | null; viewing: string | null };
+  | { kind: "ok"; stops: Stop[]; plans: Plan[]; editing: string | null; editingPlan: string | null };
 
 /**
  * The Itinerary tab: the Trip's Stops in date order, each with its Plans by day, and Travel drawn
  * between two Stops. It's the same for everyone on the Trip. A Plan stores only its date, so which
  * Stop it shows under is worked out here (plans.ts). Only the Conductor gets the controls to change
  * them (a preview shows what the Traveler sees: none). Adding or editing a Stop shows its form in
- * place of the list, and tapping a Stop opens its Stop page there, with its Group Details.
+ * place of the list, and tapping a Stop opens its Stop page there, with its Group Details. Which
+ * Stop page is open is kept by TripView, so Home can open one too.
  */
-export function Itinerary({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; onSignedOut: () => void }) {
+export function Itinerary({
+  auth,
+  trip,
+  onSignedOut,
+  stopShown,
+  onShowStop,
+  onChanged,
+}: {
+  auth: Auth;
+  trip: Trip;
+  onSignedOut: () => void;
+  /** The ID of the Stop whose page is open, or null for the list. */
+  stopShown: string | null;
+  onShowStop: (stopId: string | null) => void;
+  /** After a Stop or Plan is added, edited or deleted: Home and the Dashboard show them too. */
+  onChanged?: () => void;
+}) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [problem, setProblem] = useState<string | null>(null);
   const headingId = useId();
@@ -35,20 +51,26 @@ export function Itinerary({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip;
 
   useEffect(() => {
     Promise.all([apiGet<{ stops: Stop[] }>(auth, path), apiGet<{ plans: Plan[] }>(auth, plansPath)])
-      .then(([{ stops }, { plans }]) => setState({ kind: "ok", stops, plans, editing: null, editingPlan: null, viewing: null }))
+      .then(([{ stops }, { plans }]) => setState({ kind: "ok", stops, plans, editing: null, editingPlan: null }))
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
   }, [auth, path, plansPath, onSignedOut]);
 
   if (state.kind === "loading") return <Loading>Loading the itinerary…</Loading>;
   if (state.kind === "error") return <Problem>Couldn't load the itinerary.</Problem>;
 
-  const { stops, plans, editing, editingPlan, viewing } = state;
-  const show = (next: Stop[]) => setState({ ...state, stops: inDateOrder(next), editing: null, viewing: null });
+  const { stops, plans, editing, editingPlan } = state;
+  const show = (next: Stop[]) => {
+    setState({ ...state, stops: inDateOrder(next), editing: null });
+    onChanged?.();
+  };
 
-  const showPlans = (next: Plan[]) => setState({ ...state, plans: next, editingPlan: null });
+  const showPlans = (next: Plan[]) => {
+    setState({ ...state, plans: next, editingPlan: null });
+    onChanged?.();
+  };
   const editingStop = stops.find((s) => s.id === editing);
   const planBeingEdited = plans.find((p) => p.id === editingPlan);
-  const viewingStop = stops.find((s) => s.id === viewing);
+  const viewingStop = stops.find((s) => s.id === stopShown);
 
   async function save(request: StopRequest) {
     if (editingStop) {
@@ -129,7 +151,7 @@ export function Itinerary({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip;
           days={stopPlans(viewingStop, stops, plans)}
           canChange={canChange}
           onSaved={(saved) => setState({ ...state, stops: stops.map((s) => (s.id === saved.id ? saved : s)) })}
-          onBack={() => setState({ ...state, viewing: null })}
+          onBack={() => onShowStop(null)}
           onSignedOut={onSignedOut}
         />
       ) : editingPlan ? (
@@ -180,7 +202,7 @@ export function Itinerary({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip;
                 <li key={entry.stop.id}>
                   <StopCard
                     stop={entry.stop}
-                    onOpen={() => setState({ ...state, viewing: entry.stop.id })}
+                    onOpen={() => onShowStop(entry.stop.id)}
                     controls={
                       canChange && (
                         <>

@@ -92,7 +92,7 @@ test("the Balance tab opens first, under the party cats", async () => {
 
   await screen.findByRole("list", { name: "Your Balance" });
   const tabs = screen.getByRole("navigation", { name: "Screens" });
-  expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["Balance", "Expenses", "Trip"]);
+  expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["Balance", "Expenses", "Itinerary", "Trip"]);
   expect(within(tabs).getByRole("button", { name: "Balance" })).toHaveAttribute("aria-current", "page");
   // Decorative: empty alt text, so screen readers skip it.
   const region = screen.getByRole("region", { name: "My Balance" });

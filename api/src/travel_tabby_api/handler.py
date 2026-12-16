@@ -16,7 +16,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
-from travel_tabby_api import access, accounts, claude, duplicates, expense_details, extraction, forwarding, money, repayment_details, roster, samples, store, trip_details
+from travel_tabby_api import access, accounts, claude, duplicates, expense_details, extraction, forwarding, money, repayment_details, roster, samples, stop_details, store, trip_details
 from travel_tabby_api.access import Viewer
 from travel_tabby_api.identity import Caller, caller_from
 from travel_tabby_api.trip_details import BadRequest
@@ -151,10 +151,11 @@ def get_trip(event: Event, viewer: Viewer) -> Response:
 @on_trip
 @conductor_only
 def edit_trip(event: Event, viewer: Viewer) -> Response:
-    """The Conductor changes the Trip's name, dates and how to pay."""
+    """The Conductor changes the Trip's name, dates and how to pay. New dates must still hold every Stop."""
     trip = viewer.trip
     current = trip_details.Details(trip.name, trip.start_date, trip.end_date, trip.how_to_pay)
     details = trip_details.edited(current, _body(event))
+    stop_details.check_trip_dates(details.start_date, details.end_date, store.stops(trip.id))
     store.update_trip(
         trip.id,
         name=details.name,
@@ -457,6 +458,59 @@ def delete_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Respons
     return _json(200, {"deleted": repayment_id})
 
 
+@on_trip
+@conductor_only
+def add_stop(event: Event, viewer: Viewer) -> Response:
+    """The Conductor adds a Stop to the itinerary."""
+    details = stop_details.stop(_body(event), viewer.trip, store.stops(viewer.trip.id))
+    stop = _stop(_new_id(), details)
+    store.add_stop(viewer.trip.id, stop)
+    return _json(201, _stop_view(stop))
+
+
+@on_trip
+@conductor_only
+def edit_stop(event: Event, viewer: Viewer, stop_id: str) -> Response:
+    """The Conductor changes a Stop, sending all of it again."""
+    stops = store.stops(viewer.trip.id)
+    if not any(s.id == stop_id for s in stops):
+        return NOT_FOUND
+    others = [s for s in stops if s.id != stop_id]
+    stop = _stop(stop_id, stop_details.stop(_body(event), viewer.trip, others))
+    try:
+        store.replace_stop(viewer.trip.id, stop)
+    except store.NoSuchStop:
+        return NOT_FOUND
+    return _json(200, _stop_view(stop))
+
+
+@on_trip
+@conductor_only
+def delete_stop(event: Event, viewer: Viewer, stop_id: str) -> Response:
+    """The Conductor deletes a Stop. No Expense links to one yet (issue 87); when one can,
+    deleting the Stop must leave the Expense in place (ADR 0008)."""
+    try:
+        store.delete_stop(viewer.trip.id, stop_id)
+    except store.NoSuchStop:
+        return NOT_FOUND
+    return _json(200, {"deleted": stop_id})
+
+
+def _stop(stop_id: str, details: stop_details.Details) -> store.Stop:
+    return store.Stop(id=stop_id, name=details.name, arrival_date=details.arrival_date, departure_date=details.departure_date)
+
+
+@on_trip
+def list_stops(event: Event, viewer: Viewer) -> Response:
+    """Every Stop on the Trip, for everyone on it, in date order. Stops never overlap, so arrival dates are enough."""
+    stops = sorted(store.stops(viewer.trip.id), key=lambda s: s.arrival_date)
+    return _json(200, {"stops": [_stop_view(s) for s in stops]})
+
+
+def _stop_view(stop: store.Stop) -> dict:
+    return {"id": stop.id, "name": stop.name, "arrivalDate": stop.arrival_date, "departureDate": stop.departure_date}
+
+
 def _repayment(repayment_id: str, details: repayment_details.Details) -> store.Repayment:
     """A Repayment to save, stamped with the time it was last updated: now."""
     return store.Repayment(
@@ -721,6 +775,10 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/repayments/(?P<repayment_id>[^/]+)", get_repayment),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/repayments/(?P<repayment_id>[^/]+)", edit_repayment),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/repayments/(?P<repayment_id>[^/]+)", delete_repayment),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/stops", list_stops),
+        ("POST", r"/api/trips/(?P<trip_id>[^/]+)/stops", add_stop),
+        ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)", edit_stop),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)", delete_stop),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/balance", my_balance),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/dashboard", dashboard),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/drafts", list_drafts),

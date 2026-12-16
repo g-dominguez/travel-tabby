@@ -5,6 +5,7 @@ import { TripForm, type TripFields } from "./TripForm";
 import { Dashboard } from "./Dashboard";
 import { Expenses } from "./ExpenseList";
 import { Forwarding } from "./Forwarding";
+import { Itinerary } from "./Itinerary";
 import { MyExpenses } from "./MyExpenses";
 import { MyBalance } from "./MyBalance";
 import { Repayments } from "./RepaymentList";
@@ -30,8 +31,8 @@ type TripViewProps = {
 };
 
 /**
- * One Trip. A Traveler gets it as Balance, Expenses and Trip tabs; its Conductor gets
- * Dashboard, Expenses, Repayments and Trip tabs.
+ * One Trip. A Traveler gets it as Balance, Expenses, Itinerary and Trip tabs; its Conductor gets
+ * Dashboard, Expenses, Repayments, Itinerary and Trip tabs.
  * The Conductor can also preview it as any Traveler: the same screens that
  * Traveler gets, fed by the API's answers for them, with every write refused.
  */
@@ -103,6 +104,7 @@ function TripContent({
           tabs={[
             { name: "Balance", content: <MyBalance auth={auth} trip={trip} onSignedOut={onSignedOut} /> },
             { name: "Expenses", content: <MyExpenses auth={auth} trip={trip} onSignedOut={onSignedOut} /> },
+            { name: "Itinerary", content: <Itinerary auth={auth} trip={trip} onSignedOut={onSignedOut} /> },
             { name: "Trip", content: <TravelerTrip trip={trip} tripControls={tripControls} /> },
           ]}
         />
@@ -150,6 +152,7 @@ function TripContent({
               />
             ),
           },
+          { name: "Itinerary", content: <Itinerary auth={auth} trip={trip} onSignedOut={onSignedOut} /> },
           {
             name: "Trip",
             content: (

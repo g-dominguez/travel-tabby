@@ -9,6 +9,7 @@ with everything in it:
     TRIP#<trip id>   EMAIL#<email>       a guard: this email is taken on this Trip
     TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together
     TRIP#<trip id>   REPAYMENT#<id>      a Repayment: which Traveler, amount, date, method, note
+    TRIP#<trip id>   STOP#<id>           a Stop on the itinerary: name, arrival and departure dates
     TRIP#<trip id>   EXTRACTIONS#<day>   how many Booking Confirmations the Trip has had read that day (UTC)
     TRIP#<trip id>   FORWARDING          the Trip's current Forwarding Address, if forwarding is on
     TRIP#<trip id>   DRAFT#<message id>  an Expense Draft from a forwarded email: extracted fields, subject, when it arrived
@@ -45,6 +46,10 @@ class NoSuchExpense(Exception):
 
 class NoSuchRepayment(Exception):
     """The Repayment isn't there (any more)."""
+
+
+class NoSuchStop(Exception):
+    """The Stop isn't there (any more)."""
 
 
 @dataclass(frozen=True)
@@ -378,6 +383,67 @@ def _repayment_from(item: dict) -> Repayment:
         method=item["method"],
         note=item["note"],
         last_updated=item["lastUpdated"],
+    )
+
+
+@dataclass(frozen=True)
+class Stop:
+    id: str
+    name: str
+    arrival_date: str
+    departure_date: str
+
+
+def add_stop(trip_id: str, stop: Stop) -> None:
+    _table().put_item(Item=_stop_item(trip_id, stop), ConditionExpression="attribute_not_exists(pk)")
+
+
+def replace_stop(trip_id: str, stop: Stop) -> None:
+    """Save an edited Stop over the old one. Raises NoSuchStop if it was deleted
+    meanwhile, rather than bringing it back."""
+    try:
+        _table().put_item(Item=_stop_item(trip_id, stop), ConditionExpression="attribute_exists(pk)")
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchStop from None
+        raise
+
+
+def delete_stop(trip_id: str, stop_id: str) -> None:
+    """Delete a Stop. Raises NoSuchStop if it isn't there."""
+    try:
+        _table().delete_item(Key={"pk": _trip_pk(trip_id), "sk": f"STOP#{stop_id}"}, ConditionExpression="attribute_exists(pk)")
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchStop from None
+        raise
+
+
+def stops(trip_id: str) -> list[Stop]:
+    """Every Stop on a Trip, in no particular order."""
+    items = _query_all(
+        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with("STOP#"),
+        ConsistentRead=True,
+    )
+    return [_stop_from(item) for item in items]
+
+
+def _stop_item(trip_id: str, stop: Stop) -> dict:
+    return {
+        "pk": _trip_pk(trip_id),
+        "sk": f"STOP#{stop.id}",
+        "name": stop.name,
+        "arrivalDate": stop.arrival_date,
+        "departureDate": stop.departure_date,
+    }
+
+
+def _stop_from(item: dict) -> Stop:
+    return Stop(
+        id=item["sk"].removeprefix("STOP#"),
+        name=item["name"],
+        arrival_date=item["arrivalDate"],
+        departure_date=item["departureDate"],
     )
 
 

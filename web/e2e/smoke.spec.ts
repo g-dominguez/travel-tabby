@@ -47,7 +47,7 @@ test.afterAll(async ({ browser }) => {
     }
 
     await openTab(page, "Repayments");
-    const repayments = page.getByRole("list", { name: "Repayments" }).getByRole("listitem").filter({ hasText: SMOKE });
+    const repayments = page.getByRole("region", { name: "Repayments" }).getByRole("listitem").filter({ hasText: SMOKE });
     while ((await repayments.count()) > 0) {
       const left = await repayments.count();
       await repayments.first().getByRole("button", { name: /^Delete / }).click();
@@ -74,7 +74,7 @@ test("the Conductor adds an Expense with the Traveler in it and records their Re
   await page.getByRole("textbox", { name: "Method", exact: true }).fill("Zelle");
   await page.getByRole("textbox", { name: "Note", exact: true }).fill(run);
   await page.getByRole("button", { name: "Save Repayment" }).click();
-  await expect(page.getByRole("list", { name: "Repayments" }).getByRole("listitem").filter({ hasText: run })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Repayments" }).getByRole("listitem").filter({ hasText: run })).toBeVisible();
 });
 
 test("the Traveler sees their updated Balance and only the Expenses they have a Share in", async ({ page }) => {

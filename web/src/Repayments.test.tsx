@@ -20,6 +20,7 @@ type Repayment = {
 const OLIVIA = { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true };
 const MAX = { id: "max", name: "Max", email: "max@example.com", isConductor: false, active: true };
 const THEO = { id: "theo", name: "Theo", email: "theo@example.com", isConductor: false, active: true };
+const UMA = { id: "uma", name: "Uma", email: "uma@example.com", isConductor: false, active: true };
 
 function repayment(overrides: Partial<Repayment> = {}): Repayment {
   return {
@@ -66,8 +67,17 @@ function fakeApi({ travelers = [OLIVIA, MAX, THEO] as Traveler[], repayments = [
       if (url === "/api/trips/europe") return Response.json(trip);
       if (url === "/api/trips/europe/expenses") return Response.json({ expenses: [] });
       if (url === "/api/trips/europe/dashboard") {
+        // Everyone but the Conductor owes 100.00 in Shares.
         const received = repayments.reduce((sum, r) => sum + r.amount, 0);
-        return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received, outstanding: 0 }, travelers: [] });
+        const rows = travelers
+          .filter((t) => !t.isConductor)
+          .map((t) => {
+            const repaid = repayments.filter((r) => r.travelerId === t.id).reduce((sum, r) => sum + r.amount, 0);
+            const balance = 100_00 - repaid;
+            const status = repaid === 0 ? "Unpaid" : balance > 0 ? "Partially paid" : balance === 0 ? "Paid" : "Credit";
+            return { travelerId: t.id, name: t.name, active: t.active, signIn: "signedIn", shares: 100_00, repaid, balance, status };
+          });
+        return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received, outstanding: 0 }, travelers: rows });
       }
       if (url === path && method === "GET") return Response.json({ repayments });
       if (url === path && method === "POST") {
@@ -95,11 +105,29 @@ function fill(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
-/** Each listed Repayment's visible text, one string per Repayment. */
+/** Each listed Repayment's visible text, one string per Repayment, across the Traveler groups. */
 function listed() {
-  return within(screen.getByRole("list", { name: "Repayments" }))
-    .getAllByRole("listitem")
+  return within(screen.getByRole("region", { name: "Repayments" }))
+    .queryAllByRole("listitem")
     .map((li) => li.textContent);
+}
+
+/** The Traveler chips' names, and the one that's on. */
+function chips() {
+  const group = screen.getByRole("group", { name: "Traveler" });
+  const buttons = within(group).getAllByRole("button");
+  return { names: buttons.map((b) => b.textContent), on: buttons.find((b) => b.getAttribute("aria-pressed") === "true")?.textContent };
+}
+
+function chip(name: string) {
+  fireEvent.click(within(screen.getByRole("group", { name: "Traveler" })).getByRole("button", { name }));
+}
+
+/** Each Traveler group's heading text, in order. */
+function headings() {
+  return within(screen.getByRole("region", { name: "Repayments" }))
+    .getAllByRole("heading", { level: 3 })
+    .map((h) => h.textContent);
 }
 
 beforeEach(() => localStorage.clear());
@@ -223,4 +251,107 @@ test("the Dashboard shows a Repayment as soon as it's recorded", async () => {
 
   const updated = await screen.findByRole("list", { name: "Trip totals" });
   expect(within(updated).getByText("Received").parentElement).toHaveTextContent("50.00");
+});
+
+test("All groups Repayments by Traveler in roster order, leaving out those with none, with each one's total and the grand total", async () => {
+  fakeApi({
+    travelers: [OLIVIA, MAX, THEO, UMA],
+    repayments: [
+      repayment({ id: "r3", travelerId: "theo", name: "Theo", amount: 30_00, date: "2027-02-03" }),
+      repayment({ id: "r2", travelerId: "uma", name: "Uma", amount: 5_00, date: "2027-02-02" }),
+      repayment({ id: "r1", travelerId: "theo", name: "Theo", amount: 20_00, date: "2027-02-01" }),
+    ],
+  });
+  render(<App />);
+  await openTab("Repayments");
+
+  await screen.findByRole("group", { name: "Traveler" });
+  // Max has none, so has no group; Theo comes before Uma, as on the roster.
+  expect(headings()).toEqual(["Theo50.00", "Uma5.00"]);
+  expect(screen.getByText("3 Repayments").parentElement).toHaveTextContent("Total 55.00");
+  // Newest first within a group.
+  const theos = within(screen.getByRole("list", { name: "Theo Repayments" })).getAllByRole("listitem");
+  expect(theos.map((li) => li.textContent)).toEqual([expect.stringContaining("30.00"), expect.stringContaining("20.00")]);
+});
+
+test("there's a chip per Traveler in roster order: never the Conductor, and a deactivated one only with Repayments", async () => {
+  fakeApi({
+    travelers: [OLIVIA, MAX, { ...THEO, active: false }, { ...UMA, active: false }],
+    repayments: [repayment({ travelerId: "uma", name: "Uma" })],
+  });
+  render(<App />);
+  await openTab("Repayments");
+
+  await screen.findByRole("group", { name: "Traveler" });
+  expect(chips()).toEqual({ names: ["All", "Max", "Uma"], on: "All" });
+});
+
+test("a Traveler's chip shows their figures, then only their Repayments, newest first", async () => {
+  fakeApi({
+    repayments: [
+      repayment({ id: "r3", travelerId: "theo", name: "Theo", amount: 30_00, date: "2027-02-03" }),
+      repayment({ id: "r2", travelerId: "max", name: "Max", amount: 5_00, date: "2027-02-02" }),
+      repayment({ id: "r1", travelerId: "theo", name: "Theo", amount: 20_00, date: "2027-02-01" }),
+    ],
+  });
+  render(<App />);
+  await openTab("Repayments");
+
+  await screen.findByRole("group", { name: "Traveler" });
+  chip("Theo");
+
+  const summary = screen.getByRole("region", { name: "Theo's Balance" });
+  expect(summary).toHaveTextContent("Partially paid");
+  expect(summary).toHaveTextContent("Shares100.00");
+  expect(summary).toHaveTextContent("Repaid50.00");
+  expect(summary).toHaveTextContent("Balance50.00");
+  expect(listed()).toEqual([expect.stringContaining("30.00"), expect.stringContaining("20.00")]);
+  expect(listed().join()).not.toContain("Max");
+});
+
+test("a Traveler with no Repayments still has a chip, with their figures and nothing listed", async () => {
+  fakeApi({ repayments: [repayment()] });
+  render(<App />);
+  await openTab("Repayments");
+
+  await screen.findByRole("group", { name: "Traveler" });
+  chip("Max");
+
+  expect(screen.getByRole("region", { name: "Max's Balance" })).toHaveTextContent("Unpaid");
+  expect(screen.getByText("No Repayments yet.")).toBeInTheDocument();
+  expect(listed()).toEqual([]);
+});
+
+test("recording a Repayment from a Traveler's chip updates their figures and keeps the chip on", async () => {
+  fakeApi({ repayments: [repayment({ amount: 20_00 })] });
+  render(<App />);
+  await openTab("Repayments");
+
+  await screen.findByRole("group", { name: "Traveler" });
+  chip("Theo");
+  expect(screen.getByRole("region", { name: "Theo's Balance" })).toHaveTextContent("Repaid20.00");
+
+  fireEvent.click(screen.getByRole("button", { name: "Record a Repayment" }));
+  fill("From", "theo");
+  fill("Amount", "80");
+  fill("Date paid", "2027-02-10");
+  fireEvent.submit(screen.getByRole("button", { name: "Save Repayment" }));
+
+  await waitFor(() => expect(screen.getByRole("region", { name: "Theo's Balance" })).toHaveTextContent("Repaid100.00"));
+  expect(screen.getByRole("region", { name: "Theo's Balance" })).toHaveTextContent("Paid");
+  expect(chips().on).toBe("Theo");
+  expect(listed()).toHaveLength(2);
+});
+
+test("tapping a Traveler on the Dashboard opens their Repayments", async () => {
+  fakeApi({ repayments: [repayment(), repayment({ id: "r2", travelerId: "max", name: "Max", amount: 5_00 })] });
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Theo's Repayments" }));
+
+  const tabs = screen.getByRole("navigation", { name: "Screens" });
+  expect(within(tabs).getByRole("button", { name: "Repayments" })).toHaveAttribute("aria-current", "page");
+  await screen.findByRole("region", { name: "Theo's Balance" });
+  expect(chips().on).toBe("Theo");
+  expect(listed()).toEqual([expect.stringContaining("1,330.00")]);
 });

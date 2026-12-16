@@ -56,9 +56,21 @@ export type Tab = { name: string; content: ReactNode };
 /**
  * Screens behind a bottom tab bar, opening on the first. Every screen stays mounted and the others
  * are hidden, so switching back keeps its place (and doesn't load it again).
+ * The open tab is kept here, unless current and onSelect are given to keep it outside (so one
+ * screen can open another).
  */
-export function Tabs({ tabs }: { tabs: Tab[] }) {
-  const [current, setCurrent] = useState(tabs[0].name);
+export function Tabs({
+  tabs,
+  current: given,
+  onSelect,
+}: {
+  tabs: Tab[];
+  current?: string;
+  onSelect?: (name: string) => void;
+}) {
+  const [own, setOwn] = useState(tabs[0].name);
+  const current = onSelect ? (given ?? tabs[0].name) : own;
+  const setCurrent = onSelect ?? setOwn;
   return (
     <>
       {tabs.map((tab) => (

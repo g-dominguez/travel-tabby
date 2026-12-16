@@ -9,7 +9,7 @@ with everything in it:
     TRIP#<trip id>   EMAIL#<email>       a guard: this email is taken on this Trip
     TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together
     TRIP#<trip id>   REPAYMENT#<id>      a Repayment: which Traveler, amount, date, method, note
-    TRIP#<trip id>   STOP#<id>           a Stop on the itinerary: name, arrival and departure dates
+    TRIP#<trip id>   STOP#<id>           a Stop on the itinerary: name, arrival and departure dates, Group Details
     TRIP#<trip id>   EXTRACTIONS#<day>   how many Booking Confirmations the Trip has had read that day (UTC)
     TRIP#<trip id>   FORWARDING          the Trip's current Forwarding Address, if forwarding is on
     TRIP#<trip id>   DRAFT#<message id>  an Expense Draft from a forwarded email: extracted fields, subject, when it arrived
@@ -24,7 +24,7 @@ This module knows nothing about who is allowed to do what: that's access.py.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import cache
@@ -392,21 +392,32 @@ class Stop:
     name: str
     arrival_date: str
     departure_date: str
+    # Only the Group Details fields that are filled in, by their API names ("checkIn": "15:00").
+    group_details: dict[str, str] = field(default_factory=dict)
 
 
 def add_stop(trip_id: str, stop: Stop) -> None:
     _table().put_item(Item=_stop_item(trip_id, stop), ConditionExpression="attribute_not_exists(pk)")
 
 
-def replace_stop(trip_id: str, stop: Stop) -> None:
-    """Save an edited Stop over the old one. Raises NoSuchStop if it was deleted
-    meanwhile, rather than bringing it back."""
+def replace_stop(trip_id: str, stop: Stop) -> Stop:
+    """Save an edited Stop's name and dates over the old ones, keeping its Group Details,
+    and return the Stop. Raises NoSuchStop if it was deleted meanwhile, rather than bringing it back."""
     try:
-        _table().put_item(Item=_stop_item(trip_id, stop), ConditionExpression="attribute_exists(pk)")
+        result = _table().update_item(
+            Key={"pk": _trip_pk(trip_id), "sk": f"STOP#{stop.id}"},
+            # "name" is a DynamoDB reserved word, so it goes by a placeholder.
+            UpdateExpression="SET #name = :name, arrivalDate = :arrival, departureDate = :departure",
+            ExpressionAttributeNames={"#name": "name"},
+            ExpressionAttributeValues={":name": stop.name, ":arrival": stop.arrival_date, ":departure": stop.departure_date},
+            ConditionExpression="attribute_exists(pk)",
+            ReturnValues="ALL_NEW",
+        )
     except ClientError as error:
         if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
             raise NoSuchStop from None
         raise
+    return _stop_from(result["Attributes"])
 
 
 def delete_stop(trip_id: str, stop_id: str) -> None:
@@ -417,6 +428,24 @@ def delete_stop(trip_id: str, stop_id: str) -> None:
         if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
             raise NoSuchStop from None
         raise
+
+
+def set_group_details(trip_id: str, stop_id: str, details: dict[str, str]) -> Stop:
+    """Replace a Stop's Group Details, leaving its name and dates alone, and return the Stop.
+    Raises NoSuchStop if it isn't there."""
+    try:
+        result = _table().update_item(
+            Key={"pk": _trip_pk(trip_id), "sk": f"STOP#{stop_id}"},
+            UpdateExpression="SET groupDetails = :details",
+            ExpressionAttributeValues={":details": details},
+            ConditionExpression="attribute_exists(pk)",
+            ReturnValues="ALL_NEW",
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchStop from None
+        raise
+    return _stop_from(result["Attributes"])
 
 
 def stops(trip_id: str) -> list[Stop]:
@@ -435,6 +464,7 @@ def _stop_item(trip_id: str, stop: Stop) -> dict:
         "name": stop.name,
         "arrivalDate": stop.arrival_date,
         "departureDate": stop.departure_date,
+        "groupDetails": stop.group_details,
     }
 
 
@@ -444,6 +474,7 @@ def _stop_from(item: dict) -> Stop:
         name=item["name"],
         arrival_date=item["arrivalDate"],
         departure_date=item["departureDate"],
+        group_details=item.get("groupDetails", {}),
     )
 
 

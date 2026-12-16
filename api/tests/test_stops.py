@@ -44,7 +44,7 @@ def test_the_conductor_adds_a_stop_and_it_is_on_the_itinerary(api: Api, trip_id:
     added = api("POST", f"/api/trips/{trip_id}/stops", claims=OWNER, body=stop("Lisbon", "2027-06-01", "2027-06-05"))
 
     assert added.status == 201, added.body
-    assert added.body == {"id": added.body["id"], "name": "Lisbon", "arrivalDate": "2027-06-01", "departureDate": "2027-06-05"}
+    assert added.body == {"id": added.body["id"], "name": "Lisbon", "arrivalDate": "2027-06-01", "departureDate": "2027-06-05", "groupDetails": {}}
     listed = api("GET", f"/api/trips/{trip_id}/stops", claims=OWNER)
     assert listed.status == 200
     assert listed.body == {"stops": [added.body]}
@@ -145,7 +145,7 @@ def test_the_conductor_edits_a_stop(api: Api, trip_id: str):
     edited = api("PUT", f"/api/trips/{trip_id}/stops/{lisbon['id']}", claims=OWNER, body=stop("Lisboa", "2027-06-02", "2027-06-06"))
 
     assert edited.status == 200, edited.body
-    changed = {"id": lisbon["id"], "name": "Lisboa", "arrivalDate": "2027-06-02", "departureDate": "2027-06-06"}
+    changed = {"id": lisbon["id"], "name": "Lisboa", "arrivalDate": "2027-06-02", "departureDate": "2027-06-06", "groupDetails": {}}
     assert edited.body == changed
     assert api("GET", f"/api/trips/{trip_id}/stops", claims=THEO).body == {"stops": [changed]}
 

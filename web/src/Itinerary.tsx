@@ -2,19 +2,24 @@ import { type FormEvent, useEffect, useId, useState } from "react";
 import { apiDelete, apiGet, apiSend, Refused, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import type { Stop, StopRequest } from "./stops";
+import { StopPage } from "./StopPage";
 import { dateRange, type Trip } from "./trips";
 import { card, fieldLabel, input, Loading, primaryButton, Problem, smallButton, textButton } from "./ui";
 
 type State =
   | { kind: "loading" }
   | { kind: "error" }
-  /** editing: "new" while adding a Stop, the ID of the one being edited, or null while showing the list. */
-  | { kind: "ok"; stops: Stop[]; editing: string | null };
+  /**
+   * editing: "new" while adding a Stop, the ID of the one being edited, or null.
+   * viewing: the ID of the Stop whose page is open, or null. With neither, the list shows.
+   */
+  | { kind: "ok"; stops: Stop[]; editing: string | null; viewing: string | null };
 
 /**
  * The Itinerary tab: the Trip's Stops in date order, the same for everyone on the Trip.
  * Only the Conductor gets the controls to change them (a preview shows what the Traveler sees:
- * none). Adding or editing a Stop shows its form in place of the list.
+ * none). Adding or editing a Stop shows its form in place of the list, and tapping a Stop
+ * opens its Stop page there, with its Group Details.
  */
 export function Itinerary({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; onSignedOut: () => void }) {
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -25,17 +30,18 @@ export function Itinerary({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip;
 
   useEffect(() => {
     apiGet<{ stops: Stop[] }>(auth, path)
-      .then(({ stops }) => setState({ kind: "ok", stops, editing: null }))
+      .then(({ stops }) => setState({ kind: "ok", stops, editing: null, viewing: null }))
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
   }, [auth, path, onSignedOut]);
 
   if (state.kind === "loading") return <Loading>Loading the itinerary…</Loading>;
   if (state.kind === "error") return <Problem>Couldn't load the itinerary.</Problem>;
 
-  const { stops, editing } = state;
-  const show = (next: Stop[]) => setState({ kind: "ok", stops: inDateOrder(next), editing: null });
+  const { stops, editing, viewing } = state;
+  const show = (next: Stop[]) => setState({ kind: "ok", stops: inDateOrder(next), editing: null, viewing: null });
 
   const editingStop = stops.find((s) => s.id === editing);
+  const viewingStop = stops.find((s) => s.id === viewing);
 
   async function save(request: StopRequest) {
     if (editingStop) {
@@ -63,7 +69,17 @@ export function Itinerary({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip;
       <h2 id={headingId} className="sr-only">
         Itinerary
       </h2>
-      {editing ? (
+      {viewingStop ? (
+        <StopPage
+          auth={auth}
+          path={`${path}/${viewingStop.id}`}
+          stop={viewingStop}
+          canChange={canChange}
+          onSaved={(saved) => setState({ ...state, stops: stops.map((s) => (s.id === saved.id ? saved : s)) })}
+          onBack={() => setState({ ...state, viewing: null })}
+          onSignedOut={onSignedOut}
+        />
+      ) : editing ? (
         <StopForm
           key={editing}
           trip={trip}
@@ -89,8 +105,19 @@ export function Itinerary({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip;
             <ol aria-label="Stops" className="space-y-3">
               {stops.map((stop) => (
                 <li key={stop.id} className="rounded-2xl bg-white p-4 text-sm">
-                  <p className="font-semibold">{stop.name}</p>
-                  <p className="text-xs text-muted">{dateRange(stop.arrivalDate, stop.departureDate)}</p>
+                  <button
+                    type="button"
+                    onClick={() => setState({ ...state, viewing: stop.id })}
+                    className="flex w-full items-center text-left"
+                  >
+                    <span className="flex-1">
+                      <span className="block font-semibold">{stop.name}</span>
+                      <span className="block text-xs text-muted">{dateRange(stop.arrivalDate, stop.departureDate)}</span>
+                    </span>
+                    <span aria-hidden="true" className="text-lg text-muted">
+                      ›
+                    </span>
+                  </button>
                   {canChange && (
                     <div className="mt-3 flex justify-end gap-2">
                       <button

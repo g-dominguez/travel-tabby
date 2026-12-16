@@ -4,6 +4,7 @@ Pure functions with no I/O, like repayment_details.py: a request body in,
 clean values out, or BadRequest saying what's wrong.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -52,3 +53,36 @@ def check_trip_dates(start_date: str, end_date: str, stops: list[Stop]) -> None:
             raise BadRequest(
                 f"{stop.name} ({stop.arrival_date} to {stop.departure_date}) would fall outside the Trip's new dates"
             )
+
+
+# Each Group Details field and the most characters it can hold.
+GROUP_DETAILS_LIMITS = {
+    "lodgingName": 100,
+    "address": 300,
+    "checkIn": 5,
+    "checkOut": 5,
+    "wifiName": 100,
+    "wifiPassword": 100,
+    "notes": 2000,
+}
+TIME_FIELDS = {"checkIn", "checkOut"}
+# A plain 24-hour local time, HH:MM. No time zone: "15:00" means 3pm wherever the Stop is (ADR 0008).
+TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+
+
+def group_details(body: Any) -> dict[str, str]:
+    """A Stop's Group Details from a save request: every field is optional, and the
+    whole set is sent every time. Only the fields filled in are kept."""
+    expect_fields(body, set(GROUP_DETAILS_LIMITS))
+    details = {}
+    for name, value in body.items():
+        if not isinstance(value, str):
+            raise BadRequest(f"{name} must be text")
+        value = value.strip()
+        if value and name in TIME_FIELDS and not TIME.fullmatch(value):
+            raise BadRequest(f"{name} must be a time like 15:00")
+        if len(value) > GROUP_DETAILS_LIMITS[name]:
+            raise BadRequest(f"{name} must be {GROUP_DETAILS_LIMITS[name]} characters or fewer")
+        if value:
+            details[name] = value
+    return details

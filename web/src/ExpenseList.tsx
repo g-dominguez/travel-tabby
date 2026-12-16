@@ -16,7 +16,9 @@ import {
   type Share,
   type SplitRequest,
 } from "./expenses";
-import { formatDate, formatMoment, type RosterTraveler, type Trip } from "./trips";
+import type { Plan } from "./plans";
+import type { Stop } from "./stops";
+import { formatDate, formatDay, formatMoment, type RosterTraveler, type Trip } from "./trips";
 import {
   card,
   fieldLabel,
@@ -64,6 +66,15 @@ export function Expenses({
   const [showDrafts, setShowDrafts] = useState(false);
   /** Bumped after a draft is saved or discarded, to load the drafts again: the others' duplicate warnings may have changed. */
   const [draftsChanged, setDraftsChanged] = useState(0);
+  /** The Trip's Stops and Plans, for the form's "For a Stop or Plan" picker. null until loaded, or if they couldn't be. */
+  const [itinerary, setItinerary] = useState<{ stops: Stop[]; plans: Plan[] } | null>(null);
+
+  useEffect(() => {
+    // The picker is extra: if the itinerary can't be loaded, Expenses still save, keeping any link they had.
+    Promise.all([apiGet<{ stops: Stop[] }>(auth, `/api/trips/${trip.id}/stops`), apiGet<{ plans: Plan[] }>(auth, `/api/trips/${trip.id}/plans`)])
+      .then(([{ stops }, { plans }]) => setItinerary({ stops, plans }))
+      .catch(() => setItinerary(null));
+  }, [auth, trip.id]);
 
   useEffect(() => {
     apiGet<{ expenses: Expense[] }>(auth, path)
@@ -146,6 +157,7 @@ export function Expenses({
           travelers={travelers}
           fromDraft={reviewing}
           splitOf={splitOf}
+          linkable={itinerary && linkable(itinerary, expenses)}
           onSubmit={(request) => saveDraft(reviewing, request)}
           onDiscard={() => discardDraft(reviewing)}
           onCancel={() => setState({ ...state, reviewing: undefined })}
@@ -156,6 +168,7 @@ export function Expenses({
           travelers={travelers}
           initial={editingExpense}
           splitOf={splitOf}
+          linkable={itinerary && linkable(itinerary, expenses, editingExpense)}
           // Only when adding: an Expense being edited already has its details.
           readConfirmation={editingExpense ? undefined : readConfirmation}
           // The demo also offers samples, for visitors with no confirmation email of their own to paste.
@@ -281,6 +294,36 @@ function draftName(draft: ExpenseDraft): string {
 }
 
 /** The order the API lists them in: newest charge first, then most recently updated. */
+/** A Stop or Plan the form can link an Expense to. value is "stop:<id>" or "plan:<id>". */
+type Linkable = { value: string; name: string; taken: boolean };
+
+/** The Stops, then the Plans, the form offers. One already linked to another Expense is offered
+ * but can't be picked: a Stop or Plan has one Expense at most (ADR 0008), and the API refuses a second. */
+function linkable(itinerary: { stops: Stop[]; plans: Plan[] }, expenses: Expense[], editing?: Expense): { stops: Linkable[]; plans: Linkable[] } {
+  const others = expenses.filter((e) => e.id !== editing?.id);
+  const stops = [...itinerary.stops].sort((a, b) => a.arrivalDate.localeCompare(b.arrivalDate));
+  const plans = [...itinerary.plans].sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? "").localeCompare(b.time ?? ""));
+  return {
+    stops: stops.map((s) => ({ value: `stop:${s.id}`, name: s.name, taken: others.some((e) => e.stopId === s.id) })),
+    plans: plans.map((p) => ({ value: `plan:${p.id}`, name: `${p.title}, ${formatDay(p.date)}`, taken: others.some((e) => e.planId === p.id) })),
+  };
+}
+
+/** An Expense's link as the picker's value: "stop:<id>", "plan:<id>", or "" for none. */
+function linkOf(expense?: Expense): string {
+  if (expense?.stopId) return `stop:${expense.stopId}`;
+  if (expense?.planId) return `plan:${expense.planId}`;
+  return "";
+}
+
+/** The picker's value as the request's stopId or planId (neither for "None"). */
+function linkRequest(value: string): { stopId: string } | { planId: string } | Record<string, never> {
+  const [kind, id] = [value.slice(0, 5), value.slice(5)];
+  if (kind === "stop:") return { stopId: id };
+  if (kind === "plan:") return { planId: id };
+  return {};
+}
+
 function newestFirst(expenses: Expense[]): Expense[] {
   const key = (e: Expense) => `${e.dateCharged} ${e.lastUpdated}`;
   return [...expenses].sort((a, b) => key(b).localeCompare(key(a)));
@@ -364,6 +407,7 @@ function ExpenseForm({
   initial,
   fromDraft,
   splitOf,
+  linkable,
   readConfirmation,
   samples,
   onSubmit,
@@ -371,6 +415,8 @@ function ExpenseForm({
   onCancel,
 }: {
   travelers: RosterTraveler[];
+  /** The Stops and Plans it can be linked to. null when they couldn't be loaded: then no picker, and an edit keeps its link. */
+  linkable: { stops: Linkable[]; plans: Linkable[] } | null;
   initial?: Expense;
   /** An Expense Draft being reviewed: the form starts filled from it, as a paste fills it, but with nobody ticked. */
   fromDraft?: ExpenseDraft;
@@ -404,6 +450,7 @@ function ExpenseForm({
   /** A new Expense's Category shows the first one until someone picks: until then it counts as empty. */
   const [categoryChosen, setCategoryChosen] = useState(Boolean(initial) || read?.category.value != null);
   const [bookingRef, setBookingRef] = useState(initial?.bookingRef ?? read?.bookingRef.value ?? "");
+  const [link, setLink] = useState(linkOf(initial));
   /** What the last Booking Confirmation read said, kept to show beside each field. */
   const [draft, setDraft] = useState<Draft | null>(fromDraft ? { ...fromDraft.fields, flags: fromDraft.flags } : null);
   /** What's typed in each Traveler's custom amount box, by Traveler ID. */
@@ -447,6 +494,7 @@ function ExpenseForm({
         category: text("category"),
         bookingRef: text("bookingRef"),
         privateNote: text("privateNote"),
+        ...linkRequest(link),
         ...split,
       });
     } catch (error) {
@@ -573,6 +621,28 @@ function ExpenseForm({
         />
       </label>
       <FieldNotes id={`${notesId}-bookingRef`} found={draft?.bookingRef} differs={bookingRef.trim() !== draft?.bookingRef.value} />
+      {linkable && (linkable.stops.length > 0 || linkable.plans.length > 0) && (
+        <label className={`mt-4 ${fieldLabel}`}>
+          For a Stop or Plan (optional)
+          <select value={link} onChange={(event) => setLink(event.target.value)} className={input}>
+            <option value="">None</option>
+            {(["Stops", "Plans"] as const).map((group) => {
+              const choices = group === "Stops" ? linkable.stops : linkable.plans;
+              return (
+                choices.length > 0 && (
+                  <optgroup key={group} label={group}>
+                    {choices.map((choice) => (
+                      <option key={choice.value} value={choice.value} disabled={choice.taken}>
+                        {choice.taken ? `${choice.name} (has an Expense)` : choice.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )
+              );
+            })}
+          </select>
+        </label>
+      )}
       <label className={`mt-4 ${fieldLabel}`}>
         Private note (only you see this)
         <textarea name="privateNote" defaultValue={initial?.privateNote} maxLength={2000} rows={2} className={input} />

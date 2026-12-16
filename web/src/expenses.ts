@@ -16,7 +16,15 @@ export type Expense = {
   privateNote: string;
   lastUpdated: string;
   shares: Share[];
+  /** The Stop this Expense is for (its lodging), if any. An Expense links to one Stop or one Plan at most (ADR 0008). */
+  stopId?: string;
+  /** The Plan this Expense is for (a boat tour), if any. */
+  planId?: string;
 };
+
+/** What a linked Stop or Plan shows of its Expense: the total, and the viewer's own Share if they have one.
+ * The API sends it only to the Conductor and to Travelers with a Share in the Expense. */
+export type LinkedPrice = { id: string; description: string; total: number; myShare?: number };
 
 /** An Expense as a Traveler who isn't the Conductor sees it: the total and their own Share only.
  * The API has no field for anyone else's Share or the private note. */

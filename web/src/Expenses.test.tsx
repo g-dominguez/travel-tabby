@@ -17,6 +17,8 @@ type Expense = {
   privateNote: string;
   lastUpdated: string;
   shares: Share[];
+  stopId?: string;
+  planId?: string;
 };
 
 const OLIVIA = { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true };
@@ -80,6 +82,8 @@ function fakeApi({
   extracted = HARBOR_VIEW as object,
   extractStatus = 200,
   demo = false,
+  stops = [] as { id: string; name: string; arrivalDate: string; departureDate: string; groupDetails: object }[],
+  plans = [] as { id: string; title: string; date: string; travel: boolean }[],
 } = {}) {
   const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
   localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
@@ -119,6 +123,8 @@ function fakeApi({
       if (url === "/api/trips/europe") return Response.json(trip);
       if (url === "/api/trips/europe/expenses" && method === "GET") return Response.json({ expenses });
       if (url === "/api/trips/europe/repayments") return Response.json({ repayments: [] });
+      if (url === "/api/trips/europe/stops") return Response.json({ stops });
+      if (url === "/api/trips/europe/plans") return Response.json({ plans });
       if (url === "/api/trips/europe/dashboard") return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 }, travelers: [] });
       if (url === "/api/trips/europe/drafts" && method === "GET") return Response.json({ drafts });
       const reviewed = drafts.findIndex((d) => url.startsWith(`/api/trips/europe/drafts/${d.id}`));
@@ -718,4 +724,44 @@ test("saving a draft that's already gone says so, instead of asking to try again
   expect(
     await screen.findByText("This draft is gone: it was already saved or discarded, or it expired. Reload to see the Expenses."),
   ).toBeInTheDocument();
+});
+
+const LISBON = { id: "lisbon", name: "Lisbon", arrivalDate: "2027-06-01", departureDate: "2027-06-05", groupDetails: {} };
+const PORTO = { id: "porto", name: "Porto", arrivalDate: "2027-06-05", departureDate: "2027-06-09", groupDetails: {} };
+const BOAT_TOUR = { id: "boat", title: "Boat tour", date: "2027-06-03", travel: false };
+
+test("the Conductor links a new Expense to a Stop, and Stops or Plans that already have an Expense can't be picked", async () => {
+  const { sent } = fakeApi({ stops: [LISBON, PORTO], plans: [BOAT_TOUR], expenses: [expense({ id: "apartment", description: "Porto apartment", stopId: "porto" })] });
+  render(<App />);
+  await openTab("Expenses");
+  fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
+
+  const picker = await screen.findByLabelText("For a Stop or Plan (optional)");
+  expect(within(picker).getByRole("option", { name: "Porto (has an Expense)" })).toBeDisabled();
+  expect(within(picker).getByRole("option", { name: "Boat tour, Thu, Jun 3" })).toBeEnabled();
+  fill("Description", "Lisbon hotel");
+  fill("Date charged", "2027-01-10");
+  fill("Total", "300");
+  fill("For a Stop or Plan (optional)", "stop:lisbon");
+  fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+
+  await screen.findByRole("listitem", { name: "Lisbon hotel" });
+  expect(sent.find((c) => c.method === "POST" && c.url === "/api/trips/europe/expenses")?.body).toMatchObject({ stopId: "lisbon" });
+  expect(sent.find((c) => c.method === "POST" && c.url === "/api/trips/europe/expenses")?.body).not.toHaveProperty("planId");
+});
+
+test("editing an Expense starts from its link, and None takes the link off", async () => {
+  const { sent } = fakeApi({ stops: [LISBON], plans: [BOAT_TOUR], expenses: [expense({ id: "tour", description: "Boat tour", planId: "boat" })] });
+  render(<App />);
+  await openTab("Expenses");
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Boat tour" }));
+
+  expect(await screen.findByLabelText("For a Stop or Plan (optional)")).toHaveValue("plan:boat");
+  fill("For a Stop or Plan (optional)", "");
+  fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
+
+  await waitFor(() => expect(sent.some((c) => c.method === "PUT")).toBe(true));
+  const body = sent.find((c) => c.method === "PUT")!.body;
+  expect(body).not.toHaveProperty("stopId");
+  expect(body).not.toHaveProperty("planId");
 });

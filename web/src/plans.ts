@@ -1,4 +1,5 @@
 /** The API's Plan shape, and where each Plan shows on the itinerary (ADR 0008). */
+import type { LinkedPrice } from "./expenses";
 import type { Stop } from "./stops";
 
 /**
@@ -6,7 +7,17 @@ import type { Stop } from "./stops";
  * with no time zone. Time, place and note are left out when not filled in. A Plan stores its date,
  * never its Stop: which Stop it falls under is worked out here, from the date.
  */
-export type Plan = { id: string; title: string; date: string; time?: string; place?: string; note?: string; travel: boolean };
+export type Plan = {
+  id: string;
+  title: string;
+  date: string;
+  time?: string;
+  place?: string;
+  note?: string;
+  travel: boolean;
+  /** Its linked Expense (a boat tour), only for the Conductor and Travelers with a Share in it. */
+  expense?: LinkedPrice;
+};
 
 /** What the app sends to add or edit a Plan: every field, with "" for any left blank. */
 export type PlanRequest = { title: string; date: string; time: string; place: string; note: string; travel: boolean };

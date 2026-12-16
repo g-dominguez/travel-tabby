@@ -2,7 +2,7 @@ import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { apiSend, Refused, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { EmptyCat } from "./Cat";
-import { PlanDays } from "./PlanDays";
+import { PlanDays, Price } from "./PlanDays";
 import type { Day } from "./plans";
 import { type GroupDetails, mapLink, type Stop } from "./stops";
 import { dateRange, formatTime } from "./trips";
@@ -12,7 +12,8 @@ import { card, fieldLabel, hint, input, label, primaryButton, Problem, smallButt
  * One Stop's page: its Group Details, the same for everyone on the Trip, showing only the fields
  * filled in, then its Plans by day. The address opens a map and the Wi-Fi password copies with a
  * tap. Only the Conductor can edit the Group Details (canChange), which swaps them for their form;
- * Plans are changed from the Itinerary tab.
+ * Plans are changed from the Itinerary tab. A linked Expense shows its total and the viewer's Share,
+ * when the API sends it (never to a Traveler with no Share in it).
  */
 export function StopPage({
   auth,
@@ -38,6 +39,7 @@ export function StopPage({
   const [editing, setEditing] = useState(false);
   const headingId = useId();
   const plansHeadingId = useId();
+  const costHeadingId = useId();
 
   async function save(details: GroupDetails) {
     try {
@@ -69,6 +71,15 @@ export function StopPage({
             </button>
           )}
         </>
+      )}
+      {stop.expense && (
+        <section aria-labelledby={costHeadingId} className={`mt-4 text-sm ${card}`}>
+          <h4 id={costHeadingId} className={label}>
+            Cost
+          </h4>
+          <p className="mt-1 font-semibold">{stop.expense.description}</p>
+          <Price price={stop.expense} />
+        </section>
       )}
       <section aria-labelledby={plansHeadingId} className={`mt-4 ${card}`}>
         <h4 id={plansHeadingId} className={label}>

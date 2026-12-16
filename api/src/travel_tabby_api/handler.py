@@ -237,9 +237,20 @@ def delete_traveler(event: Event, viewer: Viewer, traveler_id: str) -> Response:
 @conductor_only
 def add_expense(event: Event, viewer: Viewer) -> Response:
     """The Conductor logs a booking they paid for, and how it's split into Shares."""
-    expense = _expense(_new_id(), expense_details.expense(_body(event), viewer.trip.travelers))
-    store.add_expense(viewer.trip.id, expense)
+    expense = _expense(_new_id(), _linked(viewer, "", expense_details.expense(_body(event), viewer.trip.travelers)))
+    try:
+        store.add_expense(viewer.trip.id, expense)
+    except store.LinkChanged:
+        return LINK_CHANGED
     return _json(201, _expense_view(expense, viewer.trip))
+
+
+def _linked(viewer: Viewer, expense_id: str, details: expense_details.Details) -> expense_details.Details:
+    """The details, once their Stop or Plan link (if any) is checked against the Trip as it is now."""
+    if details.stop_id or details.plan_id:
+        trip_id = viewer.trip.id
+        expense_details.check_link(details, expense_id, store.stops(trip_id), store.plans(trip_id), store.expenses(trip_id))
+    return details
 
 
 @on_trip
@@ -251,11 +262,14 @@ def edit_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
     if current is None:
         return NOT_FOUND
     had_shares = frozenset(s.traveler_id for s in current.shares)
-    expense = _expense(expense_id, expense_details.expense(_body(event), viewer.trip.travelers, had_shares))
+    details = expense_details.expense(_body(event), viewer.trip.travelers, had_shares)
+    expense = _expense(expense_id, _linked(viewer, expense_id, details))
     try:
-        store.replace_expense(viewer.trip.id, expense)
+        store.replace_expense(viewer.trip.id, expense, was=current)
     except store.NoSuchExpense:
         return NOT_FOUND
+    except store.LinkChanged:
+        return LINK_CHANGED
     return _json(200, _expense_view(expense, viewer.trip))
 
 
@@ -326,6 +340,8 @@ def delete_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
         store.delete_expense(viewer.trip.id, expense_id)
     except store.NoSuchExpense:
         return NOT_FOUND
+    except store.LinkChanged:
+        return LINK_CHANGED
     return _json(200, {"deleted": expense_id})
 
 
@@ -341,6 +357,8 @@ def _expense(expense_id: str, details: expense_details.Details) -> store.Expense
         private_note=details.private_note,
         last_updated=datetime.now(UTC).isoformat(),
         shares=[store.Share(s.traveler, s.amount) for s in details.shares],
+        stop_id=details.stop_id,
+        plan_id=details.plan_id,
     )
 
 
@@ -413,7 +431,16 @@ def _expense_view(expense: store.Expense, trip: store.Trip) -> dict:
         "privateNote": expense.private_note,
         "lastUpdated": expense.last_updated,
         "shares": _shares_view(expense.shares, trip),
-    }
+    } | _link_view(expense)
+
+
+def _link_view(expense: store.Expense) -> dict:
+    """The Stop or Plan an Expense is linked to, if any, as stopId or planId."""
+    if expense.stop_id:
+        return {"stopId": expense.stop_id}
+    if expense.plan_id:
+        return {"planId": expense.plan_id}
+    return {}
 
 
 def _shares_view(shares: list[store.Share], trip: store.Trip) -> list[dict]:
@@ -481,18 +508,19 @@ def edit_stop(event: Event, viewer: Viewer, stop_id: str) -> Response:
         stop = store.replace_stop(viewer.trip.id, edited)
     except store.NoSuchStop:
         return NOT_FOUND
-    return _json(200, _stop_view(stop))
+    return _json(200, _stop_view(stop) | _stop_price(stop.id, viewer))
 
 
 @on_trip
 @conductor_only
 def delete_stop(event: Event, viewer: Viewer, stop_id: str) -> Response:
-    """The Conductor deletes a Stop. No Expense links to one yet (issue 87); when one can,
-    deleting the Stop must leave the Expense in place (ADR 0008)."""
+    """The Conductor deletes a Stop. An Expense linked to it stays, and only loses the link (ADR 0008)."""
     try:
         store.delete_stop(viewer.trip.id, stop_id)
     except store.NoSuchStop:
         return NOT_FOUND
+    except store.LinkChanged:
+        return LINK_CHANGED
     return _json(200, {"deleted": stop_id})
 
 
@@ -505,7 +533,7 @@ def save_group_details(event: Event, viewer: Viewer, stop_id: str) -> Response:
         stop = store.set_group_details(viewer.trip.id, stop_id, details)
     except store.NoSuchStop:
         return NOT_FOUND
-    return _json(200, _stop_view(stop))
+    return _json(200, _stop_view(stop) | _stop_price(stop.id, viewer))
 
 
 def _stop(stop_id: str, details: stop_details.Details) -> store.Stop:
@@ -516,7 +544,8 @@ def _stop(stop_id: str, details: stop_details.Details) -> store.Stop:
 def list_stops(event: Event, viewer: Viewer) -> Response:
     """Every Stop on the Trip, for everyone on it, in date order. Stops never overlap, so arrival dates are enough."""
     stops = sorted(store.stops(viewer.trip.id), key=lambda s: s.arrival_date)
-    return _json(200, {"stops": [_stop_view(s) for s in stops]})
+    by_stop = {e.stop_id: e for e in store.expenses(viewer.trip.id) if e.stop_id}
+    return _json(200, {"stops": [_stop_view(s) | _linked_price(by_stop.get(s.id), viewer) for s in stops]})
 
 
 @on_trip
@@ -537,18 +566,19 @@ def edit_plan(event: Event, viewer: Viewer, plan_id: str) -> Response:
         store.replace_plan(viewer.trip.id, plan)
     except store.NoSuchPlan:
         return NOT_FOUND
-    return _json(200, _plan_view(plan))
+    return _json(200, _plan_view(plan) | _plan_price(plan.id, viewer))
 
 
 @on_trip
 @conductor_only
 def delete_plan(event: Event, viewer: Viewer, plan_id: str) -> Response:
-    """The Conductor deletes a Plan. No Expense links to one yet (issue 87); when one can,
-    deleting the Plan must leave the Expense in place (ADR 0008)."""
+    """The Conductor deletes a Plan. An Expense linked to it stays, and only loses the link (ADR 0008)."""
     try:
         store.delete_plan(viewer.trip.id, plan_id)
     except store.NoSuchPlan:
         return NOT_FOUND
+    except store.LinkChanged:
+        return LINK_CHANGED
     return _json(200, {"deleted": plan_id})
 
 
@@ -568,7 +598,8 @@ def _plan(plan_id: str, details: plan_details.Details) -> store.Plan:
 def list_plans(event: Event, viewer: Viewer) -> Response:
     """Every Plan on the Trip, for everyone on it, by date."""
     plans = sorted(store.plans(viewer.trip.id), key=lambda p: p.date)
-    return _json(200, {"plans": [_plan_view(p) for p in plans]})
+    by_plan = {e.plan_id: e for e in store.expenses(viewer.trip.id) if e.plan_id}
+    return _json(200, {"plans": [_plan_view(p) | _linked_price(by_plan.get(p.id), viewer) for p in plans]})
 
 
 def _plan_view(plan: store.Plan) -> dict:
@@ -579,6 +610,33 @@ def _plan_view(plan: store.Plan) -> dict:
             view[name] = getattr(plan, name)
     view["travel"] = plan.travel
     return view
+
+
+def _stop_price(stop_id: str, viewer: Viewer) -> dict:
+    """A Stop's linked price, for answering an edit with the Stop as the list shows it."""
+    return _linked_price(next((e for e in store.expenses(viewer.trip.id) if e.stop_id == stop_id), None), viewer)
+
+
+def _plan_price(plan_id: str, viewer: Viewer) -> dict:
+    """A Plan's linked price, for answering an edit with the Plan as the list shows it."""
+    return _linked_price(next((e for e in store.expenses(viewer.trip.id) if e.plan_id == plan_id), None), viewer)
+
+
+def _linked_price(expense: store.Expense | None, viewer: Viewer) -> dict:
+    """What a Stop or Plan shows of its linked Expense: the total and the viewer's own Share.
+
+    A Traveler with no Share in it gets nothing at all, not even that there is an
+    Expense: they never see an Expense they have no Share in. The Conductor sees
+    every linked Expense, with myShare only if they have a Share in it."""
+    if expense is None:
+        return {}
+    share = _share_of(expense, viewer.traveler)
+    if share is None and not viewer.is_conductor:
+        return {}
+    price = {"id": expense.id, "description": expense.description, "total": expense.total}
+    if share is not None:
+        price["myShare"] = share.amount
+    return {"expense": price}
 
 
 def _stop_view(stop: store.Stop) -> dict:
@@ -745,11 +803,13 @@ def list_drafts(event: Event, viewer: Viewer) -> Response:
 def save_draft(event: Event, viewer: Viewer, draft_id: str) -> Response:
     """The Conductor saves a reviewed draft: it becomes an Expense, sent like Add Expense's,
     and the draft is gone. A draft already saved, discarded or expired is not-found."""
-    expense = _expense(_new_id(), expense_details.expense(_body(event), viewer.trip.travelers))
+    expense = _expense(_new_id(), _linked(viewer, "", expense_details.expense(_body(event), viewer.trip.travelers)))
     try:
         store.save_expense_draft(viewer.trip.id, draft_id, expense)
     except store.NoSuchDraft:
         return NOT_FOUND
+    except store.LinkChanged:
+        return LINK_CHANGED
     return _json(201, _expense_view(expense, viewer.trip))
 
 
@@ -910,3 +970,5 @@ def _json(status: int, body: object) -> Response:
 
 
 NOT_FOUND = _json(404, {"error": "not found"})
+# Two saves raced and the Stop or Plan changed between checking it and saving: nothing was saved.
+LINK_CHANGED = _json(409, {"error": "That Stop or Plan changed while saving. Reload and try again."})

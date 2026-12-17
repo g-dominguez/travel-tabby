@@ -6,18 +6,18 @@ import { card, fieldLabel, hint, input, label, primaryButton, Problem, secondary
 /** A Personal Note as its author sees it. */
 type Note = { text: string; shared: boolean };
 
-/** The API's answer about the Personal Notes on the Trip or a Stop (see handler.py): what this person may see, and do. */
+/** The API's answer about the Personal Notes on the Trip, a Stop or a Plan (see handler.py): what this person may see, and do. */
 type Notes = {
   you: { id: string; canWrite: boolean };
   mine: Note | null;
   shared: { authorId: string; authorName: string; text: string; canDelete: boolean }[];
 };
 
-/** The heading level that fits where the notes are: under the Trip tab's, or under a Stop's name. */
-type Heading = "h2" | "h4";
+/** The heading level that fits where the notes are: under the Trip tab's, a Stop's name, or a Plan's day. */
+type Heading = "h2" | "h4" | "h5";
 
 /**
- * The Personal Notes on the Trip tab or a Stop page (ADR 0009): your own note on it, Private or
+ * The Personal Notes on the Trip tab, a Stop page or an open Plan (ADR 0009): your own note on it, Private or
  * Shared, and below it everyone else's Shared notes, which the Conductor can delete but not edit.
  * The API decides who may see and do what: a Private note never reaches anyone but its author,
  * and canWrite is false in a preview and once deactivated.
@@ -32,7 +32,7 @@ export function PersonalNotes({
   auth: Auth;
   /** The notes' API path, like /api/trips/europe/notes or /api/trips/europe/stops/lisbon/notes. */
   path: string;
-  /** What they're on, for the empty state: "the Trip", "this Stop". */
+  /** What they're on, for the empty state: "the Trip", "this Stop", "this Plan". */
   on: string;
   heading?: Heading;
   onSignedOut: () => void;

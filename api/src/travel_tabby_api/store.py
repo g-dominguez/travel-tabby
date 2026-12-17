@@ -10,11 +10,11 @@ with everything in it:
     TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together, and any linked Stop or Plan
     TRIP#<trip id>   REPAYMENT#<id>      a Repayment: which Traveler, amount, date, method, note
     TRIP#<trip id>   STOP#<id>           a Stop on the itinerary: name, arrival and departure dates, Group Details, any linked Expense, how many note writes it has had
-    TRIP#<trip id>   PLAN#<id>           a Plan on the itinerary: title, date, and any time, place, note; Travel or not; any linked Expense
+    TRIP#<trip id>   PLAN#<id>           a Plan on the itinerary: title, date, and any time, place, note; Travel or not; any linked Expense, how many note writes it has had
     TRIP#<trip id>   EXTRACTIONS#<day>   how many Booking Confirmations the Trip has had read that day (UTC)
     TRIP#<trip id>   FORWARDING          the Trip's current Forwarding Address, if forwarding is on
     TRIP#<trip id>   DRAFT#<message id>  an Expense Draft from a forwarded email: extracted fields, subject, when it arrived
-    TRIP#<trip id>   NOTE#<on>#<author>  a Traveler's Personal Note on the Trip (<on> is TRIP) or a Stop (STOP#<id>): author, text, Shared or Private
+    TRIP#<trip id>   NOTE#<on>#<author>  a Traveler's Personal Note on the Trip (<on> is TRIP), a Stop (STOP#<id>) or a Plan (PLAN#<id>): author, text, Shared or Private
     ADDRESS#<addr>   ADDRESS             which Trip a current Forwarding Address belongs to: one read from address to Trip
     DEMO             EXTRACTIONS#<day>   on the demo stage only: how many it has had read that day, across every Trip
 
@@ -67,7 +67,7 @@ class NoSuchNote(Exception):
 
 
 class NoSuchTarget(Exception):
-    """The Stop a Personal Note is on isn't there (any more)."""
+    """The Stop or Plan a Personal Note is on isn't there (any more)."""
 
 
 class AuthorInactive(Exception):
@@ -76,7 +76,7 @@ class AuthorInactive(Exception):
 
 class LinkChanged(Exception):
     """An Expense's Stop or Plan was deleted, or linked to another Expense, while it was being saved;
-    or a Personal Note was saved on a Stop while it was being deleted."""
+    or a Personal Note was saved on a Stop or Plan while it was being deleted."""
 
 
 @dataclass(frozen=True)
@@ -955,8 +955,8 @@ def replace_plan(trip_id: str, plan: Plan) -> None:
 
 
 def delete_plan(trip_id: str, plan_id: str) -> None:
-    """Delete a Plan. A linked Expense stays, and only loses its link (ADR 0008).
-    Raises NoSuchPlan if it isn't there, and LinkChanged if its link changed meanwhile."""
+    """Delete a Plan and its Personal Notes. A linked Expense stays, and only loses its link (ADR 0008).
+    Raises NoSuchPlan if it isn't there, and LinkChanged if its link or notes changed meanwhile."""
     if not _delete_linked(trip_id, f"PLAN#{plan_id}", "planId"):
         raise NoSuchPlan
 
@@ -1015,6 +1015,12 @@ def _delete_linked(trip_id: str, sk: str, link_field: str) -> bool:
     return True
 
 
+def has_plan(trip_id: str, plan_id: str) -> bool:
+    """Whether the Trip has this Plan."""
+    item = _table().get_item(Key={"pk": _trip_pk(trip_id), "sk": f"PLAN#{plan_id}"}, ConsistentRead=True, ProjectionExpression="pk")
+    return "Item" in item
+
+
 def plans(trip_id: str) -> list[Plan]:
     """Every Plan on a Trip, in no particular order."""
     items = _query_all(
@@ -1066,13 +1072,18 @@ def stop_notes(stop_id: str) -> str:
     return f"STOP#{stop_id}"
 
 
+def plan_notes(plan_id: str) -> str:
+    """What a note is on, for notes on a Plan: the Plan's own sort key."""
+    return f"PLAN#{plan_id}"
+
+
 def put_note(trip_id: str, on: str, note: PersonalNote) -> None:
     """Save a Traveler's Personal Note, replacing any they had on the same target. Raises
     AuthorInactive unless the author is still on the Trip and active when it's written, and
-    NoSuchTarget if it's on a Stop that isn't there.
+    NoSuchTarget if it's on a Stop or Plan that isn't there.
 
-    A note on a Stop also counts one more note write on the Stop, in the same transaction:
-    deleting the Stop checks that count, so a note saved while the Stop is being deleted
+    A note on a Stop or Plan also counts one more note write on it, in the same transaction:
+    deleting it checks that count, so a note saved while it's being deleted
     either goes with it or stops the delete, and is never left behind (see _delete_linked)."""
     item = {"pk": _trip_pk(trip_id), "sk": _note_sk(on, note.author_id), "authorId": note.author_id, "text": note.text, "shared": note.shared}
     target = []
@@ -1116,7 +1127,7 @@ def delete_note(trip_id: str, on: str, author_id: str, *, by_author: bool) -> No
 def _transact_as_author(trip_id: str, author_id: str, write: dict, *target: dict) -> None:
     """One write of an author's own item, all or nothing with a check that the author is still
     on the Trip and active, so a Traveler deactivated or deleted mid-request changes nothing,
-    and with any write to the Stop it's on, which raises NoSuchTarget if that Stop is gone."""
+    and with any write to the Stop or Plan it's on, which raises NoSuchTarget if that is gone."""
     check = {
         "ConditionCheck": {
             "TableName": _table().name,

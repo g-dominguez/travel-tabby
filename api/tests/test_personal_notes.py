@@ -1,8 +1,8 @@
-"""Personal Notes on the Trip and on each Stop (ADR 0009).
+"""Personal Notes on the Trip, and on each Stop and Plan (ADR 0009).
 
 Each Traveler, the Conductor included, has at most one Personal Note on the
-Trip, and one on each Stop. Every rule here holds for both, so each test runs
-once for a note on the Trip and once for a note on a Stop. It is Private (only its author ever gets it back) or Shared (everyone on
+Trip, and one on each Stop and each Plan. Every rule here holds for all three,
+so each test runs once for a note on the Trip, once on a Stop and once on a Plan. It is Private (only its author ever gets it back) or Shared (everyone on
 the Trip reads it, with the author's name). Only the author writes, edits or
 switches it; the Conductor can delete someone else's Shared note but not edit it.
 """
@@ -45,11 +45,15 @@ def who(api: Api, trip_id: str) -> dict[str, str]:
     return {t["name"]: t["id"] for t in api("GET", f"/api/trips/{trip_id}", claims=OWNER).body["travelers"]}
 
 
-@pytest.fixture(params=["trip", "stop"], ids=["on the trip", "on a stop"])
+@pytest.fixture(params=["trip", "stop", "plan"], ids=["on the trip", "on a stop", "on a plan"])
 def notes(request, api: Api, trip_id: str) -> str:
-    """The API path of the notes on one target: the Trip itself, or a Stop on it."""
+    """The API path of the notes on one target: the Trip itself, or a Stop or Plan on it."""
     if request.param == "trip":
         return f"/api/trips/{trip_id}/notes"
+    if request.param == "plan":
+        flight = {"title": "Flight to London", "date": "2027-06-01", "travel": True}
+        plan_id = api("POST", f"/api/trips/{trip_id}/plans", claims=OWNER, body=flight).body["id"]
+        return f"/api/trips/{trip_id}/plans/{plan_id}/notes"
     london = {"name": "London", "arrivalDate": "2027-06-01", "departureDate": "2027-06-05"}
     stop_id = api("POST", f"/api/trips/{trip_id}/stops", claims=OWNER, body=london).body["id"]
     return f"/api/trips/{trip_id}/stops/{stop_id}/notes"

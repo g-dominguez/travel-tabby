@@ -46,21 +46,22 @@ type Sent = { method: string; url: string; body: any };
 
 type Note = { text: string; shared: boolean };
 type SharedNote = { authorId: string; authorName: string; text: string; canDelete: boolean };
-/** The Personal Notes on one Stop as the API answers them (ADR 0009). */
-type StopNotes = { mine: Note | null; shared: SharedNote[] };
+/** The Personal Notes on one Stop or Plan as the API answers them (ADR 0009). */
+type TargetNotes = { mine: Note | null; shared: SharedNote[] };
 
 /**
  * Signed in as Olivia, the Conductor (or as Theo). Stands in for our API, Stops and Plans included:
  * it keeps the Stops it's sent, in date order, and refuses any that overlap, as the real one does.
  * It keeps Plans as sent, and refuses a Plan from anyone but the Conductor.
- * A request carrying X-Preview-As gets what that Traveler would get. It keeps each Stop's Personal Notes
- * (notes, by Stop ID), and tells the Conductor how many deleting a Stop takes with it (notesOnDelete).
+ * A request carrying X-Preview-As gets what that Traveler would get. It keeps each Stop's and Plan's
+ * Personal Notes (notes, by Stop or Plan ID), and tells the Conductor how many deleting one takes
+ * with it (notesOnDelete).
  */
 function fakeApi({
   isConductor = true,
   stops = [LISBON, PORTO] as Stop[],
   plans = [] as Plan[],
-  notes = {} as Record<string, StopNotes>,
+  notes = {} as Record<string, TargetNotes>,
   notesOnDelete = {} as Record<string, number>,
 } = {}) {
   const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
@@ -114,7 +115,7 @@ function fakeApi({
         saved = saved.map((s) => (s.id === details[1] ? { ...s, groupDetails: filled } : s));
         return Response.json(saved.find((s) => s.id === details[1]));
       }
-      const stopNotes = url.match(/^\/api\/trips\/europe\/stops\/([^/]+)\/notes(?:\/([^/]+))?$/);
+      const stopNotes = url.match(/^\/api\/trips\/europe\/(?:stops|plans)\/([^/]+)\/notes(?:\/([^/]+))?$/);
       if (stopNotes && method === "GET") {
         const { mine, shared } = notes[stopNotes[1]] ?? { mine: null, shared: [] };
         return Response.json({ you: { id: isConductor ? "olivia" : "theo", canWrite: asConductor || !isConductor }, mine, shared });
@@ -124,7 +125,7 @@ function fakeApi({
         notes[stopNotes[1]] = { shared: notes[stopNotes[1]]?.shared ?? [], mine: note.text.trim() ? note : null };
         return Response.json(notes[stopNotes[1]].mine);
       }
-      const deleting = url.match(/^\/api\/trips\/europe\/stops\/([^/]+)\/deleting$/);
+      const deleting = url.match(/^\/api\/trips\/europe\/(?:stops|plans)\/([^/]+)\/deleting$/);
       if (deleting) {
         if (!asConductor) return Response.json({ error: "only the Conductor can do that" }, { status: 403 });
         return Response.json({ personalNotes: notesOnDelete[deleting[1]] ?? 0 });
@@ -448,7 +449,7 @@ test("a Traveler sees each Plan under its Stop, and Travel between the two Stops
   expect(place).toHaveAttribute("href", "https://www.google.com/maps/search/?api=1&query=Cais%20do%20Sodr%C3%A9");
   expect(lisbon).not.toHaveTextContent("Train to Sintra");
   expect(await stopCard("Sintra")).not.toHaveTextContent("Train to Sintra");
-  expect(screen.getByRole("list", { name: "Itinerary" })).toHaveTextContent(/Lisbon.*Boat tour.*Sat, Jun 5\s*9:00 AM.*Train to Sintra\s*Sintra/);
+  expect(screen.getByRole("list", { name: "Itinerary" })).toHaveTextContent(/Lisbon.*Boat tour.*Sat, Jun 5\s*9:00 AM.*Train to Sintra›?\s*Sintra/);
   expect(screen.queryByRole("button", { name: /add a plan/i })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /edit|delete/i })).not.toBeInTheDocument();
 });
@@ -514,6 +515,59 @@ test("the Conductor deletes a Plan, once confirmed", async () => {
   await waitFor(async () => expect(await stopCard("Lisbon")).not.toHaveTextContent("Boat tour"));
   expect(window.confirm).toHaveBeenCalledWith("Delete the Plan Boat tour?");
   expect(sent).toContainEqual({ method: "DELETE", url: "/api/trips/europe/plans/boat", body: undefined });
+});
+
+test("tapping a Plan opens it in place with your own Personal Note and the others' Shared ones, and tapping again closes it", async () => {
+  fakeApi({
+    isConductor: false,
+    plans: [BOAT_TOUR],
+    notes: {
+      boat: {
+        mine: { text: "Booking ref ABC123", shared: false },
+        shared: [{ authorId: "max", authorName: "Max", text: "Seats 4A and 4B", canDelete: false }],
+      },
+    },
+  });
+  render(<App />);
+  await openTab("Itinerary");
+  const lisbon = await stopCard("Lisbon");
+  const row = within(lisbon).getByRole("button", { name: "10:30 AM Boat tour" });
+  expect(row).toHaveAttribute("aria-expanded", "false");
+  expect(within(lisbon).queryByRole("region", { name: "Your note" })).not.toBeInTheDocument();
+
+  fireEvent.click(row);
+
+  expect(row).toHaveAttribute("aria-expanded", "true");
+  const yours = await within(lisbon).findByRole("region", { name: "Your note" });
+  expect(yours).toHaveTextContent("Booking ref ABC123");
+  expect(yours).toHaveTextContent("Private: only you can see this.");
+  const others = within(lisbon).getByRole("region", { name: "Shared by others" });
+  expect(others).toHaveTextContent("Max");
+  expect(others).toHaveTextContent("Seats 4A and 4B");
+  expect(lisbon).toHaveTextContent("Bring a jacket");
+
+  fireEvent.click(row);
+
+  expect(row).toHaveAttribute("aria-expanded", "false");
+  expect(within(lisbon).queryByRole("region", { name: "Your note" })).not.toBeInTheDocument();
+});
+
+test.each([
+  [3, "Delete the Plan Boat tour?\n\nDeleting Boat tour also deletes 3 Personal Notes."],
+  [1, "Delete the Plan Boat tour?\n\nDeleting Boat tour also deletes 1 Personal Note."],
+])("before deleting a Plan with %i Personal Note(s), the Conductor is told how many go with it", async (count, warning) => {
+  const sent = fakeApi({ plans: [BOAT_TOUR], notesOnDelete: { boat: count } });
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirm);
+  render(<App />);
+  await openTab("Itinerary");
+
+  fireEvent.click(within(await stopCard("Lisbon")).getByRole("button", { name: "Delete Boat tour" }));
+
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith(warning));
+  expect(sent.filter((r) => r.method === "DELETE")).toEqual([]);
+  // The Delete button sits outside the row's toggle, so it doesn't open the Plan.
+  expect(within(await stopCard("Lisbon")).getByRole("button", { name: "10:30 AM Boat tour" })).toHaveAttribute("aria-expanded", "false");
 });
 
 test("a Stop page lists its Plans by day, with Travel on a shared travel day at the bottom of the Stop being left", async () => {

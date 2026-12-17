@@ -592,6 +592,16 @@ def delete_plan(event: Event, viewer: Viewer, plan_id: str) -> Response:
     return _json(200, {"deleted": plan_id})
 
 
+@on_trip
+@conductor_only
+def deleting_plan(event: Event, viewer: Viewer, plan_id: str) -> Response:
+    """What deleting a Plan would take with it, for the Conductor's warning: how many Personal Notes,
+    Private ones included (ADR 0009). Only the number: never what they say or whose they are."""
+    if not store.has_plan(viewer.trip.id, plan_id):
+        return NOT_FOUND
+    return _json(200, {"personalNotes": len(store.notes(viewer.trip.id, store.plan_notes(plan_id)))})
+
+
 def _plan(plan_id: str, details: plan_details.Details) -> store.Plan:
     return store.Plan(
         id=plan_id,
@@ -648,6 +658,26 @@ def save_stop_note(event: Event, viewer: Viewer, stop_id: str, author_id: str) -
 def delete_stop_note(event: Event, viewer: Viewer, stop_id: str, author_id: str) -> Response:
     """A Traveler deletes their own Personal Note on a Stop, or the Conductor someone else's Shared one."""
     return _delete_note(viewer, store.stop_notes(stop_id), author_id)
+
+
+@on_trip
+def list_plan_notes(event: Event, viewer: Viewer, plan_id: str) -> Response:
+    """The viewer's own Personal Note on a Plan, and the others' Shared ones."""
+    if not store.has_plan(viewer.trip.id, plan_id):
+        return NOT_FOUND
+    return _list_notes(viewer, store.plan_notes(plan_id))
+
+
+@on_trip
+def save_plan_note(event: Event, viewer: Viewer, plan_id: str, author_id: str) -> Response:
+    """A Traveler saves their own Personal Note on a Plan. A Plan that isn't there is not found."""
+    return _save_note(event, viewer, store.plan_notes(plan_id), author_id)
+
+
+@on_trip
+def delete_plan_note(event: Event, viewer: Viewer, plan_id: str, author_id: str) -> Response:
+    """A Traveler deletes their own Personal Note on a Plan, or the Conductor someone else's Shared one."""
+    return _delete_note(viewer, store.plan_notes(plan_id), author_id)
 
 
 def _list_notes(viewer: Viewer, on: str) -> Response:
@@ -1042,6 +1072,10 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/plans", add_plan),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)", edit_plan),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)", delete_plan),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)/deleting", deleting_plan),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)/notes", list_plan_notes),
+        ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)/notes/(?P<author_id>[^/]+)", save_plan_note),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)/notes/(?P<author_id>[^/]+)", delete_plan_note),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/notes", list_trip_notes),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/notes/(?P<author_id>[^/]+)", save_trip_note),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/notes/(?P<author_id>[^/]+)", delete_trip_note),

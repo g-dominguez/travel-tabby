@@ -126,10 +126,12 @@ export function Itinerary({
       )
     : undefined;
 
+  /** Asks first, saying how many Personal Notes go with the Stop, Private ones included (ADR 0009). */
   async function remove(stop: Stop) {
-    if (!window.confirm(`Delete the Stop ${stop.name}?`)) return;
     setProblem(null);
     try {
+      const { personalNotes } = await apiGet<{ personalNotes: number }>(auth, `${path}/${stop.id}/deleting`);
+      if (!window.confirm(deleteWarning(stop, personalNotes))) return;
       await apiDelete(auth, `${path}/${stop.id}`);
       show(stops.filter((s) => s.id !== stop.id));
     } catch (error) {
@@ -261,6 +263,13 @@ function StopCard({ stop, onOpen, controls, children }: { stop: Stop; onOpen: ()
 }
 
 /** The order the API lists them in. Stops never overlap, so arrival dates are enough. */
+/** "Delete the Stop London?", and with notes on it, how many go with it. */
+function deleteWarning(stop: Stop, personalNotes: number): string {
+  const question = `Delete the Stop ${stop.name}?`;
+  if (personalNotes === 0) return question;
+  return `${question}\n\nDeleting ${stop.name} also deletes ${personalNotes} Personal Note${personalNotes === 1 ? "" : "s"}.`;
+}
+
 function inDateOrder(stops: Stop[]): Stop[] {
   return [...stops].sort((a, b) => a.arrivalDate.localeCompare(b.arrivalDate));
 }

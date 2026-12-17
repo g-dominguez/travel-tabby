@@ -51,6 +51,7 @@ function fakeApi({ isConductor }: { isConductor: boolean }) {
         stops = stops.filter((s) => s.id !== deleting[1]);
         return Response.json({ deleted: deleting[1] });
       }
+      if (/^\/api\/trips\/europe\/stops\/\w+\/deleting$/.test(url)) return Response.json({ personalNotes: 0 });
       if (url === "/api/me") return Response.json({ email: "someone@example.com", isConductor });
       if (url === "/api/trips") return Response.json({ trips: [trip] });
       if (url === "/api/trips/europe") return Response.json(trip);

@@ -526,6 +526,16 @@ def delete_stop(event: Event, viewer: Viewer, stop_id: str) -> Response:
 
 @on_trip
 @conductor_only
+def deleting_stop(event: Event, viewer: Viewer, stop_id: str) -> Response:
+    """What deleting a Stop would take with it, for the Conductor's warning: how many Personal Notes,
+    Private ones included (ADR 0009). Only the number: never what they say or whose they are."""
+    if not store.has_stop(viewer.trip.id, stop_id):
+        return NOT_FOUND
+    return _json(200, {"personalNotes": len(store.notes(viewer.trip.id, store.stop_notes(stop_id)))})
+
+
+@on_trip
+@conductor_only
 def save_group_details(event: Event, viewer: Viewer, stop_id: str) -> Response:
     """The Conductor saves a Stop's Group Details, sending all of them again."""
     details = stop_details.group_details(_body(event))
@@ -605,7 +615,44 @@ def list_plans(event: Event, viewer: Viewer) -> Response:
 @on_trip
 def list_trip_notes(event: Event, viewer: Viewer) -> Response:
     """The viewer's own Personal Note on the Trip, and the others' Shared ones."""
-    visible = [n for n in store.notes(viewer.trip.id, store.TRIP_NOTES) if access.can_see(viewer, n)]
+    return _list_notes(viewer, store.TRIP_NOTES)
+
+
+@on_trip
+def save_trip_note(event: Event, viewer: Viewer, author_id: str) -> Response:
+    """A Traveler saves their own Personal Note on the Trip."""
+    return _save_note(event, viewer, store.TRIP_NOTES, author_id)
+
+
+@on_trip
+def delete_trip_note(event: Event, viewer: Viewer, author_id: str) -> Response:
+    """A Traveler deletes their own Personal Note on the Trip, or the Conductor someone else's Shared one."""
+    return _delete_note(viewer, store.TRIP_NOTES, author_id)
+
+
+@on_trip
+def list_stop_notes(event: Event, viewer: Viewer, stop_id: str) -> Response:
+    """The viewer's own Personal Note on a Stop, and the others' Shared ones."""
+    if not store.has_stop(viewer.trip.id, stop_id):
+        return NOT_FOUND
+    return _list_notes(viewer, store.stop_notes(stop_id))
+
+
+@on_trip
+def save_stop_note(event: Event, viewer: Viewer, stop_id: str, author_id: str) -> Response:
+    """A Traveler saves their own Personal Note on a Stop. A Stop that isn't there is not found."""
+    return _save_note(event, viewer, store.stop_notes(stop_id), author_id)
+
+
+@on_trip
+def delete_stop_note(event: Event, viewer: Viewer, stop_id: str, author_id: str) -> Response:
+    """A Traveler deletes their own Personal Note on a Stop, or the Conductor someone else's Shared one."""
+    return _delete_note(viewer, store.stop_notes(stop_id), author_id)
+
+
+def _list_notes(viewer: Viewer, on: str) -> Response:
+    """The viewer's own Personal Note on one target, and the others' Shared ones, by author name."""
+    visible = [n for n in store.notes(viewer.trip.id, on) if access.can_see(viewer, n)]
     mine = next((n for n in visible if access.is_own(viewer, n.author_id)), None)
     names = _names(viewer.trip)
     others = sorted((n for n in visible if n is not mine), key=lambda n: names[n.author_id])
@@ -620,9 +667,8 @@ def list_trip_notes(event: Event, viewer: Viewer) -> Response:
     )
 
 
-@on_trip
-def save_trip_note(event: Event, viewer: Viewer, author_id: str) -> Response:
-    """A Traveler saves their own Personal Note on the Trip, replacing any they had.
+def _save_note(event: Event, viewer: Viewer, on: str, author_id: str) -> Response:
+    """A Traveler saves their own Personal Note on one target, replacing any they had.
     Saving an empty note deletes it: an empty note is the same as none."""
     if not access.is_own(viewer, author_id):
         return NOT_AUTHOR
@@ -632,20 +678,21 @@ def save_trip_note(event: Event, viewer: Viewer, author_id: str) -> Response:
     try:
         if details.text:
             note = store.PersonalNote(author_id=author_id, text=details.text, shared=details.shared)
-            store.put_note(viewer.trip.id, store.TRIP_NOTES, note)
+            store.put_note(viewer.trip.id, on, note)
         else:
             note = None
-            store.delete_note(viewer.trip.id, store.TRIP_NOTES, author_id, by_author=True)
+            store.delete_note(viewer.trip.id, on, author_id, by_author=True)
     except store.AuthorInactive:
         return DEACTIVATED
+    except store.NoSuchTarget:
+        return NOT_FOUND
     return _json(200, None if note is None else _note_view(note))
 
 
-@on_trip
-def delete_trip_note(event: Event, viewer: Viewer, author_id: str) -> Response:
-    """A Traveler deletes their own Personal Note on the Trip, or the Conductor deletes someone else's Shared one.
+def _delete_note(viewer: Viewer, on: str, author_id: str) -> Response:
+    """Delete a Personal Note on one target: the author's own, or, by the Conductor, someone else's Shared one.
     Someone else's Private note is answered as not-found: the Conductor can't know it exists."""
-    note = store.get_note(viewer.trip.id, store.TRIP_NOTES, author_id)
+    note = store.get_note(viewer.trip.id, on, author_id)
     if note is None or not access.can_see(viewer, note):
         return NOT_FOUND
     if not access.can_delete(viewer, note):
@@ -653,7 +700,7 @@ def delete_trip_note(event: Event, viewer: Viewer, author_id: str) -> Response:
     if not access.can_write(viewer):
         return DEACTIVATED
     try:
-        store.delete_note(viewer.trip.id, store.TRIP_NOTES, author_id, by_author=access.is_own(viewer, author_id))
+        store.delete_note(viewer.trip.id, on, author_id, by_author=access.is_own(viewer, author_id))
     except store.NoSuchNote:
         return NOT_FOUND
     except store.AuthorInactive:
@@ -987,6 +1034,10 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)", edit_stop),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)", delete_stop),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)/group-details", save_group_details),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)/deleting", deleting_stop),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)/notes", list_stop_notes),
+        ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)/notes/(?P<author_id>[^/]+)", save_stop_note),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/stops/(?P<stop_id>[^/]+)/notes/(?P<author_id>[^/]+)", delete_stop_note),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/plans", list_plans),
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/plans", add_plan),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)", edit_plan),

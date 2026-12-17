@@ -12,7 +12,7 @@ import { Overview } from "./Overview";
 import { Repayments } from "./RepaymentList";
 import { Roster, TravelerRoster } from "./Roster";
 import { Content, Tabs } from "./Shell";
-import { TripNotes } from "./TripNotes";
+import { PersonalNotes } from "./PersonalNotes";
 import { dateRange, type Trip } from "./trips";
 import { card, fieldLabel, hint, input, label, Loading, Problem, secondaryButton } from "./ui";
 
@@ -262,7 +262,7 @@ function ConductorTrip({
 
       <HowToPay howToPay={trip.howToPay} />
 
-      <TripNotes auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
+      <PersonalNotes auth={auth} path={`/api/trips/${trip.id}/notes`} on="the Trip" onSignedOut={onSignedOut} />
 
       <Forwarding auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
 
@@ -346,7 +346,7 @@ function TravelerTrip({
         <h2 className={`mt-3 ${label}`}>Currency</h2>
         <p className="mt-1 font-semibold">{trip.currency}</p>
       </section>
-      <TripNotes auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
+      <PersonalNotes auth={auth} path={`/api/trips/${trip.id}/notes`} on="the Trip" onSignedOut={onSignedOut} />
       {tripControls}
     </>
   );

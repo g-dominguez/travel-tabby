@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import { openTab } from "./testing";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 
@@ -64,6 +65,7 @@ afterEach(() => vi.unstubAllGlobals());
 test("the Conductor sees the Trip's totals", async () => {
   fakeApi({ isConductor: true });
   render(<App />);
+  await openTab("Expenses");
 
   const totals = await screen.findByRole("list", { name: "Trip totals" });
   expect(within(totals).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
@@ -79,6 +81,7 @@ test("the Conductor sees the Trip's totals", async () => {
 test("the Conductor sees a row per other Traveler, with whether they've signed in and deactivated ones marked, Credits not shown as negative", async () => {
   fakeApi({ isConductor: true });
   render(<App />);
+  await openTab("Expenses");
 
   const table = await screen.findByRole("table", { name: "Balances by Traveler" });
   const rows = within(table)

@@ -13,15 +13,14 @@ type Notes = {
   shared: { authorId: string; authorName: string; text: string; canDelete: boolean }[];
 };
 
-/** The heading level that fits where the notes are: on Home or the Trip tab, a Stop's name, or a Plan's day. */
+/** The heading level that fits where the notes are: on Home, a Stop's name, or a Plan's day. */
 type Heading = "h2" | "h4" | "h5";
 
 /**
- * The Personal Notes on the Trip (on a Traveler's Home and the Conductor's Trip tab), a Stop page
- * or an open Plan (ADR 0009): your own note on it, Private or Shared, and below it everyone else's
- * Shared notes, which the Conductor can delete but not edit.
- * The API decides who may see and do what: a Private note never reaches anyone but its author,
- * and canWrite is false in a preview and once deactivated.
+ * The Personal Notes on the Trip (on everyone's Home), a Stop page or an open Plan (ADR 0009): your
+ * own note on it, Private or Shared, and below it everyone else's Shared notes, which the Conductor
+ * can delete but not edit. The API decides who may see and do what: a Private note never reaches
+ * anyone but its author, and canWrite is false in a preview and once deactivated.
  */
 export function PersonalNotes({
   auth,

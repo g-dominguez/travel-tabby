@@ -236,7 +236,8 @@ test("an amount that isn't one is caught before sending, and the API's reason is
 test("the Dashboard shows a Repayment as soon as it's recorded", async () => {
   fakeApi();
   render(<App />);
-  // The Dashboard tab loads first, before the Repayment.
+  // The Dashboard, on the Expenses tab, loads first, before the Repayment.
+  await openTab("Expenses");
   const totals = await screen.findByRole("list", { name: "Trip totals" });
   expect(within(totals).getByText("Received").parentElement).toHaveTextContent("0.00");
   await openTab("Repayments");
@@ -247,7 +248,7 @@ test("the Dashboard shows a Repayment as soon as it's recorded", async () => {
   fill("Date paid", "2027-02-10");
   fireEvent.submit(screen.getByRole("button", { name: "Save Repayment" }));
   await waitFor(() => expect(listed()).toHaveLength(1));
-  await openTab("Dashboard");
+  await openTab("Expenses");
 
   const updated = await screen.findByRole("list", { name: "Trip totals" });
   expect(within(updated).getByText("Received").parentElement).toHaveTextContent("50.00");
@@ -346,6 +347,7 @@ test("recording a Repayment from a Traveler's chip updates their figures and kee
 test("tapping a Traveler on the Dashboard opens their Repayments", async () => {
   fakeApi({ repayments: [repayment(), repayment({ id: "r2", travelerId: "max", name: "Max", amount: 5_00 })] });
   render(<App />);
+  await openTab("Expenses");
 
   fireEvent.click(await screen.findByRole("button", { name: "Theo's Repayments" }));
 

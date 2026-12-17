@@ -34,9 +34,12 @@ async function openTab(page, name) {
 }
 
 const conductor = await tryAs("Conductor");
-await shoot(conductor, "conductor-dashboard", conductor.getByText("Outstanding", { exact: true }));
+// The Conductor's Expenses tab: the Trip's totals on top, then (scrolled down) every Expense.
 await openTab(conductor, "Expenses");
-await shoot(conductor, "conductor-expenses", conductor.getByText(/^\d+ Expenses$/));
+await shoot(conductor, "conductor-dashboard", conductor.getByText("Outstanding", { exact: true }));
+const expenseCount = conductor.getByText(/^\d+ Expenses$/);
+await expenseCount.first().evaluate((count) => count.scrollIntoView({ block: "start" }));
+await shoot(conductor, "conductor-expenses", expenseCount);
 
 await context.clearCookies();
 await conductor.evaluate(() => localStorage.clear());

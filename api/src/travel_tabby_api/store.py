@@ -16,6 +16,8 @@ with everything in it:
     TRIP#<trip id>   DRAFT#<message id>  an Expense Draft from a forwarded email: extracted fields, subject, when it arrived
     TRIP#<trip id>   NOTE#<on>#<author>  a Traveler's Personal Note on the Trip (<on> is TRIP), a Stop (STOP#<id>) or a Plan (PLAN#<id>): author, text, Shared or Private
     TRIP#<trip id>   CHECK#<id>          one of a Traveler's own Checklist items: author, text, Shared or Private, ticked or not, when it was added
+    TRIP#<trip id>   GROUP#<id>          a Group Item the Conductor put on everyone's Checklist: text, when it was added
+    TRIP#<trip id>   TICK#<group item id>#<traveler id>  a Traveler has ticked their copy of a Group Item; unticked, it isn't there
     ADDRESS#<addr>   ADDRESS             which Trip a current Forwarding Address belongs to: one read from address to Trip
     DEMO             EXTRACTIONS#<day>   on the demo stage only: how many it has had read that day, across every Trip
 
@@ -68,7 +70,7 @@ class NoSuchNote(Exception):
 
 
 class NoSuchTarget(Exception):
-    """The Stop or Plan a Personal Note is on isn't there (any more)."""
+    """The Stop or Plan a Personal Note is on, or the Group Item a tick is on, isn't there (any more)."""
 
 
 class AuthorInactive(Exception):
@@ -242,15 +244,15 @@ def delete_traveler(trip_id: str, traveler: Traveler) -> None:
     """Delete a Traveler from a Trip, and with them the guard on their email (if
     they have one), in one transaction, so the email is free for someone else.
 
-    Their Personal Notes and Checklist items go first, in batches: a Traveler can have a note
-    on every Stop and Plan and any number of items, more than a transaction holds. If this
-    stops partway, the Traveler is still there, and deleting them again finishes it."""
+    Their Personal Notes, Checklist items and Group Item ticks go first, in batches: a Traveler
+    can have a note on every Stop and Plan and any number of items, more than a transaction holds.
+    If this stops partway, the Traveler is still there, and deleting them again finishes it."""
     written = [
         item
-        for prefix in ("NOTE#", "CHECK#")
+        for prefix, whose in (("NOTE#", "authorId"), ("CHECK#", "authorId"), ("TICK#", "travelerId"))
         for item in _query_all(
             KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with(prefix),
-            FilterExpression=Attr("authorId").eq(traveler.id),
+            FilterExpression=Attr(whose).eq(traveler.id),
             ConsistentRead=True,
             ProjectionExpression="pk, sk",
         )
@@ -1267,6 +1269,109 @@ def _checklist_item_from(item: dict) -> ChecklistItem:
         ticked=item["ticked"],
         added_at=item["addedAt"],
     )
+
+
+@dataclass(frozen=True)
+class GroupItem:
+    id: str
+    text: str
+    added_at: str
+    """When it was added (ISO 8601, UTC), so the list keeps the order it was written in."""
+
+
+class NoSuchGroupItem(Exception):
+    """The Group Item isn't there (any more)."""
+
+
+def add_group_item(trip_id: str, item: GroupItem) -> None:
+    """Add a Group Item to the Trip: from now on it's on every Traveler's Checklist."""
+    _table().put_item(Item=_group_item(trip_id, item))
+
+
+def replace_group_item(trip_id: str, item: GroupItem) -> None:
+    """Save a Group Item's new text, only if it's still there (NoSuchGroupItem otherwise).
+    Everyone's ticks on it stay."""
+    try:
+        _table().put_item(Item=_group_item(trip_id, item), ConditionExpression="attribute_exists(pk)")
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchGroupItem from None
+        raise
+
+
+def delete_group_item(trip_id: str, item_id: str) -> None:
+    """Delete a Group Item (NoSuchGroupItem if it isn't there), then everyone's ticks on it.
+
+    The item goes first: from then on no tick on it can be saved (tick_group_item checks it's
+    there in the same write), so the ticks read after it are all there will ever be. If this
+    stops between the two, the leftover ticks are on an item nobody can see, and harmless."""
+    try:
+        _table().delete_item(Key={"pk": _trip_pk(trip_id), "sk": f"GROUP#{item_id}"}, ConditionExpression="attribute_exists(pk)")
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchGroupItem from None
+        raise
+    ticks = _query_all(
+        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with(f"TICK#{item_id}#"),
+        ConsistentRead=True,
+        ProjectionExpression="pk, sk",
+    )
+    with _table().batch_writer() as batch:
+        for t in ticks:
+            batch.delete_item(Key={"pk": t["pk"], "sk": t["sk"]})
+
+
+def get_group_item(trip_id: str, item_id: str) -> GroupItem | None:
+    """One Group Item, or None."""
+    found = _table().get_item(Key={"pk": _trip_pk(trip_id), "sk": f"GROUP#{item_id}"}, ConsistentRead=True)
+    return _group_item_from(found["Item"]) if "Item" in found else None
+
+
+def _group_item(trip_id: str, item: GroupItem) -> dict:
+    return {"pk": _trip_pk(trip_id), "sk": f"GROUP#{item.id}", "text": item.text, "addedAt": item.added_at}
+
+
+def _group_item_from(item: dict) -> GroupItem:
+    return GroupItem(id=item["sk"].removeprefix("GROUP#"), text=item["text"], added_at=item["addedAt"])
+
+
+def group_items(trip_id: str) -> list[GroupItem]:
+    """Every Group Item on a Trip, in the order they were added."""
+    items = _query_all(
+        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with("GROUP#"),
+        ConsistentRead=True,
+    )
+    return sorted((_group_item_from(i) for i in items), key=lambda i: (i.added_at, i.id))
+
+
+def tick_group_item(trip_id: str, item_id: str, traveler_id: str, *, ticked: bool) -> None:
+    """Tick or untick a Traveler's own copy of a Group Item, only while they're still on the Trip
+    and active (AuthorInactive otherwise) and the Group Item is still there (NoSuchTarget
+    otherwise), so no tick is left behind on a Group Item being deleted."""
+    key = {"pk": _trip_pk(trip_id), "sk": _tick_sk(item_id, traveler_id)}
+    write = {"Put": {"TableName": _table().name, "Item": key | {"travelerId": traveler_id}}} if ticked else {"Delete": {"TableName": _table().name, "Key": key}}
+    exists = {
+        "ConditionCheck": {
+            "TableName": _table().name,
+            "Key": {"pk": _trip_pk(trip_id), "sk": f"GROUP#{item_id}"},
+            "ConditionExpression": "attribute_exists(pk)",
+        }
+    }
+    _transact_as_author(trip_id, traveler_id, write, exists)
+
+
+def group_item_ticks(trip_id: str) -> set[tuple[str, str]]:
+    """Who has ticked which Group Item, as (Group Item ID, Traveler ID): access decides who sees which."""
+    items = _query_all(
+        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with("TICK#"),
+        ConsistentRead=True,
+        ProjectionExpression="sk",
+    )
+    return {tuple(i["sk"].removeprefix("TICK#").split("#", 1)) for i in items}  # type: ignore[misc]
+
+
+def _tick_sk(item_id: str, traveler_id: str) -> str:
+    return f"TICK#{item_id}#{traveler_id}"
 
 
 def _note_sk(on: str, author_id: str) -> str:

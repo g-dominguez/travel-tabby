@@ -241,7 +241,7 @@ def test_the_checklist_says_whose_view_it_is_and_whether_they_can_write(api: Api
 
     read = checklist(api, trip_id, reader, headers)
 
-    assert read.body["you"] == {"id": who["Theo"], "canWrite": can_write}
+    assert read.body["you"] == {"id": who["Theo"], "canWrite": can_write, "canManageGroupItems": False}
 
 
 @pytest.mark.parametrize(

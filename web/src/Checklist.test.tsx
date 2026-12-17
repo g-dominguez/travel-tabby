@@ -16,6 +16,8 @@ const CHECKLIST = `/api/trips/${TRIP_ID}/checklist`;
 
 type Item = { id: string; text: string; shared: boolean; ticked: boolean };
 type SharedItem = { id: string; authorId: string; authorName: string; text: string; ticked: boolean; canDelete: boolean };
+type GroupItem = { id: string; text: string; ticked: boolean; travelers?: { id: string; name: string; ticked: boolean }[] };
+const GROUP_ITEMS = `/api/trips/${TRIP_ID}/group-items`;
 
 function signedIn() {
   const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
@@ -28,6 +30,7 @@ function fakeApi({
   canWrite = true,
   mine = [] as Item[],
   shared = [] as SharedItem[],
+  groupItems = [] as GroupItem[],
   /** How the API answers a write, if not with success. */
   writeAnswer = null as Response | null,
 } = {}) {
@@ -61,8 +64,27 @@ function fakeApi({
       if (url === "/api/trips") return Response.json({ trips: [trip] });
       if (url === `/api/trips/${TRIP_ID}`) return Response.json(trip);
       if (url === `/api/trips/${TRIP_ID}/notes`) return Response.json({ you: { id: you, canWrite }, mine: null, shared: [] });
-      if (url === CHECKLIST && method === "GET") return Response.json({ you: { id: you, canWrite }, mine, shared });
-      if (url.startsWith(CHECKLIST) && method !== "GET" && writeAnswer) return writeAnswer;
+      if (url === CHECKLIST && method === "GET")
+        return Response.json({ you: { id: you, canWrite, canManageGroupItems: canWrite && isConductor }, mine, shared, groupItems });
+      if ((url.startsWith(CHECKLIST) || url.startsWith(GROUP_ITEMS)) && method !== "GET" && writeAnswer) return writeAnswer;
+      if (url === GROUP_ITEMS && method === "POST") {
+        const item = { id: `group-${next++}`, text: (body as { text: string }).text, ticked: false, travelers: [] };
+        groupItems = [...groupItems, item];
+        return Response.json(item, { status: 201 });
+      }
+      if (url.startsWith(`${GROUP_ITEMS}/`) && url.endsWith("/tick") && method === "PUT") {
+        const id = url.split("/").at(-2)!;
+        return Response.json({ id, ticked: (body as { ticked: boolean }).ticked });
+      }
+      if (url.startsWith(`${GROUP_ITEMS}/`) && method === "PUT") {
+        const id = url.split("/").pop()!;
+        groupItems = groupItems.map((i) => (i.id === id ? { ...i, text: (body as { text: string }).text } : i));
+        return Response.json(groupItems.find((i) => i.id === id));
+      }
+      if (url.startsWith(`${GROUP_ITEMS}/`) && method === "DELETE") {
+        groupItems = groupItems.filter((i) => i.id !== url.split("/").pop());
+        return Response.json(null);
+      }
       if (url === CHECKLIST && method === "POST") {
         const item = { id: `new-${next++}`, ...(body as { text: string; shared: boolean }), ticked: false };
         mine = [...mine, item];
@@ -234,4 +256,131 @@ test("a refused change says why, and leaves the item as it was", async () => {
 
   expect(await within(await yourChecklist()).findByRole("alert")).toHaveTextContent("a deactivated Traveler can't change anything");
   expect(within(await yourChecklist()).getByRole("checkbox", { name: "Bring a UK plug adapter" })).not.toBeChecked();
+});
+
+const PASSPORT: GroupItem = { id: "passport", text: "Passport valid 6+ months", ticked: false };
+
+function groupItemsList() {
+  return within(screen.getByRole("region", { name: "Your checklist" })).findByRole("list", { name: "Group Items" });
+}
+
+test("a Traveler finds each Group Item on their Checklist, marked as one, and ticks and unticks their own copy", async () => {
+  const { sent } = fakeApi({ groupItems: [PASSPORT] });
+  render(<App />);
+  await openTab("Trip");
+  await yourChecklist();
+
+  const list = await groupItemsList();
+  expect(within(list).getByRole("listitem")).toHaveTextContent("Group Item");
+  fireEvent.click(within(list).getByRole("checkbox", { name: "Passport valid 6+ months" }));
+
+  await waitFor(async () => expect(within(await groupItemsList()).getByRole("checkbox", { name: "Passport valid 6+ months" })).toBeChecked());
+  expect(sent).toContainEqual({ method: "PUT", url: `${GROUP_ITEMS}/passport/tick`, body: { ticked: true } });
+  fireEvent.click(within(await groupItemsList()).getByRole("checkbox", { name: "Passport valid 6+ months" }));
+  await waitFor(async () => expect(within(await groupItemsList()).getByRole("checkbox", { name: "Passport valid 6+ months" })).not.toBeChecked());
+  expect(within(await groupItemsList()).queryByRole("button")).not.toBeInTheDocument();
+});
+
+test("a Traveler who can't write sees their tick on a Group Item but can't change it", async () => {
+  fakeApi({ canWrite: false, groupItems: [{ ...PASSPORT, ticked: true }] });
+  render(<App />);
+  await openTab("Trip");
+  await yourChecklist();
+
+  const item = within(await groupItemsList()).getByRole("checkbox", { name: "Passport valid 6+ months" });
+  expect(item).toBeChecked();
+  expect(item).toBeDisabled();
+});
+
+const EVERYONE = [
+  { id: "ana", name: "Ana", ticked: false },
+  { id: "ben", name: "Ben", ticked: false },
+  { id: "max", name: "Max", ticked: true },
+  { id: "olivia", name: "Olivia", ticked: true },
+];
+
+test("the Conductor sees who hasn't done each Group Item", async () => {
+  fakeApi({ isConductor: true, groupItems: [{ ...PASSPORT, travelers: EVERYONE }, { id: "insurance", text: "Travel insurance", ticked: true, travelers: EVERYONE.map((t) => ({ ...t, ticked: true })) }] });
+  render(<App />);
+  await openTab("Trip");
+  await yourChecklist();
+
+  const [passport, insurance] = within(await groupItemsList()).getAllByRole("listitem");
+  expect(passport).toHaveTextContent("2 of 4: Ana and Ben not yet");
+  expect(insurance).toHaveTextContent("All 4 done");
+});
+
+test("when the Conductor ticks a Group Item, their own name comes off who hasn't", async () => {
+  fakeApi({ isConductor: true, groupItems: [{ ...PASSPORT, travelers: [...EVERYONE.slice(0, 3), { id: "olivia", name: "Olivia", ticked: false }] }] });
+  render(<App />);
+  await openTab("Trip");
+  await yourChecklist();
+
+  fireEvent.click(within(await groupItemsList()).getByRole("checkbox", { name: "Passport valid 6+ months" }));
+
+  await waitFor(async () => expect(within(await groupItemsList()).getByRole("listitem")).toHaveTextContent("2 of 4: Ana and Ben not yet"));
+});
+
+test("the Conductor adds a Group Item for everyone", async () => {
+  const { sent } = fakeApi({ isConductor: true });
+  render(<App />);
+  await openTab("Trip");
+
+  const card = await yourChecklist();
+  fireEvent.change(within(card).getByRole("textbox", { name: "New Group Item" }), { target: { value: "Passport valid 6+ months" } });
+  fireEvent.click(within(card).getByRole("button", { name: "Add for everyone" }));
+
+  expect(await within(await groupItemsList()).findByRole("checkbox", { name: "Passport valid 6+ months" })).not.toBeChecked();
+  expect(within(card).getByRole("textbox", { name: "New Group Item" })).toHaveValue("");
+  expect(sent).toContainEqual({ method: "POST", url: GROUP_ITEMS, body: { text: "Passport valid 6+ months" } });
+});
+
+test("the Conductor edits a Group Item's text", async () => {
+  const { sent } = fakeApi({ isConductor: true, groupItems: [{ ...PASSPORT, text: "Pasport valid", travelers: EVERYONE }] });
+  render(<App />);
+  await openTab("Trip");
+  await yourChecklist();
+
+  fireEvent.click(within(await groupItemsList()).getByRole("button", { name: "Edit Group Item: Pasport valid" }));
+  const list = await groupItemsList();
+  fireEvent.change(within(list).getByRole("textbox", { name: "Group Item" }), { target: { value: "Passport valid 6+ months" } });
+  fireEvent.click(within(list).getByRole("button", { name: "Save" }));
+
+  expect(await within(list).findByRole("checkbox", { name: "Passport valid 6+ months" })).toBeInTheDocument();
+  expect(sent).toContainEqual({ method: "PUT", url: `${GROUP_ITEMS}/passport`, body: { text: "Passport valid 6+ months" } });
+});
+
+test("the Conductor deletes a Group Item after a warning that it goes for everyone", async () => {
+  const { sent } = fakeApi({ isConductor: true, groupItems: [{ ...PASSPORT, travelers: EVERYONE }] });
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
+  render(<App />);
+  await openTab("Trip");
+  await yourChecklist();
+
+  fireEvent.click(within(await groupItemsList()).getByRole("button", { name: "Delete Group Item: Passport valid 6+ months" }));
+
+  await waitFor(() => expect(screen.queryByText("Passport valid 6+ months")).not.toBeInTheDocument());
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("everyone's checklist"));
+  expect(sent).toContainEqual({ method: "DELETE", url: `${GROUP_ITEMS}/passport`, body: undefined });
+});
+
+test("a Traveler isn't offered a way to add Group Items", async () => {
+  fakeApi();
+  render(<App />);
+  await openTab("Trip");
+
+  expect(within(await yourChecklist()).queryByRole("textbox", { name: "New Group Item" })).not.toBeInTheDocument();
+});
+
+test("a refused tick says why, and leaves the Group Item as it was", async () => {
+  fakeApi({ groupItems: [PASSPORT], writeAnswer: Response.json({ error: "a deactivated Traveler can't change anything" }, { status: 403 }) });
+  render(<App />);
+  await openTab("Trip");
+  await yourChecklist();
+
+  fireEvent.click(within(await groupItemsList()).getByRole("checkbox", { name: "Passport valid 6+ months" }));
+
+  expect(await within(await yourChecklist()).findByRole("alert")).toHaveTextContent("a deactivated Traveler can't change anything");
+  expect(within(await groupItemsList()).getByRole("checkbox", { name: "Passport valid 6+ months" })).not.toBeChecked();
 });

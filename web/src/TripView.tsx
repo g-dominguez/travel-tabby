@@ -12,6 +12,7 @@ import { Overview } from "./Overview";
 import { Repayments } from "./RepaymentList";
 import { Roster, TravelerRoster } from "./Roster";
 import { Content, Tabs } from "./Shell";
+import { Checklist } from "./Checklist";
 import { PersonalNotes } from "./PersonalNotes";
 import { dateRange, type Trip } from "./trips";
 import { card, fieldLabel, hint, input, label, Loading, Problem, secondaryButton } from "./ui";
@@ -264,6 +265,8 @@ function ConductorTrip({
 
       <PersonalNotes auth={auth} path={`/api/trips/${trip.id}/notes`} on="the Trip" onSignedOut={onSignedOut} />
 
+      <Checklist auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
+
       <Forwarding auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
 
       <section className={`mt-4 ${card} text-sm`}>
@@ -320,7 +323,7 @@ function HowToPay({ howToPay }: { howToPay: string }) {
   );
 }
 
-/** A Traveler's Trip tab: who's coming, when, the currency every amount is in, and the Personal Notes on the Trip. */
+/** A Traveler's Trip tab: who's coming, when, the currency every amount is in, the Personal Notes on the Trip, and their Checklist. */
 function TravelerTrip({
   auth,
   trip,
@@ -347,6 +350,7 @@ function TravelerTrip({
         <p className="mt-1 font-semibold">{trip.currency}</p>
       </section>
       <PersonalNotes auth={auth} path={`/api/trips/${trip.id}/notes`} on="the Trip" onSignedOut={onSignedOut} />
+      <Checklist auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
       {tripControls}
     </>
   );

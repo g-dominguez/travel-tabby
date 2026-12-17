@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import cache
 from typing import Any
@@ -16,7 +17,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
-from travel_tabby_api import access, accounts, claude, duplicates, expense_details, extraction, forwarding, money, note_details, plan_details, repayment_details, roster, samples, stop_details, store, trip_details
+from travel_tabby_api import access, accounts, checklist_details, claude, duplicates, expense_details, extraction, forwarding, money, note_details, plan_details, repayment_details, roster, samples, stop_details, store, trip_details
 from travel_tabby_api.access import Viewer
 from travel_tabby_api.identity import Caller, caller_from
 from travel_tabby_api.trip_details import BadRequest
@@ -746,6 +747,94 @@ def _shared_note_view(note: store.PersonalNote, names: dict[str, str]) -> dict:
     return {"authorId": note.author_id, "authorName": names[note.author_id], "text": note.text}
 
 
+@on_trip
+def list_checklist(event: Event, viewer: Viewer) -> Response:
+    """The viewer's own Checklist items, and the others' Shared ones."""
+    visible = [i for i in store.checklist_items(viewer.trip.id) if access.can_see(viewer, i)]
+    names = _names(viewer.trip)
+    others = sorted((i for i in visible if not access.is_own(viewer, i.author_id)), key=lambda i: names[i.author_id])
+    can_write = access.can_write(viewer)
+    return _json(
+        200,
+        {
+            "you": {"id": viewer.traveler.id, "canWrite": can_write},
+            "mine": [_checklist_item_view(i) for i in visible if access.is_own(viewer, i.author_id)],
+            "shared": [_shared_checklist_item_view(i, names) | {"canDelete": can_write and access.can_delete(viewer, i)} for i in others],
+        },
+    )
+
+
+@on_trip
+def add_checklist_item(event: Event, viewer: Viewer) -> Response:
+    """A Traveler adds an item to their own Checklist. It starts unticked."""
+    if not access.can_write(viewer):
+        return DEACTIVATED
+    details = checklist_details.item(_body(event))
+    item = store.ChecklistItem(
+        id=_new_id(),
+        author_id=viewer.traveler.id,
+        text=details.text,
+        shared=details.shared,
+        ticked=False,
+        added_at=datetime.now(UTC).isoformat(),
+    )
+    try:
+        store.add_checklist_item(viewer.trip.id, item)
+    except store.AuthorInactive:
+        return DEACTIVATED
+    return _json(201, _checklist_item_view(item))
+
+
+@on_trip
+def change_checklist_item(event: Event, viewer: Viewer, item_id: str) -> Response:
+    """The author changes one of their own items: its text, Shared or Private, and its tick."""
+    item = store.get_checklist_item(viewer.trip.id, item_id)
+    if item is None or not access.can_see(viewer, item):
+        return NOT_FOUND
+    if not access.is_own(viewer, item.author_id):
+        return _json(403, {"error": "only its author can change a Checklist item"})
+    if not access.can_write(viewer):
+        return DEACTIVATED
+    details = checklist_details.change(_body(event))
+    changed = replace(item, text=details.text, shared=details.shared, ticked=details.ticked)
+    try:
+        store.replace_checklist_item(viewer.trip.id, changed)
+    except store.AuthorInactive:
+        return DEACTIVATED
+    except store.NoSuchChecklistItem:
+        return NOT_FOUND
+    return _json(200, _checklist_item_view(changed))
+
+
+@on_trip
+def delete_checklist_item(event: Event, viewer: Viewer, item_id: str) -> Response:
+    """The author deletes one of their own items, or the Conductor someone else's Shared one.
+    Someone else's Private item is answered as not-found: the Conductor can't know it exists."""
+    item = store.get_checklist_item(viewer.trip.id, item_id)
+    if item is None or not access.can_see(viewer, item):
+        return NOT_FOUND
+    if not access.can_delete(viewer, item):
+        return _json(403, {"error": "only its author or the Conductor can delete a Shared Checklist item"})
+    if not access.can_write(viewer):
+        return DEACTIVATED
+    try:
+        store.delete_checklist_item(viewer.trip.id, item, by_author=access.is_own(viewer, item.author_id))
+    except store.NoSuchChecklistItem:
+        return NOT_FOUND
+    except store.AuthorInactive:
+        return DEACTIVATED
+    return _json(200, None)
+
+
+def _checklist_item_view(item: store.ChecklistItem) -> dict:
+    return {"id": item.id, "text": item.text, "shared": item.shared, "ticked": item.ticked}
+
+
+def _shared_checklist_item_view(item: store.ChecklistItem, names: dict[str, str]) -> dict:
+    """Someone else's Shared item, with its author's name and whether they've ticked it."""
+    return {"id": item.id, "authorId": item.author_id, "authorName": names[item.author_id], "text": item.text, "ticked": item.ticked}
+
+
 def _plan_view(plan: store.Plan) -> dict:
     """Time, place and note are left out when not filled in, like Group Details."""
     view: dict = {"id": plan.id, "title": plan.title, "date": plan.date}
@@ -1079,6 +1168,10 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/notes", list_trip_notes),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/notes/(?P<author_id>[^/]+)", save_trip_note),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/notes/(?P<author_id>[^/]+)", delete_trip_note),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/checklist", list_checklist),
+        ("POST", r"/api/trips/(?P<trip_id>[^/]+)/checklist", add_checklist_item),
+        ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/checklist/(?P<item_id>[^/]+)", change_checklist_item),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/checklist/(?P<item_id>[^/]+)", delete_checklist_item),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/balance", my_balance),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/dashboard", dashboard),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/drafts", list_drafts),

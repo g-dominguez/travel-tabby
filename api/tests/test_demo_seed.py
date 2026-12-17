@@ -406,3 +406,32 @@ def test_the_reset_summary_counts_notes_and_checklist_items(api: Api):
     assert summary["personalNotes"] > 0
     assert summary["checklistItems"] > 0
     assert summary["groupItems"] > 0
+
+
+def _iam_actions(operation: str, params: dict) -> set[str]:
+    """What IAM must allow for one DynamoDB call. A transaction is authorized part by part,
+    so a ConditionCheck in one needs ConditionCheckItem though it writes nothing (#110)."""
+    if operation == "TransactWriteItems":
+        parts = {"Put": "PutItem", "Update": "UpdateItem", "Delete": "DeleteItem", "ConditionCheck": "ConditionCheckItem"}
+        return {f"dynamodb:{parts[kind]}" for item in params["TransactItems"] for kind in item}
+    return {f"dynamodb:{operation}"}
+
+
+def test_a_reset_uses_exactly_the_dynamodb_actions_it_declares(api: Api):
+    """The tests run on DynamoDB Local, which checks no permissions, so a missing grant only
+    shows on the deployed demo, after the wipe (#114). The reset's role is granted
+    DYNAMODB_ACTIONS (an infra test checks); this checks a real reset needs no more, and no less."""
+    demo_seed.reset(TODAY)  # so the reset below has a demo to wipe, as it does every night
+    used: set[str] = set()
+
+    def record(model, params, **_):
+        used.update(_iam_actions(model.name, params))
+
+    events = store._client().meta.events
+    events.register("provide-client-params.dynamodb", record)
+    try:
+        demo_seed.reset(TODAY)
+    finally:
+        events.unregister("provide-client-params.dynamodb", record)
+
+    assert used == demo_seed.DYNAMODB_ACTIONS

@@ -52,6 +52,20 @@ CONDUCTOR = "Morgan"
 TRAVELER = "Jamie"
 OTHERS = {"Lena": "lena@example.com", "Omar": "omar@example.com", "Priya": "priya@example.com", "Theo": "theo@example.com"}
 
+DYNAMODB_ACTIONS = frozenset(
+    {
+        "dynamodb:Scan",
+        "dynamodb:BatchWriteItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        # Personal Notes, Checklist items and ticks are each written with a check, in the
+        # same transaction, that their author is an active Traveler on the Trip.
+        "dynamodb:ConditionCheckItem",
+    }
+)
+"""What IAM must let the reset do to the table. The reset's role is granted exactly these
+(infra/tests checks), and a test records every call a real reset makes against this (#114)."""
+
 
 class NotTheDemo(Exception):
     """A reset was asked for on a stage other than the demo. It deletes everything, so it refuses."""

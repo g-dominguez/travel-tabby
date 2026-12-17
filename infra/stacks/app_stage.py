@@ -250,8 +250,9 @@ class AppStack(Stack):
             },
             log_group=_log_group(self, "ApiFunctionLogs"),
         )
-        # Only the item operations the API uses. A transaction (TransactWriteItems)
-        # is authorized item by item, so creating a Trip needs just PutItem.
+        # Only the item operations the API uses. A transaction (TransactWriteItems) is
+        # authorized part by part: each Put, Update, Delete or ConditionCheck in it needs its
+        # own action, so creating a Trip needs just PutItem (#110).
         table.grant(
             api_function,
             "dynamodb:DescribeTable",
@@ -261,6 +262,10 @@ class AppStack(Stack):
             "dynamodb:PutItem",
             "dynamodb:UpdateItem",
             "dynamodb:DeleteItem",  # deleting an Expense, or saving or discarding an Expense Draft
+            # A Traveler's own Personal Note or Checklist item is written with a check, in the
+            # same transaction, that its author is still on the Trip and active.
+            "dynamodb:ConditionCheckItem",
+            "dynamodb:BatchWriteItem",  # deleting a Traveler's Personal Notes and Checklist items with them
         )
 
         # Adding a Traveler creates their sign-in account (no invite email) or,

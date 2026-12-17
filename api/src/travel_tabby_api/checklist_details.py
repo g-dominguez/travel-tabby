@@ -1,4 +1,4 @@
-"""What a Traveler sends to add or change one of their own Checklist items (ADR 0009)."""
+"""What a Traveler sends to add or change one of their own Checklist items, and the Conductor a Group Item (ADR 0009)."""
 
 from dataclasses import dataclass
 from typing import Any
@@ -31,6 +31,18 @@ def change(body: Any) -> Change:
     """All of an item again, its tick included: the tick is part of the item."""
     expect_fields(body, {"text", "shared", "ticked"})
     return Change(text=_text(body), shared=_flag(body, "shared"), ticked=_flag(body, "ticked"))
+
+
+def group_item(body: Any) -> str:
+    """A Group Item's text, new or changed: the Conductor writes only that."""
+    expect_fields(body, {"text"})
+    return _text(body)
+
+
+def tick(body: Any) -> bool:
+    """Whether a Traveler has done their copy of a Group Item."""
+    expect_fields(body, {"ticked"})
+    return _flag(body, "ticked")
 
 
 def _text(body: dict) -> str:

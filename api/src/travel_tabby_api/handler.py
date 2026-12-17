@@ -757,9 +757,10 @@ def list_checklist(event: Event, viewer: Viewer) -> Response:
     return _json(
         200,
         {
-            "you": {"id": viewer.traveler.id, "canWrite": can_write},
+            "you": {"id": viewer.traveler.id, "canWrite": can_write, "canManageGroupItems": can_write and viewer.is_conductor},
             "mine": [_checklist_item_view(i) for i in visible if access.is_own(viewer, i.author_id)],
             "shared": [_shared_checklist_item_view(i, names) | {"canDelete": can_write and access.can_delete(viewer, i)} for i in others],
+            "groupItems": _group_items_view(viewer),
         },
     )
 
@@ -824,6 +825,76 @@ def delete_checklist_item(event: Event, viewer: Viewer, item_id: str) -> Respons
     except store.AuthorInactive:
         return DEACTIVATED
     return _json(200, None)
+
+
+@on_trip
+@conductor_only
+def add_group_item(event: Event, viewer: Viewer) -> Response:
+    """The Conductor puts an item on everyone's Checklist, their own included."""
+    text = checklist_details.group_item(_body(event))
+    item = store.GroupItem(id=_new_id(), text=text, added_at=datetime.now(UTC).isoformat())
+    store.add_group_item(viewer.trip.id, item)
+    return _json(201, _group_item_view_for(viewer, item.id))
+
+
+@on_trip
+@conductor_only
+def change_group_item(event: Event, viewer: Viewer, item_id: str) -> Response:
+    """The Conductor changes a Group Item's text. Everyone's ticks on it stay."""
+    text = checklist_details.group_item(_body(event))
+    item = store.get_group_item(viewer.trip.id, item_id)
+    if item is None:
+        return NOT_FOUND
+    changed = replace(item, text=text)
+    try:
+        store.replace_group_item(viewer.trip.id, changed)
+    except store.NoSuchGroupItem:
+        return NOT_FOUND
+    return _json(200, _group_item_view_for(viewer, item_id))
+
+
+@on_trip
+@conductor_only
+def delete_group_item(event: Event, viewer: Viewer, item_id: str) -> Response:
+    """The Conductor deletes a Group Item: it comes off everyone's Checklist, with their ticks."""
+    try:
+        store.delete_group_item(viewer.trip.id, item_id)
+    except store.NoSuchGroupItem:
+        return NOT_FOUND
+    return _json(200, None)
+
+
+@on_trip
+def tick_group_item(event: Event, viewer: Viewer, item_id: str) -> Response:
+    """A Traveler ticks or unticks their own copy of a Group Item, the Conductor included."""
+    ticked = checklist_details.tick(_body(event))
+    if not access.can_write(viewer):
+        return DEACTIVATED
+    try:
+        store.tick_group_item(viewer.trip.id, item_id, viewer.traveler.id, ticked=ticked)
+    except store.AuthorInactive:
+        return DEACTIVATED
+    except store.NoSuchTarget:
+        return NOT_FOUND
+    return _json(200, {"id": item_id, "ticked": ticked})
+
+
+def _group_item_view_for(viewer: Viewer, item_id: str) -> dict:
+    """One Group Item as the viewer sees it in their Checklist."""
+    return next(view for view in _group_items_view(viewer) if view["id"] == item_id)
+
+
+def _group_items_view(viewer: Viewer) -> list[dict]:
+    """Every Group Item, each with the viewer's own tick, and for the Conductor every active Traveler's."""
+    ticks = store.group_item_ticks(viewer.trip.id)
+    active = sorted((t for t in viewer.trip.travelers if t.active), key=lambda t: t.name)
+    views = []
+    for item in store.group_items(viewer.trip.id):
+        view = {"id": item.id, "text": item.text, "ticked": (item.id, viewer.traveler.id) in ticks}
+        if access.sees_everyones_ticks(viewer):
+            view["travelers"] = [{"id": t.id, "name": t.name, "ticked": (item.id, t.id) in ticks} for t in active]
+        views.append(view)
+    return views
 
 
 def _checklist_item_view(item: store.ChecklistItem) -> dict:
@@ -1172,6 +1243,10 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/checklist", add_checklist_item),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/checklist/(?P<item_id>[^/]+)", change_checklist_item),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/checklist/(?P<item_id>[^/]+)", delete_checklist_item),
+        ("POST", r"/api/trips/(?P<trip_id>[^/]+)/group-items", add_group_item),
+        ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/group-items/(?P<item_id>[^/]+)", change_group_item),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/group-items/(?P<item_id>[^/]+)", delete_group_item),
+        ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/group-items/(?P<item_id>[^/]+)/tick", tick_group_item),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/balance", my_balance),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/dashboard", dashboard),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/drafts", list_drafts),

@@ -60,7 +60,7 @@ function fakeApi({
       if (url === "/api/trips") return Response.json({ trips: [trip] });
       if (url === `/api/trips/${TRIP_ID}`) return Response.json(trip);
       if (url === `/api/trips/${TRIP_ID}/notes`) return Response.json({ you: { id: you, canWrite }, mine, shared });
-      if (url === `/api/trips/${TRIP_ID}/checklist`) return Response.json({ you: { id: you, canWrite }, mine: [], shared: [] });
+      if (url === `/api/trips/${TRIP_ID}/checklist`) return Response.json({ you: { id: you, canWrite, canManageGroupItems: false }, mine: [], shared: [], groupItems: [] });
       if (url === `/api/trips/${TRIP_ID}/notes/${you}` && method === "PUT") {
         if (saveHeld) await saveHeld;
         const note = body as Note;

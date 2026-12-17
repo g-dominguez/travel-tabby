@@ -104,3 +104,9 @@ def can_write(viewer: Viewer) -> bool:
     """Whether the viewer can write anything of their own: not in a preview, which is
     read-only, and not once deactivated, though they can still read everything they could."""
     return viewer.traveler.active and not viewer.is_preview
+
+
+def sees_everyones_ticks(viewer: Viewer) -> bool:
+    """Whether the viewer sees who has ticked each Group Item: only the Conductor, to follow up,
+    and not in a preview, which shows only the previewed Traveler's own ticks (ADR 0009)."""
+    return viewer.is_conductor and not viewer.is_preview

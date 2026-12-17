@@ -673,12 +673,10 @@ def test_demo_reset_can_only_wipe_and_reseed_its_table_and_its_own_pool(demo: Te
     ]
     by_service = {str(_list(s["Action"])[0]).split(":")[0]: s for s in statements}
 
-    assert sorted(_list(by_service["dynamodb"]["Action"])) == [
-        "dynamodb:BatchWriteItem",
-        "dynamodb:PutItem",
-        "dynamodb:Scan",
-        "dynamodb:UpdateItem",  # linking a seeded Expense marks its Stop or Plan as taken
-    ]
+    # Exactly what a real reset calls: an API test records them (test_demo_seed.py, #114).
+    from travel_tabby_api.demo_seed import DYNAMODB_ACTIONS
+
+    assert sorted(_list(by_service["dynamodb"]["Action"])) == sorted(DYNAMODB_ACTIONS)
     assert table_id in str(by_service["dynamodb"]["Resource"])
     assert sorted(_list(by_service["cognito-idp"]["Action"])) == [
         "cognito-idp:AdminCreateUser",

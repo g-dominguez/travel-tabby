@@ -572,6 +572,9 @@ def _demo_reset(
         # Saving a linked Expense also updates its Stop or Plan, in the same transaction, to
         # mark it taken (store._link). Without this, the reset fails after the wipe.
         "dynamodb:UpdateItem",
+        # Seeded Personal Notes, Checklist items and ticks are each written with a check, in the
+        # same transaction, that their author is an active Traveler (#114).
+        "dynamodb:ConditionCheckItem",
     )
     user_pool.grant(
         reset,

@@ -120,6 +120,7 @@ type BalanceFigures = { owed: number; shares: number; repaid: number };
 
 /** The figures on the Traveler's Balance ticket, in cents. */
 async function readBalance(page: Page): Promise<BalanceFigures> {
+  await openTab(page, "Expenses"); // the Balance tops a Traveler's Expenses tab
   const ticket = page.getByRole("list", { name: "Your Balance" });
   await expect(ticket).toBeVisible();
   const figure = async (heading: RegExp) => {

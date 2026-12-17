@@ -79,7 +79,8 @@ test("the Conductor can preview the Trip as any Traveler, and sees exactly what 
   const banner = await screen.findByRole("region", { name: "Preview" });
   expect(banner).toHaveTextContent("Previewing as Theo");
   expect(banner).toHaveTextContent("Read-only");
-  expect(await screen.findByRole("list", { name: "Your Balance" })).toHaveTextContent("40.00");
+  // Theo's Balance, on their Expenses tab (hidden until it's opened).
+  expect(await screen.findByRole("list", { name: "Your Balance", hidden: true })).toHaveTextContent("40.00");
   // On any tab, shown or not.
   expect(screen.queryByRole("region", { name: "Dashboard", hidden: true })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Edit Trip", hidden: true })).not.toBeInTheDocument();
@@ -95,7 +96,7 @@ test("leaving the preview goes back to the Conductor's own view", async () => {
   await openTab("Trip");
   fireEvent.change(await screen.findByRole("combobox", { name: "Preview as" }), { target: { value: "theo" } });
   const banner = await screen.findByRole("region", { name: "Preview" });
-  await screen.findByRole("list", { name: "Your Balance" });
+  await screen.findByRole("list", { name: "Your Balance", hidden: true });
   // The other tabs load too, while hidden: let them finish so only requests after the exit are counted.
   await waitFor(() => expect(screen.queryAllByRole("status", { hidden: true })).toHaveLength(0));
 
@@ -125,7 +126,7 @@ test("a Traveler has no way to preview", async () => {
   fakeApi({ isConductor: false });
   render(<App />);
 
-  await screen.findByRole("list", { name: "Your Balance" });
+  await screen.findByRole("list", { name: "Your Balance", hidden: true });
   expect(screen.queryByRole("combobox", { name: "Preview as", hidden: true })).not.toBeInTheDocument();
 });
 
@@ -134,17 +135,16 @@ test("a preview shows the Traveler's tabs, with the banner on every one", async 
   render(<App />);
   await openTab("Trip");
   fireEvent.change(await screen.findByRole("combobox", { name: "Preview as" }), { target: { value: "theo" } });
-  await screen.findByRole("list", { name: "Your Balance" });
+  await screen.findByRole("list", { name: "Your Balance", hidden: true });
 
   const tabs = screen.getByRole("navigation", { name: "Screens" });
-  expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["Home", "Itinerary", "Expenses", "Trip"]);
+  expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["Home", "Itinerary", "Expenses"]);
   // It opens on Home, wherever the Conductor started it from.
   expect(within(tabs).getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
-  for (const name of ["Itinerary", "Expenses", "Trip", "Home"]) {
+  for (const name of ["Itinerary", "Expenses", "Home"]) {
     fireEvent.click(within(tabs).getByRole("button", { name }));
     expect(screen.getByRole("region", { name: "Preview" })).toBeInTheDocument();
   }
-  // The Conductor's own controls aren't part of what Theo sees.
-  fireEvent.click(within(tabs).getByRole("button", { name: "Trip" }));
-  expect(screen.queryByRole("button", { name: "New Trip" })).not.toBeInTheDocument();
+  // The Conductor's own controls aren't part of what Theo sees, on any tab.
+  expect(screen.queryByRole("button", { name: "New Trip", hidden: true })).not.toBeInTheDocument();
 });

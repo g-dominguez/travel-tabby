@@ -41,19 +41,20 @@ await shoot(conductor, "conductor-expenses", conductor.getByText(/^\d+ Expenses$
 await context.clearCookies();
 await conductor.evaluate(() => localStorage.clear());
 const traveler = await tryAs("Traveler");
-await shoot(traveler, "traveler-home", traveler.getByText("You owe", { exact: true }));
+await shoot(traveler, "traveler-home", traveler.getByRole("list", { name: "Stops" }));
 await openTab(traveler, "Itinerary");
 const lisbon = traveler.getByRole("article", { name: "Lisbon" }); // the seed's first Stop
 await shoot(traveler, "traveler-itinerary", lisbon);
 await lisbon.getByRole("button", { name: /^Lisbon/ }).click();
 await shoot(traveler, "traveler-stop", traveler.getByRole("term").filter({ hasText: "Wi-Fi password" }));
-// The Trip tab, scrolled to the Traveler's own Personal Note and Checklist (Release B, ADR 0009).
-await openTab(traveler, "Trip");
+// Home again, scrolled to the Traveler's own Personal Note and Checklist (Release B, ADR 0009).
+await openTab(traveler, "Home");
 const yourNote = traveler.getByRole("region", { name: "Your note" });
 await traveler.getByRole("region", { name: "Your checklist" }).waitFor();
 await yourNote.evaluate((note) => note.scrollIntoView({ block: "start" }));
-await shoot(traveler, "traveler-trip", yourNote);
+await shoot(traveler, "traveler-notes", yourNote);
 await openTab(traveler, "Expenses");
+await traveler.evaluate(() => window.scrollTo(0, 0));
 await shoot(traveler, "traveler-expenses", traveler.getByText(/^\d+ Expenses$/));
 
 await browser.close();

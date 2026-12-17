@@ -164,9 +164,9 @@ test("on the demo, the address says it doesn't receive email", async () => {
 test("a Traveler sees no forwarding, and the app never asks for it", async () => {
   const { sent } = fakeApi({ isConductor: false });
   render(<App />);
-  await openTab("Trip");
-
-  await screen.findByRole("heading", { name: "Travelers" });
-  expect(screen.queryByRole("region", { name: "Email forwarding" })).not.toBeInTheDocument();
+  // Travelers have no Trip tab, so wait for Home instead.
+  await screen.findByRole("region", { name: "Overview" });
+  // On any tab, shown or not.
+  expect(screen.queryByRole("region", { name: "Email forwarding", hidden: true })).not.toBeInTheDocument();
   await waitFor(() => expect(sent.some((r) => r.url.endsWith("/forwarding"))).toBe(false));
 });

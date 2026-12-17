@@ -68,7 +68,7 @@ export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => voi
     setState((s) => (s.kind === "ok" ? { ...s, ...change } : s));
   const open = state.creating ? undefined : state.trips.find((t) => t.id === state.openTripId);
 
-  // Switching Trips and starting a new one: shown on the Trip tab, or alone if there's no Trip.
+  // Switching Trips and starting a new one: shown at the bottom of a Traveler's Home and on the Conductor's Trip tab, or alone if there's no Trip.
   const switcher = state.trips.length > 1;
   const newTrip = state.me.isConductor && (
     <button

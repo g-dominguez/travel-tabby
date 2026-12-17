@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { apiGet, apiSend, previewing, SignedOut } from "./api";
 import type { Auth } from "./auth";
+import { PartyCats } from "./Cat";
 import { TripForm, type TripFields } from "./TripForm";
 import { Dashboard } from "./Dashboard";
 import { Expenses } from "./ExpenseList";
@@ -10,7 +11,7 @@ import { MyExpenses } from "./MyExpenses";
 import { MyBalance } from "./MyBalance";
 import { Overview } from "./Overview";
 import { Repayments } from "./RepaymentList";
-import { Roster, TravelerRoster } from "./Roster";
+import { Roster } from "./Roster";
 import { Content, Tabs } from "./Shell";
 import { Checklist } from "./Checklist";
 import { PersonalNotes } from "./PersonalNotes";
@@ -34,9 +35,10 @@ type TripViewProps = {
 };
 
 /**
- * One Trip. A Traveler gets it as Home, Itinerary, Expenses and Trip tabs; its Conductor gets
- * Dashboard, Itinerary, Expenses, Repayments and Trip tabs. Home and the Dashboard both open with
- * the Overview (where the Trip stands today), with the money below it.
+ * One Trip. A Traveler gets it as Home, Itinerary and Expenses tabs; its Conductor gets
+ * Dashboard, Itinerary, Expenses, Repayments and Trip tabs. Home opens with the party cats, then the
+ * Overview (where the Trip stands today) and the Traveler's own notes and Checklist; their money is on
+ * Expenses. The Dashboard opens with the Overview, with the money below it.
  * The Conductor can also preview it as any Traveler: the same screens that
  * Traveler gets, fed by the API's answers for them, with every write refused.
  */
@@ -122,8 +124,11 @@ function TripContent({
               name: "Home",
               content: (
                 <section aria-label="Home">
+                  <PartyCats />
                   <Overview auth={auth} trip={trip} onSignedOut={onSignedOut} onOpenStop={openStop} />
-                  <MyBalance auth={auth} trip={trip} onSignedOut={onSignedOut} />
+                  <PersonalNotes auth={auth} path={`/api/trips/${trip.id}/notes`} on="the Trip" onSignedOut={onSignedOut} />
+                  <Checklist auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
+                  {tripControls}
                 </section>
               ),
             },
@@ -133,8 +138,16 @@ function TripContent({
                 <Itinerary auth={auth} trip={trip} onSignedOut={onSignedOut} stopShown={stopShown} onShowStop={setStopShown} />
               ),
             },
-            { name: "Expenses", content: <MyExpenses auth={auth} trip={trip} onSignedOut={onSignedOut} /> },
-            { name: "Trip", content: <TravelerTrip auth={auth} trip={trip} onSignedOut={onSignedOut} tripControls={tripControls} /> },
+            {
+              name: "Expenses",
+              content: (
+                <>
+                  <MyBalance auth={auth} trip={trip} onSignedOut={onSignedOut} />
+                  <p className={`mt-6 ${hint}`}>Every amount is in {trip.currency}.</p>
+                  <MyExpenses auth={auth} trip={trip} onSignedOut={onSignedOut} />
+                </>
+              ),
+            },
           ]}
         />
       </Content>
@@ -311,7 +324,7 @@ function ConductorTrip({
   );
 }
 
-/** How Travelers should pay the Conductor back: the dark card a Traveler sees on their Home tab. */
+/** How Travelers should pay the Conductor back: the dark card a Traveler sees on their Expenses tab. */
 function HowToPay({ howToPay }: { howToPay: string }) {
   return (
     <section aria-labelledby="how-to-pay" className="mt-4 rounded-3xl bg-brand p-5 text-white">
@@ -320,39 +333,6 @@ function HowToPay({ howToPay }: { howToPay: string }) {
       </h2>
       <p className="mt-2 whitespace-pre-wrap text-sm">{howToPay || "Not set yet."}</p>
     </section>
-  );
-}
-
-/** A Traveler's Trip tab: who's coming, when, the currency every amount is in, the Personal Notes on the Trip, and their Checklist. */
-function TravelerTrip({
-  auth,
-  trip,
-  onSignedOut,
-  tripControls,
-}: {
-  auth: Auth;
-  trip: Trip;
-  onSignedOut: () => void;
-  tripControls: ReactNode;
-}) {
-  return (
-    <>
-      <section aria-labelledby="travelers" className={card}>
-        <h2 id="travelers" className={label}>
-          Travelers
-        </h2>
-        <TravelerRoster trip={trip} />
-      </section>
-      <section className={`mt-4 ${card} text-sm`}>
-        <h2 className={label}>Dates</h2>
-        <p className="mt-1 font-semibold">{dateRange(trip.startDate, trip.endDate)}</p>
-        <h2 className={`mt-3 ${label}`}>Currency</h2>
-        <p className="mt-1 font-semibold">{trip.currency}</p>
-      </section>
-      <PersonalNotes auth={auth} path={`/api/trips/${trip.id}/notes`} on="the Trip" onSignedOut={onSignedOut} />
-      <Checklist auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
-      {tripControls}
-    </>
   );
 }
 

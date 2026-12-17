@@ -4,7 +4,7 @@ import { App } from "./App";
 import { openTab } from "./testing";
 
 /*
- * Each Traveler's own Checklist on the Trip tab (ADR 0009): they add, edit, tick, untick and
+ * Each Traveler's own Checklist, on their Home (ADR 0009): they add, edit, tick, untick and
  * delete their own items, each Private or Shared, and read everyone else's Shared items below,
  * read-only, with the author's name and whether they've ticked it. What anyone may see or do
  * is the API's decision; the screen shows what it's told.
@@ -124,7 +124,7 @@ afterEach(() => {
 test("a Traveler adds an item to their Checklist, Private unless they share it", async () => {
   const { sent } = fakeApi();
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   const card = await yourChecklist();
   fireEvent.change(within(card).getByRole("textbox", { name: "New item" }), { target: { value: "Bring a UK plug adapter" } });
@@ -143,7 +143,7 @@ const ADAPTER: Item = { id: "adapter", text: "Bring a UK plug adapter", shared: 
 test("a Traveler ticks and unticks their own item", async () => {
   const { sent } = fakeApi({ mine: [ADAPTER] });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   fireEvent.click(within(await yourChecklist()).getByRole("checkbox", { name: "Bring a UK plug adapter" }));
 
@@ -156,7 +156,7 @@ test("a Traveler ticks and unticks their own item", async () => {
 test("a Traveler edits their item's text and shares it", async () => {
   const { sent } = fakeApi({ mine: [{ ...ADAPTER, text: "Bring a plug adapter", ticked: true }] });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   fireEvent.click(within(await yourChecklist()).getByRole("button", { name: "Edit Bring a plug adapter" }));
   const card = await yourChecklist();
@@ -173,7 +173,7 @@ test("a Traveler edits their item's text and shares it", async () => {
 test("a Traveler deletes their own item", async () => {
   const { sent } = fakeApi({ mine: [ADAPTER] });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   fireEvent.click(within(await yourChecklist()).getByRole("button", { name: "Delete Bring a UK plug adapter" }));
 
@@ -190,7 +190,7 @@ function sharedByOthers() {
 test("everyone reads the others' Shared items with the author and whether they've ticked it, and can't tick or change them", async () => {
   fakeApi({ shared: [MAXS_ITEM, { ...MAXS_ITEM, id: "towel", text: "Bring a towel", ticked: false }] });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
   await yourChecklist();
 
   const [sunscreen, towel] = within(await sharedByOthers()).getAllByRole("listitem");
@@ -220,7 +220,7 @@ test("the Conductor can delete someone else's Shared item, but never edit or tic
 test("with nothing shared by others, there's no list of them", async () => {
   fakeApi({ mine: [ADAPTER] });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   await within(await yourChecklist()).findByText("Bring a UK plug adapter");
   expect(within(await yourChecklist()).queryByRole("region", { name: "Shared by others" })).not.toBeInTheDocument();
@@ -229,7 +229,7 @@ test("with nothing shared by others, there's no list of them", async () => {
 test("in a preview or once deactivated, the Checklist is shown read-only", async () => {
   fakeApi({ canWrite: false, mine: [{ ...ADAPTER, ticked: true }] });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   const card = await yourChecklist();
   const item = await within(card).findByRole("checkbox", { name: "Bring a UK plug adapter" });
@@ -242,7 +242,7 @@ test("in a preview or once deactivated, the Checklist is shown read-only", async
 test("with nothing on the list and no way to add, it says so", async () => {
   fakeApi({ canWrite: false });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   expect(await yourChecklist()).toHaveTextContent("Nothing on this checklist.");
 });
@@ -250,7 +250,7 @@ test("with nothing on the list and no way to add, it says so", async () => {
 test("a refused change says why, and leaves the item as it was", async () => {
   fakeApi({ mine: [ADAPTER], writeAnswer: Response.json({ error: "a deactivated Traveler can't change anything" }, { status: 403 }) });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   fireEvent.click(within(await yourChecklist()).getByRole("checkbox", { name: "Bring a UK plug adapter" }));
 
@@ -267,7 +267,7 @@ function groupItemsList() {
 test("a Traveler finds each Group Item on their Checklist, marked as one, and ticks and unticks their own copy", async () => {
   const { sent } = fakeApi({ groupItems: [PASSPORT] });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
   await yourChecklist();
 
   const list = await groupItemsList();
@@ -284,7 +284,7 @@ test("a Traveler finds each Group Item on their Checklist, marked as one, and ti
 test("a Traveler who can't write sees their tick on a Group Item but can't change it", async () => {
   fakeApi({ canWrite: false, groupItems: [{ ...PASSPORT, ticked: true }] });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
   await yourChecklist();
 
   const item = within(await groupItemsList()).getByRole("checkbox", { name: "Passport valid 6+ months" });
@@ -368,7 +368,7 @@ test("the Conductor deletes a Group Item after a warning that it goes for everyo
 test("a Traveler isn't offered a way to add Group Items", async () => {
   fakeApi();
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   expect(within(await yourChecklist()).queryByRole("textbox", { name: "New Group Item" })).not.toBeInTheDocument();
 });
@@ -376,7 +376,7 @@ test("a Traveler isn't offered a way to add Group Items", async () => {
 test("a refused tick says why, and leaves the Group Item as it was", async () => {
   fakeApi({ groupItems: [PASSPORT], writeAnswer: Response.json({ error: "a deactivated Traveler can't change anything" }, { status: 403 }) });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
   await yourChecklist();
 
   fireEvent.click(within(await groupItemsList()).getByRole("checkbox", { name: "Passport valid 6+ months" }));

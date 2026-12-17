@@ -9,11 +9,11 @@ Agreed in the grilling sessions of 2026-12-15, with the open points settled on 2
 - Each Personal Note and each of a Traveler's own Checklist items is **Private** or **Shared** with the whole Trip, and the author can switch it either way at any time. Nothing in between: no picking who sees it.
 - **Private means only the author.** The Conductor doesn't see it, and neither does "Preview as Traveler".
 - **Shared** items show the author's name. Only the author edits a Shared item. The Conductor can delete one but not edit it. Everyone else reads it.
-- A Shared Checklist item is read-only for everyone else. It shows on the Trip tab under "Shared by others", with the author's name and whether they've ticked it. It never goes on anyone else's list.
+- A Shared Checklist item is read-only for everyone else. It shows on the Checklist under "Shared by others", with the author's name and whether they've ticked it. It never goes on anyone else's list.
 - **Group Items** are the Conductor's way to put something on everyone's list ("Passport valid 6+ months"). The Conductor adds, edits and deletes them. Each person ticks their own copy. The Conductor sees who has ticked each one, and a Traveler sees only their own ticks.
 - The Conductor is a Traveler here too, with their own Personal Notes and Checklist under the same rules.
 - A deactivated Traveler can still read the itinerary and their own Personal Notes and Checklist, but can't change anything. What they shared stays visible.
-- The Trip-wide Personal Note and the Checklist live on the Trip tab. A Stop's notes are on its Stop page. A Plan's notes show when its row on the Itinerary is tapped open, since Plans have no page of their own.
+- The Trip-wide Personal Note and the Checklist live on a Traveler's Home and on the Conductor's Trip tab. (They started on everyone's Trip tab; #116 dropped the Traveler's Trip tab and moved them to Home.) A Stop's notes are at the bottom of its Stop page. A Plan's notes show when its row on the Itinerary is tapped open, since Plans have no page of their own.
 
 **Decisions a future reader might question**
 

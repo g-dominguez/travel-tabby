@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import partyCats from "./assets/party-cats.webp";
 import { apiGet, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { formatAmount } from "./expenses";
@@ -9,8 +8,8 @@ import { label, Loading, Problem } from "./ui";
 import { formatDate, formatMoment, type Trip } from "./trips";
 
 /**
- * A Traveler's Balance, on their Home tab below the Overview: the party cats, a ticket with what they owe the Conductor (or their
- * Credit), how to pay, and the Repayments they've made. Read-only.
+ * A Traveler's Balance, at the top of their Expenses tab: a ticket with what they owe the Conductor (or their Credit), how to
+ * pay, and the Repayments they've made. Read-only.
  */
 export function MyBalance({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; onSignedOut: () => void }) {
   const [state, setState] = useState<{ kind: "loading" } | { kind: "error" } | { kind: "ok"; data: MyBalanceData }>({
@@ -29,14 +28,9 @@ export function MyBalance({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip;
       <h2 id="my-balance" className="sr-only">
         My Balance
       </h2>
-      {/* Decorative, so no alt text. Cropped to the cats; nothing is ever written on it. */}
-      <img src={partyCats} alt="" className="h-36 w-full rounded-3xl object-cover object-[50%_80%] shadow-lg" />
-
-      <div className="mt-4">
-        {state.kind === "loading" && <Loading>Loading your Balance…</Loading>}
-        {state.kind === "error" && <Problem>Couldn't load your Balance.</Problem>}
-        {state.kind === "ok" && <BalanceTicket data={state.data} currency={trip.currency} />}
-      </div>
+      {state.kind === "loading" && <Loading>Loading your Balance…</Loading>}
+      {state.kind === "error" && <Problem>Couldn't load your Balance.</Problem>}
+      {state.kind === "ok" && <BalanceTicket data={state.data} currency={trip.currency} />}
 
       <section aria-labelledby="how-to-pay" className="mt-4 rounded-3xl bg-brand p-5 text-white">
         <h3 id="how-to-pay" className="text-[11px] font-bold uppercase tracking-[0.18em] text-white/70">

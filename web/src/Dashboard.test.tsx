@@ -97,7 +97,8 @@ test("a Traveler gets no dashboard and never asks for one", async () => {
   const requested = fakeApi({ isConductor: false });
   render(<App />);
 
-  await screen.findByRole("region", { name: "My Balance" });
+  // The Balance is on the Expenses tab, hidden until it's opened.
+  await screen.findByRole("region", { name: "My Balance", hidden: true });
   // On any tab, shown or not.
   expect(screen.queryByRole("region", { name: "Dashboard", hidden: true })).not.toBeInTheDocument();
   expect(requested).not.toContain("/api/trips/europe/dashboard");

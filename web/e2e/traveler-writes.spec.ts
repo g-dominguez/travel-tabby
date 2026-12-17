@@ -46,7 +46,7 @@ test.afterAll(async ({ browser }) => {
       await expect(note.getByRole("button", { name: "Add a note" })).toBeVisible();
     }
 
-    await openTab(page, "Trip");
+    await openTab(page, "Home");
     const list = checklist(page);
     await expect(list.getByRole("textbox", { name: "New item" })).toBeVisible();
     const mine = list.getByRole("button", { name: new RegExp(`^Delete ${PREFIX}`) });
@@ -84,7 +84,7 @@ test("the Traveler writes a Private note on a Plan, ticks a Group Item and share
   await expect(note.getByText(privateNote)).toBeVisible();
   await expect(note.getByText("Private: only you can see this.")).toBeVisible();
 
-  await openTab(page, "Trip");
+  await openTab(page, "Home");
   const list = checklist(page);
   const tick = list.getByRole("list", { name: "Group Items" }).getByRole("checkbox", { name: groupItem });
   // The box shows the tick once the API has saved it, so click and wait rather than check().
@@ -115,7 +115,7 @@ test("the Conductor sees the Traveler's Shared item and tick, but not their Priv
   await expect(planRow(page)).not.toContainText(privateNote);
 });
 
-/** The Checklist card on the Trip tab. */
+/** The Checklist card: on a Traveler's Home, and the Conductor's Trip tab. */
 function checklist(page: Page): Locator {
   return page.getByRole("region", { name: "Your checklist" });
 }

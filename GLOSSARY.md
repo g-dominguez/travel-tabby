@@ -41,6 +41,28 @@ _Avoid_: Event, activity (Activities is a Category), itinerary item, reminder
 A Plan for getting from one Stop to the next, such as a flight or a train.
 _Avoid_: Journey, transfer, leg
 
+### Notes and Checklists
+
+**Personal Note**:
+One Traveler's own free-text note on a Stop, a Plan or the Trip, such as their own booking reference. Each Traveler has at most one on each. It is Private or Shared.
+_Avoid_: Comment, memo, note (alone, it's ambiguous with a Stop's Group notes and a Plan's note for the group)
+
+**Checklist**:
+One Traveler's own to-do list for a Trip: their own items plus the Group Items. Each person ticks off their own.
+_Avoid_: To-do list, packing list, tasks
+
+**Group Item**:
+A Checklist item the Conductor puts on everyone's Checklist. Each Traveler ticks their own, and the Conductor sees who has.
+_Avoid_: Shared item (Shared means something else), task
+
+**Private**:
+Seen only by its author: not by other Travelers, not by the Conductor, and not in Preview as Traveler.
+_Avoid_: Hidden, personal
+
+**Shared**:
+Seen by everyone on the Trip, with the author's name. Only the author edits it, and the Conductor can delete it. A Shared Checklist item is read by others, never added to their list.
+_Avoid_: Public, visible
+
 ### Money
 
 **Trip Currency**:

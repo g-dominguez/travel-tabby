@@ -4,9 +4,9 @@ import { App } from "./App";
 import { openTab } from "./testing";
 
 /*
- * Personal Notes on the Trip, on a Traveler's Home and the Conductor's Trip tab (ADR 0009): each
- * person writes their own note on the Trip, Private or Shared, and reads the others' Shared ones
- * below it. What anyone may see or do is the API's decision; the screen shows what it's told.
+ * Personal Notes on the Trip, on everyone's Home (ADR 0009): each person writes their own note on
+ * the Trip, Private or Shared, deletes it when they like, and reads the others' Shared ones below
+ * it. What anyone may see or do is the API's decision; the screen shows what it's told.
  */
 
 const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
@@ -69,6 +69,7 @@ function fakeApi({
       }
       if (url.startsWith(`/api/trips/${TRIP_ID}/notes/`) && method === "DELETE") {
         if (deleteAnswer) return deleteAnswer;
+        if (url.endsWith(`/${you}`)) mine = null;
         shared = shared.filter((n) => !url.endsWith(`/${n.authorId}`));
         return Response.json(null);
       }
@@ -135,6 +136,58 @@ test("emptying a note and saving it removes it", async () => {
 
   expect(await within(await yourNote()).findByRole("button", { name: "Add a note" })).toBeInTheDocument();
   expect(screen.queryByText("Meet at the lobby at 8")).not.toBeInTheDocument();
+});
+
+test("a Traveler deletes their own note, after saying they're sure", async () => {
+  const { sent } = fakeApi({ mine: { text: "Meet at the lobby at 8", shared: true } });
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
+  render(<App />);
+  await openTab("Home");
+
+  fireEvent.click(within(await yourNote()).getByRole("button", { name: "Delete your note" }));
+
+  expect(confirm).toHaveBeenCalledWith("Delete your note on the Trip?");
+  expect(await within(await yourNote()).findByRole("button", { name: "Add a note" })).toBeInTheDocument();
+  expect(screen.queryByText("Meet at the lobby at 8")).not.toBeInTheDocument();
+  expect(sent).toContainEqual({ method: "DELETE", url: `/api/trips/${TRIP_ID}/notes/theo`, body: undefined });
+});
+
+test("saying no keeps the note, and nothing is sent", async () => {
+  const { sent } = fakeApi({ mine: { text: "Meet at the lobby at 8", shared: false } });
+  vi.stubGlobal("confirm", vi.fn(() => false));
+  render(<App />);
+  await openTab("Home");
+
+  fireEvent.click(within(await yourNote()).getByRole("button", { name: "Delete your note" }));
+
+  expect(within(await yourNote()).getByText("Meet at the lobby at 8")).toBeInTheDocument();
+  expect(sent.some((r) => r.method === "DELETE")).toBe(false);
+});
+
+test("deleting your note when it's already gone shows it gone", async () => {
+  fakeApi({ mine: { text: "Meet at the lobby at 8", shared: false }, deleteAnswer: Response.json({ error: "not found" }, { status: 404 }) });
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  render(<App />);
+  await openTab("Home");
+
+  fireEvent.click(within(await yourNote()).getByRole("button", { name: "Delete your note" }));
+
+  expect(await within(await yourNote()).findByRole("button", { name: "Add a note" })).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("a delete that fails says so on your note, and keeps it", async () => {
+  fakeApi({ mine: { text: "Meet at the lobby at 8", shared: false }, deleteAnswer: Response.json({ error: "boom" }, { status: 500 }) });
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  render(<App />);
+  await openTab("Home");
+
+  fireEvent.click(within(await yourNote()).getByRole("button", { name: "Delete your note" }));
+
+  const card = await yourNote();
+  expect(await within(card).findByRole("alert")).toHaveTextContent("That didn't delete. Try again.");
+  expect(within(card).getByText("Meet at the lobby at 8")).toBeInTheDocument();
 });
 
 const MAXS_NOTE: SharedNote = { authorId: "max", authorName: "Max", text: "I'll bring the adapters", canDelete: false };

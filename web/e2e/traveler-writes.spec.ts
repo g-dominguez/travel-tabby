@@ -36,13 +36,11 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async ({ browser }) => {
   // The Traveler takes back what they wrote. Counted only once each list has loaded (count() doesn't wait).
   await withPage(browser, async (page) => {
+    page.on("dialog", (dialog) => dialog.accept()); // the "Delete your note on this Plan?" confirmation
     await tryAs(page, "Traveler");
     const note = await openPlanNotes(page);
     if (await note.getByText(new RegExp(`^${PREFIX}`)).isVisible()) {
-      // Saving an empty note deletes it.
-      await note.getByRole("button", { name: "Edit" }).click();
-      await note.getByRole("textbox", { name: "Note" }).fill("");
-      await note.getByRole("button", { name: "Save" }).click();
+      await note.getByRole("button", { name: "Delete your note" }).click();
       await expect(note.getByRole("button", { name: "Add a note" })).toBeVisible();
     }
 

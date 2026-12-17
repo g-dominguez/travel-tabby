@@ -18,9 +18,10 @@ type Heading = "h2" | "h4" | "h5";
 
 /**
  * The Personal Notes on the Trip (on everyone's Home), a Stop page or an open Plan (ADR 0009): your
- * own note on it, Private or Shared, and below it everyone else's Shared notes, which the Conductor
- * can delete but not edit. The API decides who may see and do what: a Private note never reaches
- * anyone but its author, and canWrite is false in a preview and once deactivated.
+ * own note on it, Private or Shared, which you can delete, and below it everyone else's Shared
+ * notes, which the Conductor can delete but not edit. The API decides who may see and do what: a
+ * Private note never reaches anyone but its author, and canWrite is false in a preview and once
+ * deactivated.
  */
 export function PersonalNotes({
   auth,
@@ -64,6 +65,19 @@ export function PersonalNotes({
     }
   }
 
+  /** You delete your own note. Not found means it's gone already: either way, there's no note now. */
+  async function removeMine() {
+    setSaveProblem(null);
+    try {
+      await apiDelete(auth, `${path}/${notes!.you.id}`);
+      setNotes((current) => current && { ...current, mine: null });
+    } catch (error) {
+      if (error instanceof SignedOut) onSignedOut();
+      else if (error instanceof NotFound) setNotes((current) => current && { ...current, mine: null });
+      else setSaveProblem(error instanceof Refused ? error.message : "That didn't delete. Try again.");
+    }
+  }
+
   /** The Conductor deletes someone else's Shared note. Not found means it's gone already, or no longer
    * Shared: either way it's off the list, as it would be after a reload. */
   async function remove(authorId: string) {
@@ -83,7 +97,15 @@ export function PersonalNotes({
 
   return (
     <>
-      <YourNote note={notes.mine} on={on} heading={Heading} canWrite={notes.you.canWrite} onSave={save} problem={saveProblem} />
+      <YourNote
+        note={notes.mine}
+        on={on}
+        heading={Heading}
+        canWrite={notes.you.canWrite}
+        onSave={save}
+        onDelete={removeMine}
+        problem={saveProblem}
+      />
       {notes.shared.length > 0 && (
         <section aria-labelledby={sharedHeadingId} className={`mt-4 ${card} text-sm`}>
           <Heading id={sharedHeadingId} className={label}>
@@ -126,6 +148,7 @@ function YourNote({
   heading: Heading,
   canWrite,
   onSave,
+  onDelete,
   problem,
 }: {
   note: Note | null;
@@ -133,6 +156,7 @@ function YourNote({
   heading: Heading;
   canWrite: boolean;
   onSave: (note: Note) => Promise<boolean>;
+  onDelete: () => Promise<void>;
   problem: string | null;
 }) {
   const [editing, setEditing] = useState(false);
@@ -193,6 +217,20 @@ function YourNote({
                 className={`${smallButton} disabled:opacity-60`}
               >
                 {note.shared ? "Make it private" : "Share it"}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                aria-label="Delete your note"
+                onClick={async () => {
+                  if (!window.confirm(`Delete your note on ${on}?`)) return;
+                  setBusy(true);
+                  await onDelete();
+                  setBusy(false);
+                }}
+                className={`${smallButton} disabled:opacity-60`}
+              >
+                Delete
               </button>
             </div>
           )}

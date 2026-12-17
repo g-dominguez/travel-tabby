@@ -59,7 +59,7 @@ A Traveler **never** sees another Traveler's Shares, Repayments or Balance, or a
 - Add Travelers by name and email; deactivate (never remove) a Traveler with money history
 - Add an Expense: description, date charged, total, Category, booking link/reference (visible to included Travelers), private note (Conductor only), and Shares
 - Record a Repayment: Traveler, amount, date, method, note
-- Dashboard: the same overview as a Traveler's Home on top (dates, countdown or Today, Stops), then total charged, the Conductor's own Shares, total owed by others, Repayments received, outstanding; plus a row per Traveler with Shares, repaid, Balance and Repayment Status
+- Dashboard, at the top of the Conductor's Expenses tab (their Home is the same as a Traveler's): total charged, the Conductor's own Shares, total owed by others, Repayments received, outstanding; plus a row per Traveler with Shares, repaid, Balance and Repayment Status
 - **Preview as Traveler:** read-only view of what a given Traveler sees, through the same API rules, except that it leaves out that Traveler's Private Personal Notes and Checklist items
 
 **Itinerary (Release A)**
@@ -79,7 +79,7 @@ A Traveler **never** sees another Traveler's Shares, Repayments or Balance, or a
 - A Shared Checklist item is read-only for everyone else: it shows under "Shared by others" with the author's name and their tick, and never goes on anyone else's list.
 - Deleting a Stop or Plan deletes its Personal Notes, after a warning that says how many, Private ones included. That count is the one thing the Conductor learns about Private notes.
 - Deactivated Travelers can read their own notes and Checklist but not change them, and what they shared stays visible.
-- The Checklist and the Trip-wide Personal Note live on a Traveler's Home and on the Conductor's Trip tab. A Stop's notes are at the bottom of its Stop page, and a Plan's show when its row on the Itinerary is tapped open.
+- The Checklist and the Trip-wide Personal Note live on everyone's Home. A Stop's notes are at the bottom of its Stop page, and a Plan's show when its row on the Itinerary is tapped open.
 
 **Traveler**
 - Sign in (invite-only)
@@ -117,7 +117,7 @@ Deactivated Travelers can still sign in to see their own Balance and Repayments.
 
 Chosen in #32 from three prototypes (kept on the `32-prototype-look-and-feel` branch): the **"Boarding pass"** direction with **"Midnight party"** colours. Playful in its picture and its cat, calm where the money is.
 
-- **Layout:** app-like, with a bottom tab bar instead of one long scroll. A Traveler gets **Home**, **Itinerary** and **Expenses** tabs. Home holds the party cats, the Overview (dates with a countdown, Stops), their Trip-wide Personal Note and their Checklist; Expenses opens with their Balance ticket, How to pay and their Repayments, above their Expenses. Travelers don't see the roster (#116). The Conductor gets **Dashboard**, **Itinerary**, **Expenses**, **Repayments** and **Trip**, where Trip holds the roster, How to pay, their own Trip-wide Personal Note and Checklist, Edit Trip and Preview as Traveler. A Stop page shows its Lodging (Group Details), then its Cost, then its Plans, with Personal Notes at the bottom. A preview shows the Traveler's tabs, with the preview banner always visible. A dark header holds the cat logo, the Trip's name and dates, and who's signed in.
+- **Layout:** app-like, with a bottom tab bar instead of one long scroll. Everyone gets **Home**, **Itinerary** and **Expenses** tabs, the Conductor included, since they're on the Trip too. Home holds the party cats, the Overview (dates with a countdown, or Today, and the Stops), their own Trip-wide Personal Note and their Checklist (where the Conductor also adds Group Items). Expenses opens with the money: a Traveler's Balance ticket, How to pay and their Repayments, or the Conductor's Dashboard; then the Expenses. The Conductor also gets **Repayments** and **Trip**, their admin: the roster, How to pay, email forwarding, Edit Trip, Preview as Traveler and the Trip switcher. Travelers don't see the roster (#116). A Stop page shows its Lodging (Group Details), then its Cost, then its Plans, with Personal Notes at the bottom. A preview shows the Traveler's tabs, with the preview banner always visible. A dark header holds the cat logo, the Trip's name and dates, and who's signed in.
 - **Balance:** a ticket card. The amount is large on top, then a perforated line, then a stub with Shares, Repaid and Repayment Status.
 - **Expenses:** Category chips filter the list. With "All", the list is grouped by Category, each heading with its subtotal.
 - **Colours:** set once as theme colours in `index.css`, never written into a screen.

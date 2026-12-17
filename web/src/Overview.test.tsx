@@ -104,12 +104,12 @@ test("a Traveler's tabs are Home, Itinerary and Expenses, opening on Home, with 
   expect(screen.getByRole("region", { name: "My Balance", hidden: true })).not.toBeVisible();
 });
 
-test("the Conductor's tabs are Dashboard, Itinerary, Expenses, Repayments and Trip", async () => {
+test("the Conductor's tabs are Home, Itinerary, Expenses, Repayments and Trip", async () => {
   today(2027, 5, 20);
   fakeApi({ isConductor: true });
   render(<App />);
 
-  expect(await tabNames()).toEqual(["Dashboard", "Itinerary", "Expenses", "Repayments", "Trip"]);
+  expect(await tabNames()).toEqual(["Home", "Itinerary", "Expenses", "Repayments", "Trip"]);
 });
 
 /** The Stops listed on Home, by name, in order. */
@@ -195,23 +195,36 @@ test("after the Trip, Home shows its dates and Stops, with no countdown or Today
   expect(screen.queryByRole("region", { name: "Today" })).not.toBeInTheDocument();
 });
 
-test("the Conductor's Dashboard has the same overview on top, with the money below", async () => {
+test("the Conductor's Home is a Traveler's: the party cats, the same overview, their note and Checklist; the money is on Expenses", async () => {
   today(2027, 6, 3);
   fakeApi({ isConductor: true });
   render(<App />);
 
-  const overview = await screen.findByRole("region", { name: "Overview" });
+  const home = await screen.findByRole("region", { name: "Home" });
+  expect(home.firstElementChild?.tagName).toBe("IMG");
+  const overview = await within(home).findByRole("region", { name: "Overview" });
   expect(await within(overview).findByRole("region", { name: "Today" })).toHaveTextContent("Lisbon");
-  const totals = await screen.findByRole("list", { name: "Trip totals" });
-  expect(overview.compareDocumentPosition(totals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const after = (element: HTMLElement) => overview.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING;
+  expect(after(await within(home).findByRole("region", { name: "Your note" }))).toBeTruthy();
+  expect(after(await within(home).findByRole("region", { name: "Your checklist" }))).toBeTruthy();
+  expect(within(home).queryByRole("list", { name: "Trip totals" })).not.toBeInTheDocument();
+
+  await openTab("Expenses");
+  expect(await screen.findByRole("list", { name: "Trip totals" })).toBeVisible();
   expect(await screen.findByText("No one else is on this Trip yet.")).toBeVisible();
+  // The Trip tab keeps the Conductor's admin, without the note or Checklist.
+  await openTab("Trip");
+  expect(await screen.findByRole("button", { name: "Edit Trip" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Your checklist" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Your note" })).not.toBeInTheDocument();
+  await openTab("Home");
 
   // Its Stops open their Stop pages too.
   fireEvent.click(within(within(overview).getByRole("list", { name: "Stops" })).getByRole("button", { name: /Lisbon/ }));
   expect(await screen.findByRole("heading", { name: "Lisbon", level: 3 })).toBeVisible();
 });
 
-test("after the Conductor changes the itinerary, the Dashboard's overview shows the change", async () => {
+test("after the Conductor changes the itinerary, Home's overview shows the change", async () => {
   today(2027, 5, 20);
   fakeApi({ isConductor: true });
   vi.stubGlobal("confirm", vi.fn(() => true));
@@ -222,7 +235,7 @@ test("after the Conductor changes the itinerary, the Dashboard's overview shows 
   await openTab("Itinerary");
   fireEvent.click(await screen.findByRole("button", { name: "Delete Lisbon" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Delete Lisbon" })).not.toBeInTheDocument());
-  await openTab("Dashboard");
+  await openTab("Home");
 
   await waitFor(() => expect(stopNames(screen.getByRole("region", { name: "Overview" }))).toEqual(["Porto"]));
 });

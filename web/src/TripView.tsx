@@ -35,10 +35,10 @@ type TripViewProps = {
 };
 
 /**
- * One Trip. A Traveler gets it as Home, Itinerary and Expenses tabs; its Conductor gets
- * Dashboard, Itinerary, Expenses, Repayments and Trip tabs. Home opens with the party cats, then the
- * Overview (where the Trip stands today) and the Traveler's own notes and Checklist; their money is on
- * Expenses. The Dashboard opens with the Overview, with the money below it.
+ * One Trip. A Traveler gets it as Home, Itinerary and Expenses tabs; its Conductor, who is on the
+ * Trip too, gets the same three plus Repayments and Trip (the Conductor's admin). Everyone's Home
+ * opens with the party cats, then the Overview (where the Trip stands today) and their own notes and
+ * Checklist. Money is on Expenses: a Traveler's Balance, or the Conductor's Dashboard of the Trip's totals.
  * The Conductor can also preview it as any Traveler: the same screens that
  * Traveler gets, fed by the API's answers for them, with every write refused.
  */
@@ -87,7 +87,7 @@ function TripContent({
   /** Counts changes to Expenses and Repayments: the Dashboard loads again after each. */
   const [moneyChanges, setMoneyChanges] = useState(0);
   const moneyChanged = useCallback(() => setMoneyChanges((n) => n + 1), []);
-  /** Counts the Conductor's changes to Stops and Plans: the Dashboard's overview loads again after each. */
+  /** Counts the Conductor's changes to Stops and Plans: Home's Overview loads again after each. */
   const [itineraryChanges, setItineraryChanges] = useState(0);
   /**
    * The open tab (null for the first), the Traveler chip on the Conductor's Repayments tab (null for All) and the Stop
@@ -162,22 +162,15 @@ function TripContent({
         onSelect={setTab}
         tabs={[
           {
-            name: "Dashboard",
-            // Where the Trip stands on top, then the money. A new Dashboard after each money change, so it never shows stale figures.
+            name: "Home",
+            // The Conductor is on the Trip too: the same Home as a Traveler's. The Checklist is also where they add Group Items.
             content: (
-              <>
+              <section aria-label="Home">
+                <PartyCats />
                 <Overview key={`overview-${itineraryChanges}`} auth={auth} trip={trip} onSignedOut={onSignedOut} onOpenStop={openStop} />
-                <Dashboard
-                  key={`money-${moneyChanges}`}
-                  auth={auth}
-                  trip={trip}
-                  onSignedOut={onSignedOut}
-                  onOpenTraveler={(travelerId) => {
-                    setRepaymentsOf(travelerId);
-                    setTab("Repayments");
-                  }}
-                />
-              </>
+                <PersonalNotes auth={auth} path={`/api/trips/${trip.id}/notes`} on="the Trip" onSignedOut={onSignedOut} />
+                <Checklist auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
+              </section>
             ),
           },
           {
@@ -195,7 +188,24 @@ function TripContent({
             },
           {
             name: "Expenses",
-            content: <Expenses auth={auth} trip={trip} onSignedOut={onSignedOut} onChanged={moneyChanged} />,
+            // The Trip's money on top, then every Expense. A new Dashboard after each money change, so it never shows stale figures.
+            content: (
+              <>
+                <Dashboard
+                  key={`money-${moneyChanges}`}
+                  auth={auth}
+                  trip={trip}
+                  onSignedOut={onSignedOut}
+                  onOpenTraveler={(travelerId) => {
+                    setRepaymentsOf(travelerId);
+                    setTab("Repayments");
+                  }}
+                />
+                <div className="mt-6">
+                  <Expenses auth={auth} trip={trip} onSignedOut={onSignedOut} onChanged={moneyChanged} />
+                </div>
+              </>
+            ),
           },
           {
             name: "Repayments",
@@ -275,10 +285,6 @@ function ConductorTrip({
       <Roster auth={auth} trip={trip} onChanged={onRosterChanged} />
 
       <HowToPay howToPay={trip.howToPay} />
-
-      <PersonalNotes auth={auth} path={`/api/trips/${trip.id}/notes`} on="the Trip" onSignedOut={onSignedOut} />
-
-      <Checklist auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
 
       <Forwarding auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
 

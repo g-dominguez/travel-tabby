@@ -73,6 +73,9 @@ function fakeApi({
         return Response.json(null);
       }
       if (url.endsWith("/forwarding")) return Response.json({ address: null, receivesEmail: true });
+      // Home's Overview, above the note.
+      if (url === `/api/trips/${TRIP_ID}/stops`) return Response.json({ stops: [] });
+      if (url === `/api/trips/${TRIP_ID}/plans`) return Response.json({ plans: [] });
       return Response.json({ error: "not found" }, { status: 404 });
     }),
   );
@@ -155,7 +158,7 @@ test("the Conductor can delete someone else's Shared note, but never edit it", a
   const { sent } = fakeApi({ isConductor: true, shared: [{ ...MAXS_NOTE, canDelete: true }] });
   vi.stubGlobal("confirm", vi.fn(() => true));
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   const list = within(await sharedByOthers()).getByRole("list");
   expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual(["Delete"]);
@@ -196,7 +199,7 @@ test("deleting a Shared note that's already gone takes it off the list", async (
   fakeApi({ isConductor: true, shared: [{ ...MAXS_NOTE, canDelete: true }], deleteAnswer: Response.json({ error: "not found" }, { status: 404 }) });
   vi.stubGlobal("confirm", vi.fn(() => true));
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   fireEvent.click(within(await sharedByOthers()).getByRole("button", { name: "Delete Max's note" }));
 
@@ -212,7 +215,7 @@ test("a refused delete says why on the list of others' notes, not on your own no
   });
   vi.stubGlobal("confirm", vi.fn(() => true));
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   fireEvent.click(within(await sharedByOthers()).getByRole("button", { name: "Delete Max's note" }));
 

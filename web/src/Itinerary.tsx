@@ -1,6 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { apiDelete, apiGet, apiSend, Refused, SignedOut } from "./api";
 import type { Auth } from "./auth";
+import { PersonalNotes } from "./PersonalNotes";
 import { PlanDays, TravelPlans } from "./PlanDays";
 import { itinerary, type Plan, type PlanRequest, stopPlans } from "./plans";
 import type { Stop, StopRequest } from "./stops";
@@ -95,10 +96,12 @@ export function Itinerary({
     }
   }
 
+  /** Asks first, saying how many Personal Notes go with the Plan, Private ones included (ADR 0009). */
   async function removePlan(plan: Plan) {
-    if (!window.confirm(`Delete the Plan ${plan.title}?`)) return;
     setProblem(null);
     try {
+      const { personalNotes } = await apiGet<{ personalNotes: number }>(auth, `${plansPath}/${plan.id}/deleting`);
+      if (!window.confirm(deleteWarning("Plan", plan.title, personalNotes))) return;
       await apiDelete(auth, `${plansPath}/${plan.id}`);
       showPlans(plans.filter((p) => p.id !== plan.id));
     } catch (error) {
@@ -126,12 +129,17 @@ export function Itinerary({
       )
     : undefined;
 
+  /** What tapping a Plan opens: your own Personal Note on it and the others' Shared ones (ADR 0009). */
+  const planNotes = (plan: Plan) => (
+    <PersonalNotes auth={auth} path={`${plansPath}/${plan.id}/notes`} on="this Plan" heading="h5" onSignedOut={onSignedOut} />
+  );
+
   /** Asks first, saying how many Personal Notes go with the Stop, Private ones included (ADR 0009). */
   async function remove(stop: Stop) {
     setProblem(null);
     try {
       const { personalNotes } = await apiGet<{ personalNotes: number }>(auth, `${path}/${stop.id}/deleting`);
-      if (!window.confirm(deleteWarning(stop, personalNotes))) return;
+      if (!window.confirm(deleteWarning("Stop", stop.name, personalNotes))) return;
       await apiDelete(auth, `${path}/${stop.id}`);
       show(stops.filter((s) => s.id !== stop.id));
     } catch (error) {
@@ -193,12 +201,12 @@ export function Itinerary({
             {itinerary(stops, plans).map((entry) =>
               entry.kind === "travel" ? (
                 <li key={`travel-${entry.plans[0].date}`}>
-                  <TravelPlans plans={entry.plans} controls={planControls} />
+                  <TravelPlans plans={entry.plans} controls={planControls} details={planNotes} />
                 </li>
               ) : entry.kind === "noStop" ? (
                 <li key={entry.heading} className="rounded-2xl p-4">
                   <h3 className="mb-2 text-sm font-semibold">{entry.heading}</h3>
-                  <PlanDays days={entry.days} controls={planControls} />
+                  <PlanDays days={entry.days} controls={planControls} details={planNotes} />
                 </li>
               ) : (
                 <li key={entry.stop.id}>
@@ -228,7 +236,7 @@ export function Itinerary({
                       )
                     }
                   >
-                    <PlanDays days={entry.days} controls={planControls} />
+                    <PlanDays days={entry.days} controls={planControls} details={planNotes} />
                   </StopCard>
                 </li>
               ),
@@ -262,14 +270,14 @@ function StopCard({ stop, onOpen, controls, children }: { stop: Stop; onOpen: ()
   );
 }
 
-/** The order the API lists them in. Stops never overlap, so arrival dates are enough. */
 /** "Delete the Stop London?", and with notes on it, how many go with it. */
-function deleteWarning(stop: Stop, personalNotes: number): string {
-  const question = `Delete the Stop ${stop.name}?`;
+function deleteWarning(kind: "Stop" | "Plan", name: string, personalNotes: number): string {
+  const question = `Delete the ${kind} ${name}?`;
   if (personalNotes === 0) return question;
-  return `${question}\n\nDeleting ${stop.name} also deletes ${personalNotes} Personal Note${personalNotes === 1 ? "" : "s"}.`;
+  return `${question}\n\nDeleting ${name} also deletes ${personalNotes} Personal Note${personalNotes === 1 ? "" : "s"}.`;
 }
 
+/** The order the API lists them in. Stops never overlap, so arrival dates are enough. */
 function inDateOrder(stops: Stop[]): Stop[] {
   return [...stops].sort((a, b) => a.arrivalDate.localeCompare(b.arrivalDate));
 }

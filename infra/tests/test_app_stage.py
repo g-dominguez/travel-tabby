@@ -639,6 +639,7 @@ def test_demo_reset_can_only_wipe_and_reseed_its_table_and_its_own_pool(demo: Te
         "dynamodb:BatchWriteItem",
         "dynamodb:PutItem",
         "dynamodb:Scan",
+        "dynamodb:UpdateItem",  # linking a seeded Expense marks its Stop or Plan as taken
     ]
     assert table_id in str(by_service["dynamodb"]["Resource"])
     assert sorted(_list(by_service["cognito-idp"]["Action"])) == [

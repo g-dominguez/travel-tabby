@@ -564,6 +564,9 @@ def _demo_reset(
         "dynamodb:Scan",  # find every item to wipe
         "dynamodb:BatchWriteItem",  # delete them
         "dynamodb:PutItem",  # write the seed (a transaction is authorized item by item)
+        # Saving a linked Expense also updates its Stop or Plan, in the same transaction, to
+        # mark it taken (store._link). Without this, the reset fails after the wipe.
+        "dynamodb:UpdateItem",
     )
     user_pool.grant(
         reset,

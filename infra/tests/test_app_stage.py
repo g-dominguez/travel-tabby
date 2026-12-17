@@ -405,6 +405,8 @@ def test_api_function_can_use_only_the_item_operations_it_needs(prod: Template):
     assert len(statements) == 1
     assert sorted(_list(statements[0]["Action"])) == [
         "dynamodb:BatchGetItem",
+        "dynamodb:BatchWriteItem",
+        "dynamodb:ConditionCheckItem",
         "dynamodb:DeleteItem",
         "dynamodb:DescribeTable",
         "dynamodb:GetItem",
@@ -414,6 +416,42 @@ def test_api_function_can_use_only_the_item_operations_it_needs(prod: Template):
     ]
     # The table and its index (Query on ByEmail needs the index's ARN).
     assert any("/index/*" in str(resource) for resource in _list(statements[0]["Resource"]))
+
+
+# What each DynamoDB call in the API's code needs IAM to allow. A transaction (TransactWriteItems)
+# is authorized part by part, so each part names its own action: a "ConditionCheck" part needs
+# ConditionCheckItem even though nothing is written (#110). Scan is left out: only the demo
+# reset's delete_everything() uses it, and that function has its own grant.
+_DYNAMODB_CALLS = {
+    "describe_table(": "dynamodb:DescribeTable",
+    "get_item(": "dynamodb:GetItem",
+    "batch_get_item(": "dynamodb:BatchGetItem",
+    "query(": "dynamodb:Query",
+    "put_item(": "dynamodb:PutItem",
+    '"Put":': "dynamodb:PutItem",
+    "update_item(": "dynamodb:UpdateItem",
+    '"Update":': "dynamodb:UpdateItem",
+    "delete_item(": "dynamodb:DeleteItem",
+    '"Delete":': "dynamodb:DeleteItem",
+    '"ConditionCheck":': "dynamodb:ConditionCheckItem",
+    "batch_writer(": "dynamodb:BatchWriteItem",
+}
+
+
+def test_api_function_is_granted_every_dynamodb_action_its_code_uses(prod: Template):
+    """API tests run against DynamoDB Local, which checks no permissions, so a missing grant
+    only shows up once deployed (#110). This ties the grant to what the code calls."""
+    code = "".join(path.read_text() for path in (API_SRC / "travel_tabby_api").glob("*.py"))
+    used = {action for call, action in _DYNAMODB_CALLS.items() if call in code}
+    granted = {
+        action
+        for policy in prod.find_resources("AWS::IAM::Policy").values()
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+        for action in _list(statement["Action"])
+        if str(action).startswith("dynamodb:")
+    }
+
+    assert used - granted == set()
 
 
 def test_api_function_can_only_create_and_look_up_users_in_its_own_pool(prod: Template):

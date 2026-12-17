@@ -7,6 +7,7 @@ API never reveals whether a Trip exists to someone who isn't on it.
 """
 
 from dataclasses import dataclass
+from typing import Protocol
 
 from travel_tabby_api import store
 from travel_tabby_api.identity import Caller
@@ -58,15 +59,6 @@ def viewer_for(caller: Caller, trip_id: str, preview_as: str | None = None) -> V
     return Viewer(trip=trip, traveler=traveler, is_preview=preview_as is not None)
 
 
-def own_note(viewer: Viewer, notes: list[store.PersonalNote]) -> store.PersonalNote | None:
-    """The viewer's own Personal Note among these, if they may see it: a preview
-    shows it only if it's Shared, since Private means only its author."""
-    mine = next((n for n in notes if n.author_id == viewer.traveler.id), None)
-    if mine is None or (viewer.is_preview and not mine.shared):
-        return None
-    return mine
-
-
 def trips_for(caller: Caller) -> list[store.Trip]:
     """The Trips the Caller is a Traveler on, newest first. None for an unverified email."""
     if not caller.email_verified:
@@ -79,26 +71,33 @@ def can_create_trip(caller: Caller) -> bool:
     return caller.is_conductor
 
 
-def others_shared_notes(viewer: Viewer, notes: list[store.PersonalNote]) -> list[store.PersonalNote]:
-    """The other Travelers' Shared notes among these: everyone on the Trip reads them.
-    Private ones are never among them, whoever is asking."""
-    return [n for n in notes if n.shared and n.author_id != viewer.traveler.id]
+class Authored(Protocol):
+    """Anything a Traveler writes for themselves (ADR 0009): a Personal Note, and later a Checklist item."""
+
+    author_id: str
+    shared: bool
 
 
-def can_write_note(viewer: Viewer, author_id: str) -> bool:
-    """Only a note's author writes, edits or switches it: not the Conductor, not anyone else."""
+def can_see(viewer: Viewer, item: Authored) -> bool:
+    """The one visibility rule for Private and Shared items: a Shared item is seen by everyone
+    on the Trip, a Private one only by its author, and never in a preview, not even of the author.
+    Someone who can't see an item is answered as if it weren't there."""
+    if item.author_id not in {t.id for t in viewer.trip.travelers}:
+        return False  # its author is gone from the Trip, and so is it
+    if item.shared:
+        return True
+    return is_own(viewer, item.author_id) and not viewer.is_preview
+
+
+def is_own(viewer: Viewer, author_id: str) -> bool:
+    """Whether the viewer is the author: only they write, edit or switch an item, not even the Conductor."""
     return author_id == viewer.traveler.id
 
 
-def can_delete_note(viewer: Viewer, note: store.PersonalNote) -> bool | None:
-    """Whether the viewer may delete this note: its author may, and the Conductor may if
-    it's Shared. None means the viewer mustn't even learn it exists: someone else's Private
-    note, which is answered exactly like a note that isn't there."""
-    if note.author_id == viewer.traveler.id:
-        return True
-    if not note.shared:
-        return None
-    return viewer.is_conductor
+def can_delete(viewer: Viewer, item: Authored) -> bool:
+    """Who may delete an item they can see: its author, and the Conductor if it's Shared.
+    Whether they can write anything at the moment is can_write."""
+    return is_own(viewer, item.author_id) or (viewer.is_conductor and item.shared)
 
 
 def can_write(viewer: Viewer) -> bool:

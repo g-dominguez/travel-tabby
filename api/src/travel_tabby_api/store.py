@@ -14,7 +14,7 @@ with everything in it:
     TRIP#<trip id>   EXTRACTIONS#<day>   how many Booking Confirmations the Trip has had read that day (UTC)
     TRIP#<trip id>   FORWARDING          the Trip's current Forwarding Address, if forwarding is on
     TRIP#<trip id>   DRAFT#<message id>  an Expense Draft from a forwarded email: extracted fields, subject, when it arrived
-    TRIP#<trip id>   NOTE#<on>#<author>  a Traveler's Personal Note on the Trip (<on> is TRIP): text, Shared or Private
+    TRIP#<trip id>   NOTE#<on>#<author>  a Traveler's Personal Note on the Trip (<on> is TRIP): author, text, Shared or Private
     ADDRESS#<addr>   ADDRESS             which Trip a current Forwarding Address belongs to: one read from address to Trip
     DEMO             EXTRACTIONS#<day>   on the demo stage only: how many it has had read that day, across every Trip
 
@@ -36,7 +36,7 @@ from decimal import Decimal
 from functools import cache
 
 import boto3
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
 BY_EMAIL = "ByEmail"
@@ -64,6 +64,10 @@ class NoSuchPlan(Exception):
 
 class NoSuchNote(Exception):
     """The Personal Note isn't there (any more), or is no longer Shared."""
+
+
+class AuthorInactive(Exception):
+    """The author of an item was deactivated or deleted while it was being written."""
 
 
 class LinkChanged(Exception):
@@ -237,13 +241,13 @@ def delete_traveler(trip_id: str, traveler: Traveler) -> None:
     there, and deleting them again finishes it."""
     notes = _query_all(
         KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with("NOTE#"),
+        FilterExpression=Attr("authorId").eq(traveler.id),
         ConsistentRead=True,
         ProjectionExpression="pk, sk",
     )
     with _table().batch_writer() as batch:
         for note in notes:
-            if note["sk"].endswith(f"#{traveler.id}"):
-                batch.delete_item(Key={"pk": note["pk"], "sk": note["sk"]})
+            batch.delete_item(Key={"pk": note["pk"], "sk": note["sk"]})
     keys = [{"pk": _trip_pk(trip_id), "sk": f"TRAVELER#{traveler.id}"}, *_email_guards(trip_id, traveler.email)]
     # No condition on the guard: Trips from before guards existed may not have one.
     _client().transact_write_items(TransactItems=[{"Delete": {"TableName": _table().name, "Key": key}} for key in keys])
@@ -1032,24 +1036,52 @@ so each Traveler has at most one per target and saving again replaces it (ADR 00
 
 
 def put_note(trip_id: str, on: str, note: PersonalNote) -> None:
-    """Save a Traveler's Personal Note, replacing any they had on the same target."""
-    _table().put_item(
-        Item={"pk": _trip_pk(trip_id), "sk": _note_sk(on, note.author_id), "text": note.text, "shared": note.shared}
-    )
+    """Save a Traveler's Personal Note, replacing any they had on the same target. Raises
+    AuthorInactive unless the author is still on the Trip and active when it's written."""
+    item = {"pk": _trip_pk(trip_id), "sk": _note_sk(on, note.author_id), "authorId": note.author_id, "text": note.text, "shared": note.shared}
+    _transact_as_author(trip_id, note.author_id, {"Put": {"TableName": _table().name, "Item": item}})
 
 
-def delete_note(trip_id: str, on: str, author_id: str, *, only_if_shared: bool = False) -> None:
-    """Delete a Traveler's Personal Note on one target, if they have one. With only_if_shared,
-    raises NoSuchNote unless it's there and still Shared, checked in the same write, so a note
-    its author has just made Private is never deleted by someone else."""
+def delete_note(trip_id: str, on: str, author_id: str, *, by_author: bool) -> None:
+    """Delete a Traveler's Personal Note on one target, checked in the same write:
+    by its author, only while they're still on the Trip and active (AuthorInactive otherwise);
+    by anyone else, only if it's there and still Shared (NoSuchNote otherwise), so a note its
+    author has just made Private is never deleted by someone else."""
+    key = {"pk": _trip_pk(trip_id), "sk": _note_sk(on, author_id)}
+    if by_author:
+        _transact_as_author(trip_id, author_id, {"Delete": {"TableName": _table().name, "Key": key}})
+        return
     try:
         _table().delete_item(
-            Key={"pk": _trip_pk(trip_id), "sk": _note_sk(on, author_id)},
-            **({"ConditionExpression": "#shared = :true", "ExpressionAttributeNames": {"#shared": "shared"}, "ExpressionAttributeValues": {":true": True}} if only_if_shared else {}),
+            Key=key,
+            ConditionExpression="#shared = :true",
+            ExpressionAttributeNames={"#shared": "shared"},
+            ExpressionAttributeValues={":true": True},
         )
     except ClientError as error:
         if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
             raise NoSuchNote from None
+        raise
+
+
+def _transact_as_author(trip_id: str, author_id: str, write: dict) -> None:
+    """One write of an author's own item, all or nothing with a check that the author is still
+    on the Trip and active, so a Traveler deactivated or deleted mid-request changes nothing."""
+    check = {
+        "ConditionCheck": {
+            "TableName": _table().name,
+            "Key": {"pk": _trip_pk(trip_id), "sk": f"TRAVELER#{author_id}"},
+            # Travelers saved before "active" existed are active.
+            "ConditionExpression": "attribute_exists(pk) AND (attribute_not_exists(active) OR active = :true)",
+            "ExpressionAttributeValues": {":true": True},
+        }
+    }
+    try:
+        _client().transact_write_items(TransactItems=[write, check])
+    except ClientError as error:
+        reasons = error.response.get("CancellationReasons", [])
+        if len(reasons) == 2 and reasons[1].get("Code") == "ConditionalCheckFailed":
+            raise AuthorInactive from None
         raise
 
 

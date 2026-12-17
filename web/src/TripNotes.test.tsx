@@ -26,6 +26,10 @@ function fakeApi({
   canWrite = true,
   mine = null as Note | null,
   shared = [] as SharedNote[],
+  /** How the API answers a DELETE, if not with success. */
+  deleteAnswer = null as Response | null,
+  /** Held open until the test lets it go, to see the screen while a save is on its way. */
+  saveHeld = null as Promise<void> | null,
 } = {}) {
   const you = isConductor ? "olivia" : "theo";
   const sent: { method: string; url: string; body: unknown }[] = [];
@@ -57,11 +61,13 @@ function fakeApi({
       if (url === `/api/trips/${TRIP_ID}`) return Response.json(trip);
       if (url === `/api/trips/${TRIP_ID}/notes`) return Response.json({ you: { id: you, canWrite }, mine, shared });
       if (url === `/api/trips/${TRIP_ID}/notes/${you}` && method === "PUT") {
+        if (saveHeld) await saveHeld;
         const note = body as Note;
         mine = note.text.trim() ? note : null;
         return Response.json(mine);
       }
       if (url.startsWith(`/api/trips/${TRIP_ID}/notes/`) && method === "DELETE") {
+        if (deleteAnswer) return deleteAnswer;
         shared = shared.filter((n) => !url.endsWith(`/${n.authorId}`));
         return Response.json(null);
       }
@@ -183,4 +189,47 @@ test("with no note and no way to write one, there's nothing to add", async () =>
   await openTab("Trip");
 
   expect(within(await yourNote()).queryByRole("button")).not.toBeInTheDocument();
+});
+
+test("deleting a Shared note that's already gone takes it off the list", async () => {
+  fakeApi({ isConductor: true, shared: [{ ...MAXS_NOTE, canDelete: true }], deleteAnswer: Response.json({ error: "not found" }, { status: 404 }) });
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  render(<App />);
+  await openTab("Trip");
+
+  fireEvent.click(within(await sharedByOthers()).getByRole("button", { name: "Delete Max's note" }));
+
+  await waitFor(() => expect(screen.queryByText("I'll bring the adapters")).not.toBeInTheDocument());
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("a refused delete says why on the list of others' notes, not on your own note", async () => {
+  fakeApi({
+    isConductor: true,
+    shared: [{ ...MAXS_NOTE, canDelete: true }],
+    deleteAnswer: Response.json({ error: "only its author or the Conductor can delete a Shared Personal Note" }, { status: 403 }),
+  });
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  render(<App />);
+  await openTab("Trip");
+
+  fireEvent.click(within(await sharedByOthers()).getByRole("button", { name: "Delete Max's note" }));
+
+  expect(await within(await sharedByOthers()).findByRole("alert")).toHaveTextContent("only its author or the Conductor can delete");
+  expect(within(await yourNote()).queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("while switching a note between Private and Shared, it can't be edited", async () => {
+  let letGo = () => {};
+  const saveHeld = new Promise<void>((resolve) => (letGo = resolve));
+  fakeApi({ mine: { text: "Meet at the lobby at 8", shared: false }, saveHeld });
+  render(<App />);
+  await openTab("Trip");
+
+  fireEvent.click(within(await yourNote()).getByRole("button", { name: "Share it" }));
+
+  expect(within(await yourNote()).getByRole("button", { name: "Edit" })).toBeDisabled();
+  letGo();
+  await waitFor(async () => expect(await yourNote()).toHaveTextContent("Shared with everyone on the Trip."));
+  expect(within(await yourNote()).getByRole("button", { name: "Edit" })).toBeEnabled();
 });

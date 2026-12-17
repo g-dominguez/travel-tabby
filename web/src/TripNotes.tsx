@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { apiDelete, apiGet, apiSend, Refused, SignedOut } from "./api";
+import { apiDelete, apiGet, apiSend, NotFound, Refused, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { card, fieldLabel, hint, input, label, primaryButton, Problem, secondaryButton, smallButton, textButton } from "./ui";
 
@@ -21,46 +21,52 @@ type Notes = {
  */
 export function TripNotes({ auth, tripId, onSignedOut }: { auth: Auth; tripId: string; onSignedOut: () => void }) {
   const [notes, setNotes] = useState<Notes | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  /** Each card says what went wrong in it: loading, saving your note, or deleting someone else's. */
+  const [loadProblem, setLoadProblem] = useState<string | null>(null);
+  const [saveProblem, setSaveProblem] = useState<string | null>(null);
+  const [deleteProblem, setDeleteProblem] = useState<string | null>(null);
   const path = `/api/trips/${tripId}/notes`;
 
   useEffect(() => {
     apiGet<Notes>(auth, path)
       .then(setNotes)
-      .catch((error) => (error instanceof SignedOut ? onSignedOut() : setProblem("Couldn't load the notes.")));
+      .catch((error) => (error instanceof SignedOut ? onSignedOut() : setLoadProblem("Couldn't load the notes.")));
   }, [auth, path, onSignedOut]);
 
   /** Saves your note (an empty one deletes it), and shows it as the API now has it. */
   async function save(note: Note): Promise<boolean> {
-    setProblem(null);
+    setSaveProblem(null);
     try {
       const mine = await apiSend<Note | null>(auth, "PUT", `${path}/${notes!.you.id}`, note);
       setNotes((current) => current && { ...current, mine });
       return true;
     } catch (error) {
       if (error instanceof SignedOut) onSignedOut();
-      else setProblem(error instanceof Refused ? error.message : "That didn't save. Try again.");
+      else setSaveProblem(error instanceof Refused ? error.message : "That didn't save. Try again.");
       return false;
     }
   }
 
-  /** The Conductor deletes someone else's Shared note. */
+  /** The Conductor deletes someone else's Shared note. Not found means it's gone already, or no longer
+   * Shared: either way it's off the list, as it would be after a reload. */
   async function remove(authorId: string) {
-    setProblem(null);
+    setDeleteProblem(null);
+    const drop = () => setNotes((current) => current && { ...current, shared: current.shared.filter((n) => n.authorId !== authorId) });
     try {
       await apiDelete(auth, `${path}/${authorId}`);
-      setNotes((current) => current && { ...current, shared: current.shared.filter((n) => n.authorId !== authorId) });
+      drop();
     } catch (error) {
       if (error instanceof SignedOut) onSignedOut();
-      else setProblem(error instanceof Refused ? error.message : "That didn't delete. Try again.");
+      else if (error instanceof NotFound) drop();
+      else setDeleteProblem(error instanceof Refused ? error.message : "That didn't delete. Try again.");
     }
   }
 
-  if (!notes) return problem ? <Problem>{problem}</Problem> : null;
+  if (!notes) return loadProblem ? <Problem>{loadProblem}</Problem> : null;
 
   return (
     <>
-      <YourNote note={notes.mine} canWrite={notes.you.canWrite} onSave={save} problem={problem} />
+      <YourNote note={notes.mine} canWrite={notes.you.canWrite} onSave={save} problem={saveProblem} />
       {notes.shared.length > 0 && (
         <section aria-labelledby="shared-notes" className={`mt-4 ${card} text-sm`}>
           <h2 id="shared-notes" className={label}>
@@ -90,6 +96,7 @@ export function TripNotes({ auth, tripId, onSignedOut }: { auth: Auth; tripId: s
               </li>
             ))}
           </ul>
+          {deleteProblem && <Problem>{deleteProblem}</Problem>}
         </section>
       )}
     </>
@@ -149,7 +156,8 @@ function YourNote({
           <p className={hint}>{note.shared ? "Shared with everyone on the Trip." : "Private: only you can see this."}</p>
           {canWrite && (
             <div className="mt-3 flex gap-2">
-              <button type="button" onClick={() => setEditing(true)} className={smallButton}>
+              {/* Not while a switch is saving: the form would start from the note as it was, and undo the switch. */}
+              <button type="button" disabled={busy} onClick={() => setEditing(true)} className={`${smallButton} disabled:opacity-60`}>
                 Edit
               </button>
               <button
@@ -160,7 +168,7 @@ function YourNote({
                   await onSave({ ...note, shared: !note.shared });
                   setBusy(false);
                 }}
-                className={smallButton}
+                className={`${smallButton} disabled:opacity-60`}
               >
                 {note.shared ? "Make it private" : "Share it"}
               </button>

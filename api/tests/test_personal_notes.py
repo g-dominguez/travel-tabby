@@ -238,15 +238,29 @@ def test_deleting_a_traveler_also_deletes_their_notes(api: Api, trip_id: str, wh
 
 
 @pytest.mark.parametrize(
-    "body",
-    [None, {"shared": True}, {"text": 5, "shared": True}, {"text": "Hi"}, {"text": "Hi", "shared": "yes"}],
-    ids=["no body", "no text", "text not a string", "no shared", "shared not true or false"],
+    "body, error",
+    [
+        (None, "the request body must be a JSON object"),
+        ({"shared": True}, "text is required"),
+        ({"text": 5, "shared": True}, "text must be text"),
+        ({"text": "Hi"}, "shared is required"),
+        ({"text": "Hi", "shared": "yes"}, "shared must be true or false"),
+        ({"text": "Hi", "shared": True, "sharde": False}, "unexpected field: sharde"),
+    ],
+    ids=["no body", "no text", "text not a string", "no shared", "shared not true or false", "a field it doesn't know"],
 )
-def test_a_note_needs_its_text_and_whether_its_shared(api: Api, trip_id: str, who, body):
+def test_a_note_needs_its_text_and_whether_its_shared(api: Api, trip_id: str, who, body, error):
     refused = api("PUT", f"/api/trips/{trip_id}/notes/{who['Theo']}", claims=THEO, body=body)
 
     assert refused.status == 400
-    assert refused.body == {"error": "A Personal Note needs text and shared (true or false)"}
+    assert refused.body == {"error": error}
+
+
+def test_a_notes_text_is_saved_without_spaces_or_blank_lines_around_it(api: Api, trip_id: str, who):
+    saved = save(api, trip_id, who["Theo"], THEO, "  ABC123\n\n", shared=False)
+
+    assert saved.body == {"text": "ABC123", "shared": False}
+    assert notes_for(api, trip_id, THEO).body["mine"] == {"text": "ABC123", "shared": False}
 
 
 @pytest.mark.parametrize(
@@ -279,9 +293,56 @@ def test_only_the_conductor_is_offered_delete_on_someone_elses_shared_note(api: 
 
 
 def test_a_note_holds_up_to_2000_characters(api: Api, trip_id: str, who):
-    assert save(api, trip_id, who["Theo"], THEO, "x" * 2000, shared=False).status == 200
+    assert save(api, trip_id, who["Theo"], THEO, "x" * 2000 + "  ", shared=False).status == 200
 
     refused = save(api, trip_id, who["Theo"], THEO, "x" * 2001, shared=False)
 
     assert refused.status == 400
     assert refused.body == {"error": "text must be 2000 characters or fewer"}
+
+
+@pytest.fixture
+def read_before(monkeypatch):
+    """Recreates a race: a request reads the Trip, then the Conductor changes it before that request writes.
+
+    read_before(trip_id) takes the Trip as it is now and returns a function that, once called,
+    makes the next requests see that Trip instead of the current one.
+    """
+
+    def snapshot(trip_id: str):
+        from travel_tabby_api import store
+
+        as_it_was = store.get_trip(trip_id)
+        return lambda: monkeypatch.setattr(store, "get_trip", lambda _: as_it_was)
+
+    return snapshot
+
+
+def test_a_traveler_deactivated_while_saving_cant_change_their_note(api: Api, trip_id: str, who, read_before, monkeypatch):
+    save(api, trip_id, who["Theo"], THEO, "Meet at the lobby at 8", shared=True)
+    theos_request_reads = read_before(trip_id)
+    deactivate(api, trip_id, who["Theo"])
+    theos_request_reads()
+
+    refused = save(api, trip_id, who["Theo"], THEO, "Changed my mind", shared=False)
+    deleted = delete(api, trip_id, who["Theo"], THEO)
+
+    assert (refused.status, refused.body) == (403, {"error": "a deactivated Traveler can't change anything"})
+    assert (deleted.status, deleted.body) == (403, {"error": "a deactivated Traveler can't change anything"})
+    monkeypatch.undo()
+    assert notes_for(api, trip_id, THEO).body["mine"] == {"text": "Meet at the lobby at 8", "shared": True}
+
+
+def test_a_traveler_deleted_while_saving_leaves_no_note_behind(api: Api, trip_id: str, who, read_before, monkeypatch):
+    theos_request_reads = read_before(trip_id)
+    deactivate(api, trip_id, who["Theo"])
+    assert api("DELETE", f"/api/trips/{trip_id}/travelers/{who['Theo']}", claims=OWNER).status == 200
+    theos_request_reads()
+
+    refused = save(api, trip_id, who["Theo"], THEO, "Saved too late", shared=True)
+
+    assert refused.status == 403
+    monkeypatch.undo()
+    read = notes_for(api, trip_id, MAX)
+    assert read.status == 200
+    assert read.body["shared"] == []

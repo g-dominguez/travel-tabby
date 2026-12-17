@@ -16,7 +16,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
-from travel_tabby_api import access, accounts, claude, duplicates, expense_details, extraction, forwarding, money, plan_details, repayment_details, roster, samples, stop_details, store, trip_details
+from travel_tabby_api import access, accounts, claude, duplicates, expense_details, extraction, forwarding, money, note_details, plan_details, repayment_details, roster, samples, stop_details, store, trip_details
 from travel_tabby_api.access import Viewer
 from travel_tabby_api.identity import Caller, caller_from
 from travel_tabby_api.trip_details import BadRequest
@@ -602,6 +602,73 @@ def list_plans(event: Event, viewer: Viewer) -> Response:
     return _json(200, {"plans": [_plan_view(p) | _linked_price(by_plan.get(p.id), viewer) for p in plans]})
 
 
+@on_trip
+def list_trip_notes(event: Event, viewer: Viewer) -> Response:
+    """The viewer's own Personal Note on the Trip, and the others' Shared ones."""
+    visible = [n for n in store.notes(viewer.trip.id, store.TRIP_NOTES) if access.can_see(viewer, n)]
+    mine = next((n for n in visible if access.is_own(viewer, n.author_id)), None)
+    names = _names(viewer.trip)
+    others = sorted((n for n in visible if n is not mine), key=lambda n: names[n.author_id])
+    can_write = access.can_write(viewer)
+    return _json(
+        200,
+        {
+            "you": {"id": viewer.traveler.id, "canWrite": can_write},
+            "mine": None if mine is None else _note_view(mine),
+            "shared": [_shared_note_view(n, names) | {"canDelete": can_write and access.can_delete(viewer, n)} for n in others],
+        },
+    )
+
+
+@on_trip
+def save_trip_note(event: Event, viewer: Viewer, author_id: str) -> Response:
+    """A Traveler saves their own Personal Note on the Trip, replacing any they had.
+    Saving an empty note deletes it: an empty note is the same as none."""
+    if not access.is_own(viewer, author_id):
+        return NOT_AUTHOR
+    if not access.can_write(viewer):
+        return DEACTIVATED
+    details = note_details.note(_body(event))
+    try:
+        if details.text:
+            note = store.PersonalNote(author_id=author_id, text=details.text, shared=details.shared)
+            store.put_note(viewer.trip.id, store.TRIP_NOTES, note)
+        else:
+            note = None
+            store.delete_note(viewer.trip.id, store.TRIP_NOTES, author_id, by_author=True)
+    except store.AuthorInactive:
+        return DEACTIVATED
+    return _json(200, None if note is None else _note_view(note))
+
+
+@on_trip
+def delete_trip_note(event: Event, viewer: Viewer, author_id: str) -> Response:
+    """A Traveler deletes their own Personal Note on the Trip, or the Conductor deletes someone else's Shared one.
+    Someone else's Private note is answered as not-found: the Conductor can't know it exists."""
+    note = store.get_note(viewer.trip.id, store.TRIP_NOTES, author_id)
+    if note is None or not access.can_see(viewer, note):
+        return NOT_FOUND
+    if not access.can_delete(viewer, note):
+        return _json(403, {"error": "only its author or the Conductor can delete a Shared Personal Note"})
+    if not access.can_write(viewer):
+        return DEACTIVATED
+    try:
+        store.delete_note(viewer.trip.id, store.TRIP_NOTES, author_id, by_author=access.is_own(viewer, author_id))
+    except store.NoSuchNote:
+        return NOT_FOUND
+    except store.AuthorInactive:
+        return DEACTIVATED
+    return _json(200, None)
+
+
+def _note_view(note: store.PersonalNote) -> dict:
+    return {"text": note.text, "shared": note.shared}
+
+
+def _shared_note_view(note: store.PersonalNote, names: dict[str, str]) -> dict:
+    return {"authorId": note.author_id, "authorName": names[note.author_id], "text": note.text}
+
+
 def _plan_view(plan: store.Plan) -> dict:
     """Time, place and note are left out when not filled in, like Group Details."""
     view: dict = {"id": plan.id, "title": plan.title, "date": plan.date}
@@ -924,6 +991,9 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/plans", add_plan),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)", edit_plan),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)", delete_plan),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/notes", list_trip_notes),
+        ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/notes/(?P<author_id>[^/]+)", save_trip_note),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/notes/(?P<author_id>[^/]+)", delete_trip_note),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/balance", my_balance),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/dashboard", dashboard),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/drafts", list_drafts),
@@ -970,5 +1040,7 @@ def _json(status: int, body: object) -> Response:
 
 
 NOT_FOUND = _json(404, {"error": "not found"})
+NOT_AUTHOR = _json(403, {"error": "only its author can change a Personal Note"})
+DEACTIVATED = _json(403, {"error": "a deactivated Traveler can't change anything"})
 # Two saves raced and the Stop or Plan changed between checking it and saving: nothing was saved.
 LINK_CHANGED = _json(409, {"error": "That Stop or Plan changed while saving. Reload and try again."})

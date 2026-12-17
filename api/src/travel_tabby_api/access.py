@@ -7,6 +7,7 @@ API never reveals whether a Trip exists to someone who isn't on it.
 """
 
 from dataclasses import dataclass
+from typing import Protocol
 
 from travel_tabby_api import store
 from travel_tabby_api.identity import Caller
@@ -23,8 +24,10 @@ class Viewer:
     trip: store.Trip
     traveler: store.Traveler
     """The Traveler whose view this is: the signed-in person's own, or, in a
-    Conductor's preview, the Traveler being previewed. Handlers never need to
-    know which: a preview runs exactly the code that Traveler's own request would."""
+    Conductor's preview, the Traveler being previewed. A preview runs the same
+    code as that Traveler's own request, with one difference: it never shows
+    their Private items (ADR 0009)."""
+    is_preview: bool = False
 
     @property
     def is_conductor(self) -> bool:
@@ -53,7 +56,7 @@ def viewer_for(caller: Caller, trip_id: str, preview_as: str | None = None) -> V
         traveler = next((t for t in trip.travelers if t.id == preview_as), None)
         if traveler is None:
             return None
-    return Viewer(trip=trip, traveler=traveler)
+    return Viewer(trip=trip, traveler=traveler, is_preview=preview_as is not None)
 
 
 def trips_for(caller: Caller) -> list[store.Trip]:
@@ -66,3 +69,38 @@ def trips_for(caller: Caller) -> list[store.Trip]:
 def can_create_trip(caller: Caller) -> bool:
     """Only people on this stage's Conductor allow-list create Trips."""
     return caller.is_conductor
+
+
+class Authored(Protocol):
+    """Anything a Traveler writes for themselves (ADR 0009): a Personal Note, and later a Checklist item."""
+
+    author_id: str
+    shared: bool
+
+
+def can_see(viewer: Viewer, item: Authored) -> bool:
+    """The one visibility rule for Private and Shared items: a Shared item is seen by everyone
+    on the Trip, a Private one only by its author, and never in a preview, not even of the author.
+    Someone who can't see an item is answered as if it weren't there."""
+    if item.author_id not in {t.id for t in viewer.trip.travelers}:
+        return False  # its author is gone from the Trip, and so is it
+    if item.shared:
+        return True
+    return is_own(viewer, item.author_id) and not viewer.is_preview
+
+
+def is_own(viewer: Viewer, author_id: str) -> bool:
+    """Whether the viewer is the author: only they write, edit or switch an item, not even the Conductor."""
+    return author_id == viewer.traveler.id
+
+
+def can_delete(viewer: Viewer, item: Authored) -> bool:
+    """Who may delete an item they can see: its author, and the Conductor if it's Shared.
+    Whether they can write anything at the moment is can_write."""
+    return is_own(viewer, item.author_id) or (viewer.is_conductor and item.shared)
+
+
+def can_write(viewer: Viewer) -> bool:
+    """Whether the viewer can write anything of their own: not in a preview, which is
+    read-only, and not once deactivated, though they can still read everything they could."""
+    return viewer.traveler.active and not viewer.is_preview

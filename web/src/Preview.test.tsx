@@ -103,7 +103,8 @@ test("leaving the preview goes back to the Conductor's own view", async () => {
   const before = requests.length;
   fireEvent.click(within(banner).getByRole("button", { name: "Exit preview" }));
 
-  expect(await screen.findByRole("region", { name: "Dashboard" })).toBeInTheDocument();
+  // The Conductor's own Dashboard (on their Expenses tab) is back.
+  expect(await screen.findByRole("region", { name: "Dashboard", hidden: true })).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Preview" })).not.toBeInTheDocument();
   expect(requests.slice(before).every((r) => r.previewAs === null)).toBe(true);
 });

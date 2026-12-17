@@ -5,7 +5,7 @@ A phone-first web app for the person who books a group trip on their own card an
 **[Try the demo →](https://demo.travel-tabby.com)** Tap "Try as Conductor" or "Try as Traveler". You don't need an account or an email, and the demo resets every night. Every visitor signs in as the same two people, so anything you write there (notes, checklist items, Expenses) is seen by the next visitor until it's cleared in the nightly reset.
 
 <p>
-  <img src="docs/screenshots/conductor-dashboard.png" width="200" alt="The Conductor's dashboard: what's outstanding, and each Traveler's Shares, Repayments, Balance and status">
+  <img src="docs/screenshots/conductor-dashboard.png" width="200" alt="The top of the Conductor's Expenses: what's outstanding, and each Traveler's Shares, Repayments, Balance and status">
   <img src="docs/screenshots/conductor-expenses.png" width="200" alt="The Conductor's Expenses: every booking, with every Traveler's Share">
   <img src="docs/screenshots/traveler-home.png" width="200" alt="A Traveler's Home: the party cats, the countdown to the Trip and its Stops">
   <img src="docs/screenshots/traveler-itinerary.png" width="200" alt="The Itinerary: each Stop with its Plans by day, and Travel between Stops">
@@ -14,7 +14,7 @@ A phone-first web app for the person who books a group trip on their own card an
   <img src="docs/screenshots/traveler-expenses.png" width="200" alt="A Traveler's Expenses: what they owe and how to pay, then only the bookings they're in, with only their own Share">
 </p>
 
-*Left to right: the Conductor's dashboard and Expenses, then a Traveler's Home, the Itinerary, a Stop page, their own note and Checklist further down Home, and their Expenses with what they owe. The Traveler sees only the bookings they're part of, and only their own Share of each.*
+*Left to right: the Conductor's Expenses tab (the Trip's totals, then every booking), then a Traveler's Home, the Itinerary, a Stop page, their own note and Checklist further down Home, and their Expenses with what they owe. The Traveler sees only the bookings they're part of, and only their own Share of each.*
 
 ## The problem
 

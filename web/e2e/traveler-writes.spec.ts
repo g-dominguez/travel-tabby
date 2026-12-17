@@ -25,7 +25,7 @@ test.describe.configure({ mode: "serial" });
 test.beforeAll(async ({ browser }) => {
   await withPage(browser, async (page) => {
     await tryAs(page, "Conductor");
-    await openTab(page, "Trip");
+    await openTab(page, "Home");
     const list = checklist(page);
     await list.getByRole("textbox", { name: "New Group Item" }).fill(groupItem);
     await list.getByRole("button", { name: "Add for everyone" }).click();
@@ -61,7 +61,7 @@ test.afterAll(async ({ browser }) => {
   await withPage(browser, async (page) => {
     page.on("dialog", (dialog) => dialog.accept()); // the "Delete …?" confirmation
     await tryAs(page, "Conductor");
-    await openTab(page, "Trip");
+    await openTab(page, "Home");
     const list = checklist(page);
     await expect(list.getByRole("textbox", { name: "New Group Item" })).toBeVisible();
     const ours = list.getByRole("button", { name: new RegExp(`^Delete Group Item: ${PREFIX}`) });
@@ -100,7 +100,7 @@ test("the Traveler writes a Private note on a Plan, ticks a Group Item and share
 test("the Conductor sees the Traveler's Shared item and tick, but not their Private note", async ({ page }) => {
   await tryAs(page, "Conductor");
 
-  await openTab(page, "Trip");
+  await openTab(page, "Home");
   const list = checklist(page);
   const shared = list.getByRole("region", { name: "Shared by others" }).getByRole("listitem").filter({ hasText: sharedItem });
   await expect(shared).toContainText(TRAVELER);
@@ -115,7 +115,7 @@ test("the Conductor sees the Traveler's Shared item and tick, but not their Priv
   await expect(planRow(page)).not.toContainText(privateNote);
 });
 
-/** The Checklist card: on a Traveler's Home, and the Conductor's Trip tab. */
+/** The Checklist card, on everyone's Home. */
 function checklist(page: Page): Locator {
   return page.getByRole("region", { name: "Your checklist" });
 }

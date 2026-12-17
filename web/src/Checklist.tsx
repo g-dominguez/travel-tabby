@@ -18,11 +18,11 @@ type Checklist = {
 };
 
 /**
- * Your own Checklist, on a Traveler's Home and the Conductor's Trip tab (ADR 0009): first the
- * Conductor's Group Items, on everyone's list, each with your own tick; then your items, each
- * Private or Shared, which only you change or tick; and below them everyone else's Shared items, read-only. The API decides who may see and do
- * what: a Private item never reaches anyone but its author, only the Conductor gets everyone's
- * ticks on a Group Item, and canWrite is false in a preview and once deactivated.
+ * Your own Checklist, on everyone's Home (ADR 0009): first the Conductor's Group Items, on
+ * everyone's list, each with your own tick; then your items, each Private or Shared, which only you
+ * change or tick; and below them everyone else's Shared items, read-only. The API decides who may
+ * see and do what: a Private item never reaches anyone but its author, only the Conductor gets
+ * everyone's ticks on a Group Item, and canWrite is false in a preview and once deactivated.
  */
 export function Checklist({ auth, tripId, onSignedOut }: { auth: Auth; tripId: string; onSignedOut: () => void }) {
   const path = `/api/trips/${tripId}/checklist`;

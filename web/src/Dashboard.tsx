@@ -34,9 +34,10 @@ export type DashboardData = {
 };
 
 /**
- * The Conductor's Dashboard tab: the Trip's totals as a ticket, with what's still owed on top,
- * then a row per Traveler. Read-only: tapping a row opens that Traveler's Repayments. Loaded afresh each time it's mounted: TripView remounts it
- * after an Expense or a Repayment changes.
+ * The Conductor's Dashboard, at the top of their Expenses tab: the Trip's totals as a ticket, with
+ * what's still owed on top, then a row per Traveler. Read-only: tapping a row opens that Traveler's
+ * Repayments. Loaded afresh each time it's mounted: TripView remounts it after an Expense or a
+ * Repayment changes.
  */
 export function Dashboard({
   auth,

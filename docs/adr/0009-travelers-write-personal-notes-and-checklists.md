@@ -13,7 +13,7 @@ Agreed in the grilling sessions of 2026-12-15, with the open points settled on 2
 - **Group Items** are the Conductor's way to put something on everyone's list ("Passport valid 6+ months"). The Conductor adds, edits and deletes them. Each person ticks their own copy. The Conductor sees who has ticked each one, and a Traveler sees only their own ticks.
 - The Conductor is a Traveler here too, with their own Personal Notes and Checklist under the same rules.
 - A deactivated Traveler can still read the itinerary and their own Personal Notes and Checklist, but can't change anything. What they shared stays visible.
-- The Trip-wide Personal Note and the Checklist live on a Traveler's Home and on the Conductor's Trip tab. (They started on everyone's Trip tab; #116 dropped the Traveler's Trip tab and moved them to Home.) A Stop's notes are at the bottom of its Stop page. A Plan's notes show when its row on the Itinerary is tapped open, since Plans have no page of their own.
+- The Trip-wide Personal Note and the Checklist live on everyone's Home, the Conductor's included. (They started on everyone's Trip tab; #116 moved them to Home and left the Trip tab to the Conductor's admin.) A Stop's notes are at the bottom of its Stop page. A Plan's notes show when its row on the Itinerary is tapped open, since Plans have no page of their own.
 
 **Decisions a future reader might question**
 

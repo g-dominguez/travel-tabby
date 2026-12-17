@@ -206,7 +206,7 @@ test("the Conductor can delete someone else's Shared item, but never edit or tic
   const { sent } = fakeApi({ isConductor: true, shared: [{ ...MAXS_ITEM, canDelete: true }] });
   vi.stubGlobal("confirm", vi.fn(() => true));
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
   await yourChecklist();
 
   const list = await sharedByOthers();
@@ -302,7 +302,7 @@ const EVERYONE = [
 test("the Conductor sees who hasn't done each Group Item", async () => {
   fakeApi({ isConductor: true, groupItems: [{ ...PASSPORT, travelers: EVERYONE }, { id: "insurance", text: "Travel insurance", ticked: true, travelers: EVERYONE.map((t) => ({ ...t, ticked: true })) }] });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
   await yourChecklist();
 
   const [passport, insurance] = within(await groupItemsList()).getAllByRole("listitem");
@@ -313,7 +313,7 @@ test("the Conductor sees who hasn't done each Group Item", async () => {
 test("when the Conductor ticks a Group Item, their own name comes off who hasn't", async () => {
   fakeApi({ isConductor: true, groupItems: [{ ...PASSPORT, travelers: [...EVERYONE.slice(0, 3), { id: "olivia", name: "Olivia", ticked: false }] }] });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
   await yourChecklist();
 
   fireEvent.click(within(await groupItemsList()).getByRole("checkbox", { name: "Passport valid 6+ months" }));
@@ -324,7 +324,7 @@ test("when the Conductor ticks a Group Item, their own name comes off who hasn't
 test("the Conductor adds a Group Item for everyone", async () => {
   const { sent } = fakeApi({ isConductor: true });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   const card = await yourChecklist();
   fireEvent.change(within(card).getByRole("textbox", { name: "New Group Item" }), { target: { value: "Passport valid 6+ months" } });
@@ -338,7 +338,7 @@ test("the Conductor adds a Group Item for everyone", async () => {
 test("the Conductor edits a Group Item's text", async () => {
   const { sent } = fakeApi({ isConductor: true, groupItems: [{ ...PASSPORT, text: "Pasport valid", travelers: EVERYONE }] });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
   await yourChecklist();
 
   fireEvent.click(within(await groupItemsList()).getByRole("button", { name: "Edit Group Item: Pasport valid" }));
@@ -355,7 +355,7 @@ test("the Conductor deletes a Group Item after a warning that it goes for everyo
   const confirm = vi.fn(() => true);
   vi.stubGlobal("confirm", confirm);
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
   await yourChecklist();
 
   fireEvent.click(within(await groupItemsList()).getByRole("button", { name: "Delete Group Item: Passport valid 6+ months" }));

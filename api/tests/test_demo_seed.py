@@ -9,7 +9,7 @@ from datetime import date
 import pytest
 from conftest import Api, FakeAccounts
 
-from travel_tabby_api import demo_seed
+from travel_tabby_api import demo_seed, store
 from travel_tabby_api.trip_details import BadRequest
 
 DEMO_CONDUCTOR = "conductor@demo.example.com"
@@ -263,3 +263,146 @@ def test_a_reset_puts_the_itinerary_back(api: Api):
     assert sorted(p["title"] for p in plans_after) == sorted(p["title"] for p in plans)
     # The links are back too: the reset relinks every Expense.
     assert all("expense" in s for s in stops_after)
+
+
+# Release B (ADR 0009): Personal Notes, Checklists and Group Items in the seed.
+
+
+def names(api: Api, claims: dict) -> dict[str, str]:
+    """Each Traveler on the seeded Trip, by ID."""
+    trip_id = demo_trip(api, claims)
+    return {t["id"]: t["name"] for t in api("GET", f"/api/trips/{trip_id}", claims=CONDUCTOR).body["travelers"]}
+
+
+def notes_on_everything(api: Api, claims: dict) -> list[tuple[str, dict]]:
+    """Every Personal Notes answer this demo user gets: on the Trip, each Stop and each Plan."""
+    trip_id = demo_trip(api, claims)
+    _, stops, plans = itinerary(api, claims)
+    paths = (
+        [("the Trip", f"/api/trips/{trip_id}/notes")]
+        + [(s["name"], f"/api/trips/{trip_id}/stops/{s['id']}/notes") for s in stops]
+        + [(p["title"], f"/api/trips/{trip_id}/plans/{p['id']}/notes") for p in plans]
+    )
+    answers = []
+    for on, path in paths:
+        read = api("GET", path, claims=claims)
+        assert read.status == 200, (on, read.body)
+        answers.append((on, read.body))
+    return answers
+
+
+def test_the_demo_traveler_has_their_own_notes_on_the_trip_a_stop_and_a_plan(api: Api):
+    demo_seed.reset(TODAY)
+    _, stops, plans = itinerary(api, TRAVELER)
+    stop_names = {s["name"] for s in stops}
+    plan_titles = {p["title"] for p in plans}
+
+    mine = {on: body["mine"] for on, body in notes_on_everything(api, TRAVELER) if body["mine"]}
+
+    assert "the Trip" in mine
+    assert stop_names & set(mine), "a note on a Stop"
+    assert plan_titles & set(mine), "a note on a Plan"
+    assert {n["shared"] for n in mine.values()} == {True, False}, "some Private, some Shared"
+
+
+def test_the_demo_traveler_reads_others_shared_notes(api: Api):
+    demo_seed.reset(TODAY)
+
+    shared = [n for _, body in notes_on_everything(api, TRAVELER) for n in body["shared"]]
+
+    authors = {n["authorName"] for n in shared}
+    assert demo_seed.CONDUCTOR in authors, "the Conductor shares notes too"
+    assert authors - {demo_seed.CONDUCTOR}, "and so do other Travelers"
+
+
+def test_others_private_notes_and_items_are_in_the_seed_but_nobody_else_sees_them(api: Api):
+    seed = demo_seed.build(TODAY)
+    ids = {t.name: t.id for t in seed.trip.travelers}
+    jamie, morgan = ids[demo_seed.TRAVELER], ids[demo_seed.CONDUCTOR]
+    assert any(not n.note.shared and n.note.author_id not in (jamie, morgan) for n in seed.notes), "another Traveler's Private note"
+    assert any(not i.shared and i.author_id not in (jamie, morgan) for i in seed.checklist), "another Traveler's Private item"
+    private_texts = {n.note.text for n in seed.notes if not n.note.shared} | {i.text for i in seed.checklist if not i.shared}
+
+    demo_seed.reset(TODAY)
+
+    for claims, me in [(CONDUCTOR, morgan), (TRAVELER, jamie)]:
+        trip_id = demo_trip(api, claims)
+        checklist = api("GET", f"/api/trips/{trip_id}/checklist", claims=claims).body
+        seen = [n["text"] for _, body in notes_on_everything(api, claims) for n in body["shared"]]
+        seen += [i["text"] for i in checklist["shared"]]
+        mine_private = {n.note.text for n in seed.notes if n.note.author_id == me} | {i.text for i in seed.checklist if i.author_id == me}
+        assert not (set(seen) & (private_texts - mine_private)), "someone else's Private writing showed"
+
+
+def test_the_demo_traveler_has_private_and_shared_checklist_items_and_sees_others_shared(api: Api):
+    demo_seed.reset(TODAY)
+    trip_id = demo_trip(api, TRAVELER)
+
+    checklist = api("GET", f"/api/trips/{trip_id}/checklist", claims=TRAVELER).body
+
+    assert {i["shared"] for i in checklist["mine"]} == {True, False}, "some Private, some Shared"
+    assert any(i["ticked"] for i in checklist["mine"]), "one already done"
+    assert {i["authorName"] for i in checklist["shared"]} - {demo_seed.TRAVELER}, "others' Shared items"
+
+
+def test_the_seed_has_group_items_with_some_ticks(api: Api):
+    demo_seed.reset(TODAY)
+    trip_id = demo_trip(api, CONDUCTOR)
+
+    as_conductor = api("GET", f"/api/trips/{trip_id}/checklist", claims=CONDUCTOR).body["groupItems"]
+    as_traveler = api("GET", f"/api/trips/{trip_id}/checklist", claims=TRAVELER).body["groupItems"]
+
+    assert len(as_conductor) >= 2
+    ticks = [t["ticked"] for item in as_conductor for t in item["travelers"]]
+    assert any(ticks) and not all(ticks), "some ticked, some not"
+    assert {i["ticked"] for i in as_traveler} == {True, False}, "Jamie has ticked one and not another"
+    assert all("travelers" not in i for i in as_traveler), "a Traveler sees only their own ticks"
+
+
+def test_every_seeded_note_and_item_belongs_to_a_traveler_on_the_demo_trip():
+    seed = demo_seed.build(TODAY)
+    on_trip = {t.id for t in seed.trip.travelers}
+    group_ids = {g.id for g in seed.group_items}
+
+    assert seed.notes and seed.checklist and seed.group_items and seed.ticks
+    assert {n.note.author_id for n in seed.notes} <= on_trip
+    assert {i.author_id for i in seed.checklist} <= on_trip
+    assert {traveler for _, traveler in seed.ticks} <= on_trip
+    assert {item for item, _ in seed.ticks} <= group_ids
+
+
+def test_every_seeded_note_is_on_the_trip_or_a_stop_or_plan_that_exists():
+    seed = demo_seed.build(TODAY)
+    targets = {store.TRIP_NOTES} | {store.stop_notes(s.id) for s in seed.stops} | {store.plan_notes(p.id) for p in seed.plans}
+
+    assert {n.on for n in seed.notes} <= targets
+    assert any(n.on.startswith("STOP#") for n in seed.notes) and any(n.on.startswith("PLAN#") for n in seed.notes)
+
+
+def test_a_reset_wipes_the_notes_and_checklist_items_visitors_wrote(api: Api):
+    demo_seed.reset(TODAY)
+    trip_id = demo_trip(api, TRAVELER)
+    me = api("GET", f"/api/trips/{trip_id}/notes", claims=TRAVELER).body["you"]["id"]
+    before = api("GET", f"/api/trips/{trip_id}/checklist", claims=TRAVELER).body
+    # A visitor, as the demo Traveler, rewrites their Trip note, adds an item and unticks every Group Item.
+    api("PUT", f"/api/trips/{trip_id}/notes/{me}", claims=TRAVELER, body={"text": "A visitor was here", "shared": True})
+    api("POST", f"/api/trips/{trip_id}/checklist", claims=TRAVELER, body={"text": "Visitor's item", "shared": True})
+    for item in before["groupItems"]:
+        api("PUT", f"/api/trips/{trip_id}/group-items/{item['id']}/tick", claims=TRAVELER, body={"ticked": False})
+
+    demo_seed.reset(TODAY)
+
+    trip_id = demo_trip(api, TRAVELER)
+    note = api("GET", f"/api/trips/{trip_id}/notes", claims=TRAVELER).body["mine"]
+    after = api("GET", f"/api/trips/{trip_id}/checklist", claims=TRAVELER).body
+    assert note["text"] != "A visitor was here"
+    assert [i["text"] for i in after["mine"]] == [i["text"] for i in before["mine"]]
+    assert [(i["text"], i["ticked"]) for i in after["groupItems"]] == [(i["text"], i["ticked"]) for i in before["groupItems"]]
+
+
+def test_the_reset_summary_counts_notes_and_checklist_items(api: Api):
+    summary = demo_seed.handler({}, None)
+
+    assert summary["personalNotes"] > 0
+    assert summary["checklistItems"] > 0
+    assert summary["groupItems"] > 0

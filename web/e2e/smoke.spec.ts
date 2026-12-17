@@ -37,7 +37,10 @@ test.afterAll(async ({ browser }) => {
     page.on("dialog", (dialog) => dialog.accept()); // the "Delete …?" confirmations
     await tryAs(page, "Conductor");
 
+    // Wait for each list to load before counting: count() doesn't wait, so counting while the
+    // list still says "Loading…" finds none and the cleanup quietly deletes nothing.
     await openTab(page, "Expenses");
+    await expect(page.getByRole("button", { name: "Add an Expense" })).toBeVisible();
     const expenses = page.getByRole("listitem", { name: new RegExp(`^${SMOKE}`) });
     while ((await expenses.count()) > 0) {
       const name = await expenses.first().getAttribute("aria-label");
@@ -46,6 +49,7 @@ test.afterAll(async ({ browser }) => {
     }
 
     await openTab(page, "Repayments");
+    await expect(page.getByRole("button", { name: "Record a Repayment" })).toBeVisible();
     const repayments = page.getByRole("region", { name: "Repayments" }).getByRole("listitem").filter({ hasText: SMOKE });
     while ((await repayments.count()) > 0) {
       const left = await repayments.count();

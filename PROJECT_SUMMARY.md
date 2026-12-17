@@ -165,12 +165,13 @@ A **separate demo deployment** from the same CDK code, with fake seed data (Expe
 
 ## Planned next
 
-**Release B: Travelers write their own things.** This is the first time a Traveler writes data, so it gets its own ADR and access tests when it's built. Agreed so far (2026-12-15):
+**Release B: Travelers write their own things (ADR 0009).** This is the first time a Traveler writes data, so it comes with its own access tests. Agreed 2026-12-15, open points settled 2026-12-16:
 - A **Personal Note**: one free-text note per Traveler on each Plan, each Stop and the Trip (for example their own flight's booking reference).
-- A **Checklist**: one per Traveler per Trip. The Conductor can add **Group Items** that appear on everyone's list, and each person ticks off their own.
+- A **Checklist**: one per Traveler per Trip. The Conductor can add **Group Items** that appear on everyone's list, and each person ticks off their own. The Conductor sees who has ticked each Group Item.
+- A Shared Checklist item is read-only for everyone else: it shows under "Shared by others" with the author's name and their tick, and never goes on anyone else's list.
 - Each Personal Note and Checklist item is **Private** or **Shared** with the whole Trip. Nothing in between. Private means hidden from the Conductor too, and left out of "Preview as Traveler". Shared items show the author's name. Only the author edits a shared item, and the Conductor can delete one but not edit it.
-- Deleting a Stop or Plan deletes its Personal Notes, after a warning that says how many.
+- Deleting a Stop or Plan deletes its Personal Notes, after a warning that says how many, Private ones included.
 - The Conductor has their own Personal Notes and Checklist. Deactivated Travelers can read theirs but not change them, and what they shared stays visible.
-- The Checklist and the Trip-wide Personal Note live on the Trip tab.
+- The Checklist and the Trip-wide Personal Note live on the Trip tab. A Stop's notes are on its Stop page, and a Plan's show when its row on the Itinerary is tapped open.
 
 **Later:** filling a Stop or Plan from a forwarded booking email (extending Expense Drafts, ADR 0007), and offline reading of the itinerary.

@@ -19,7 +19,7 @@ Decided in a grilling session on 2026-12-15, before any of it was built.
 - **Everyone sees every Plan, but a linked price shows only to Travelers with a Share.** The two Travelers skipping the boat tour still see it on the itinerary, without money. This keeps the existing rule that a Traveler never sees an Expense they have no Share in. The alternative, a "who's going" list on every Plan, would mean more for the Conductor to enter and more rules to build.
 - **Deleting a Stop or Plan never deletes money.** A linked Expense stays and just loses its link.
 
-**Release B: Travelers write their own things (its own ADR, written when it's built)**
+**Release B: Travelers write their own things (now ADR 0009)**
 
 Personal Notes and Checklists are the first time a Traveler writes data. That changes the access model, so it's a separate release with its own ADR and access tests. Agreed so far: each item is either private or shared with the whole Trip. Private means hidden from the Conductor too, and hidden in "Preview as Traveler". Only the author can edit a shared item, and the Conductor can delete one.
 

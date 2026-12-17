@@ -177,3 +177,89 @@ def test_the_reset_keeps_the_demos_daily_cap_on_model_calls(api: Api, monkeypatc
 
     trip_id = demo_trip(api, CONDUCTOR)
     assert api("POST", f"/api/trips/{trip_id}/expenses/extract", claims=CONDUCTOR, body=paste).status == 429
+
+
+def itinerary(api: Api, claims: dict) -> tuple[dict, list[dict], list[dict]]:
+    """The seeded Trip, its Stops and its Plans, as this demo user sees them."""
+    trip_id = demo_trip(api, claims)
+    trip = next(t for t in api("GET", "/api/trips", claims=claims).body["trips"] if t["id"] == trip_id)
+    stops = api("GET", f"/api/trips/{trip_id}/stops", claims=claims).body["stops"]
+    plans = api("GET", f"/api/trips/{trip_id}/plans", claims=claims).body["plans"]
+    return trip, stops, plans
+
+
+def test_the_seeds_stops_fit_within_the_trip_and_never_overlap(api: Api):
+    demo_seed.reset(TODAY)
+
+    trip, stops, _ = itinerary(api, CONDUCTOR)
+
+    assert len(stops) >= 2
+    for stop in stops:
+        assert trip["startDate"] <= stop["arrivalDate"] <= stop["departureDate"] <= trip["endDate"], stop
+    # In date order, each Stop leaves no later than the next one arrives (a shared travel day is fine).
+    for earlier, later in zip(stops, stops[1:], strict=False):
+        assert earlier["departureDate"] <= later["arrivalDate"], (earlier, later)
+
+
+def test_the_demo_traveler_sees_group_details_on_every_seeded_stop(api: Api):
+    demo_seed.reset(TODAY)
+
+    _, stops, _ = itinerary(api, TRAVELER)
+
+    assert stops
+    for stop in stops:
+        details = stop["groupDetails"]
+        assert {"lodgingName", "address", "checkIn", "checkOut", "wifiName", "wifiPassword", "notes"} <= set(details), stop
+
+
+def test_the_seed_has_timed_untimed_and_travel_plans(api: Api):
+    demo_seed.reset(TODAY)
+
+    _, _, plans = itinerary(api, TRAVELER)
+
+    assert any("time" in p and not p["travel"] for p in plans), "a timed Plan"
+    assert any("time" not in p for p in plans), "an untimed Plan"
+    assert sum(p["travel"] for p in plans) >= 2, "Travel between Stops"
+
+
+def test_the_seed_links_expenses_to_stops_and_plans(api: Api):
+    demo_seed.reset(TODAY)
+
+    _, stops, plans = itinerary(api, CONDUCTOR)
+
+    assert any("expense" in s for s in stops), "an Expense linked to a Stop"
+    assert any("expense" in p for p in plans), "an Expense linked to a Plan"
+
+
+def test_the_demo_traveler_sees_a_linked_plan_without_its_price(api: Api):
+    # Theo's checked bag is linked to the flight home. Jamie has no Share in it, so
+    # "Try as Traveler" shows that Plan with no price, as ADR 0008 says.
+    demo_seed.reset(TODAY)
+
+    _, _, conductor_plans = itinerary(api, CONDUCTOR)
+    _, _, traveler_plans = itinerary(api, TRAVELER)
+
+    linked = {p["title"] for p in conductor_plans if "expense" in p}
+    priced_for_jamie = {p["title"] for p in traveler_plans if "expense" in p}
+    hidden = linked - priced_for_jamie
+    assert hidden, "a linked Plan Jamie has no Share in"
+    assert priced_for_jamie, "and linked Plans Jamie does see a price on"
+    assert {p["title"] for p in traveler_plans} == {p["title"] for p in conductor_plans}, "everyone sees every Plan"
+
+
+def test_a_reset_puts_the_itinerary_back(api: Api):
+    demo_seed.reset(TODAY)
+    _, stops, plans = itinerary(api, CONDUCTOR)
+    trip_id = demo_trip(api, CONDUCTOR)
+    # A visitor, as the demo Conductor, deletes a Stop and adds a Plan.
+    assert api("DELETE", f"/api/trips/{trip_id}/stops/{stops[0]['id']}", claims=CONDUCTOR).status == 200
+    added = api("POST", f"/api/trips/{trip_id}/plans", claims=CONDUCTOR, body={"title": "Visitor's plan", "date": "2027-05-01"})
+    assert added.status == 201, added.body
+
+    demo_seed.reset(TODAY)
+
+    _, stops_after, plans_after = itinerary(api, CONDUCTOR)
+    assert [s["name"] for s in stops_after] == [s["name"] for s in stops]
+    assert sorted(p["title"] for p in plans_after) == sorted(p["title"] for p in plans)
+    # The links are back too: the reset relinks every Expense.
+    assert all("expense" in s for s in stops_after)

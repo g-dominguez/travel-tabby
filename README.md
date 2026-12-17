@@ -1,17 +1,19 @@
 # Travel Tabby 🐱🧳
 
-A phone-first web app for the person who books a group trip on their own card and then has to track who owes what.
+A phone-first web app for the person who books a group trip on their own card and then has to track who owes what, with a simple itinerary beside the money: where the group is staying, and what's on each day.
 
 **[Try the demo →](https://demo.travel-tabby.com)** Tap "Try as Conductor" or "Try as Traveler". You don't need an account or an email, and the demo resets every night.
 
 <p>
   <img src="docs/screenshots/conductor-dashboard.png" width="200" alt="The Conductor's dashboard: what's outstanding, and each Traveler's Shares, Repayments, Balance and status">
   <img src="docs/screenshots/conductor-expenses.png" width="200" alt="The Conductor's Expenses: every booking, with every Traveler's Share">
-  <img src="docs/screenshots/traveler-balance.png" width="200" alt="A Traveler's Balance: what they owe, what they've repaid, and how to pay">
+  <img src="docs/screenshots/traveler-home.png" width="200" alt="A Traveler's Home: the countdown to the Trip, its Stops, what they owe and how to pay">
+  <img src="docs/screenshots/traveler-itinerary.png" width="200" alt="The Itinerary: each Stop with its Plans by day, and Travel between Stops">
+  <img src="docs/screenshots/traveler-stop.png" width="200" alt="A Stop page: the lodging, address, check-in times and Wi-Fi, with a button to copy the password">
   <img src="docs/screenshots/traveler-expenses.png" width="200" alt="A Traveler's Expenses: only the bookings they're in, with only their own Share">
 </p>
 
-*Left to right: the Conductor's dashboard and Expenses, then a Traveler's Balance and Expenses. The Traveler sees only the bookings they're part of, and only their own Share of each.*
+*Left to right: the Conductor's dashboard and Expenses, then a Traveler's Home, the Itinerary, a Stop page and the Traveler's Expenses. The Traveler sees only the bookings they're part of, and only their own Share of each.*
 
 ## The problem
 
@@ -25,6 +27,8 @@ Travel Tabby replaces both. The Conductor logs each **Expense** and how it's spl
 - **Exact splits.** An even split of $1,000.00 six ways gives each Traveler $166.66 and the Conductor $166.70, so the Shares always add up to the total. Custom amounts are checked against the total too.
 - **Fill an Expense from the booking email.** Paste a Booking Confirmation into the Add Expense form, and Claude (on Amazon Bedrock) fills in the description, date charged, total, Category and booking reference. Each value shows the line of the email it came from. Anything it isn't sure of is left blank and flagged, never guessed, and nothing is saved until the Conductor checks the form and presses Save.
 - **Or forward it.** Each Trip can have a private Forwarding Address. A confirmation the Conductor forwards there becomes an **Expense Draft** waiting on the Expenses tab: "N drafts to review". A draft opens in the same form with nobody ticked, so the Conductor chooses who's splitting it, and it warns when the booking reference matches something already on the Trip.
+- **An itinerary everyone can read.** The Conductor lays out the Trip as **Stops** (a place, with arrival and departure dates) and **Plans** (a title and a date, with an optional time, place and note). Flights and trains are Travel, drawn between two Stops. Each Stop has **Group Details**: lodging, address, check-in and check-out times, and Wi-Fi, with the address opening a map and the password copied with a tap. Times are shown as printed on the ticket, with no time zones to convert. Travelers read it but can't change it. Home counts down to the Trip, and once it starts shows where the group is and what's on today.
+- **Bookings linked to the plan.** An Expense can link to the Stop it pays for (the apartment) or a Plan (the boat tour). Everyone sees every Plan, but only Travelers with a Share see its price.
 - **Balances that can't drift.** Balances and Repayment Status (Unpaid, Partially paid, Paid, Credit) are calculated from the Shares and Repayments every time, never stored.
 - **Private by design.** A Traveler never sees anyone else's Shares, Repayments or Balance, Expenses they aren't part of, or the Conductor's private notes.
 - **Preview as Traveler.** The Conductor can see the app exactly as any Traveler will before inviting them, read-only.
@@ -79,7 +83,7 @@ flowchart LR
 - **Infrastructure:** CDK assertion tests check the synthesized templates. For example, the prod table is protected and backed up, API routes need a token, the demo is prod plus only its demo extras, and browsers cache files correctly.
 - **Frontend:** Vitest and Testing Library tests drive the React app through a fake API, the way a person would use it.
 - **The model:** tests use a fake model, so they're free and repeatable. The real one is scored by hand with `make eval` against sample confirmations, never in CI.
-- **Smoke tests:** after every deploy, Playwright signs in to the live demo on a phone-sized screen. The Conductor adds an Expense and a Repayment, and the Traveler checks that their Balance moved by exactly that much.
+- **Smoke tests:** after every deploy, Playwright signs in to the live demo on a phone-sized screen. The Conductor adds an Expense and a Repayment, and the Traveler checks that their Balance moved by exactly that much. The Traveler also opens a Stop on the Itinerary and reads its Group Details.
 
 Every push runs the tests. Every push to `main` also deploys both stages and then runs the smoke tests.
 
@@ -114,6 +118,7 @@ Deploying your own copy, sign-in setup, and looking after the demo: see [docs/op
   5. [Travelers are found by verified email, in one table with an email index](docs/adr/0005-travelers-found-by-verified-email-single-table.md)
   6. [Fill Expenses from pasted Booking Confirmations, with Claude on Bedrock](docs/adr/0006-fill-expenses-from-booking-confirmations.md)
   7. [Forward booking emails to a Trip as Expense Drafts](docs/adr/0007-forward-booking-emails-as-expense-drafts.md)
+  8. [A simple travel app, planned by the Conductor](docs/adr/0008-a-simple-travel-app-with-the-conductor-as-planner.md)
 
 ## Credits
 

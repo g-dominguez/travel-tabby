@@ -11,6 +11,12 @@ seed that breaks a money rule fails the same way a bad request would.
 
 Dates are counted from the day of the reset, so the Trip is always a couple
 of months away and its bookings a few weeks old.
+
+The itinerary (ADR 0008) goes in before the Expenses, because most Expenses
+link to a Stop or Plan and a link needs its Stop or Plan to exist. One link is
+there to show a rule: Theo's checked bag is linked to the flight home, and the
+demo Traveler has no Share in it, so "Try as Traveler" shows that Plan with no
+price.
 """
 
 import json
@@ -19,7 +25,16 @@ import secrets
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
-from travel_tabby_api import accounts, expense_details, repayment_details, roster, store, trip_details
+from travel_tabby_api import (
+    accounts,
+    expense_details,
+    plan_details,
+    repayment_details,
+    roster,
+    stop_details,
+    store,
+    trip_details,
+)
 
 CONDUCTOR = "Morgan"
 TRAVELER = "Jamie"
@@ -33,6 +48,8 @@ class NotTheDemo(Exception):
 @dataclass(frozen=True)
 class Seed:
     trip: store.Trip
+    stops: list[store.Stop]
+    plans: list[store.Plan]
     expenses: list[store.Expense]
     repayments: list[store.Repayment]
 
@@ -52,6 +69,8 @@ def handler(event: object, context: object) -> dict:
         "reset": "done",
         "trip": seed.trip.name,
         "travelers": len(seed.trip.travelers),
+        "stops": len(seed.stops),
+        "plans": len(seed.plans),
         "expenses": len(seed.expenses),
         "repayments": len(seed.repayments),
         "accountsDeleted": done.accounts_deleted,
@@ -79,6 +98,10 @@ def reset(today: date) -> Reset:
     seed = build(today)
     store.delete_everything()
     store.create_trip(seed.trip)
+    for stop in seed.stops:
+        store.add_stop(seed.trip.id, stop)
+    for plan in seed.plans:
+        store.add_plan(seed.trip.id, plan)
     for expense in seed.expenses:
         store.add_expense(seed.trip.id, expense)
     for repayment in seed.repayments:
@@ -100,7 +123,7 @@ def build(today: date) -> Seed:
         {
             "name": "Lisbon & Porto",
             "startDate": start.isoformat(),
-            "endDate": (start + timedelta(days=8)).isoformat(),
+            "endDate": (start + timedelta(days=7)).isoformat(),
             "currency": "USD",
             "howToPay": "Venmo or Zelle to Morgan, or cash at the next dinner. (It's a demo: no money moves.)",
             "conductorName": CONDUCTOR,
@@ -140,13 +163,49 @@ def build(today: date) -> Seed:
         travelers=travelers,
     )
 
+    def trip_day(offset: int) -> str:
+        return (start + timedelta(days=offset)).isoformat()
+
+    stops: list[store.Stop] = []
+    for body, group in _stop_bodies(trip_day):
+        details = stop_details.stop(body, trip, stops)
+        stops.append(
+            store.Stop(
+                id=_new_id(),
+                name=details.name,
+                arrival_date=details.arrival_date,
+                departure_date=details.departure_date,
+                group_details=stop_details.group_details(group),
+            )
+        )
+    plans = []
+    for body in _plan_bodies(trip_day):
+        details = plan_details.plan(body)
+        plans.append(
+            store.Plan(
+                id=_new_id(),
+                title=details.title,
+                date=details.date,
+                time=details.time,
+                place=details.place,
+                note=details.note,
+                travel=details.travel,
+            )
+        )
+    links = {s.name: {"stopId": s.id} for s in stops} | {p.title: {"planId": p.id} for p in plans}
+
     ids = {t.name: t.id for t in travelers}
-    expenses = []
+    expenses: list[store.Expense] = []
     for body in _expense_bodies(ids, day):
+        link = _LINKS.get(body["description"])
+        if link:
+            body = body | links[link]
         details = expense_details.expense(body, travelers)
+        expense_id = _new_id()
+        expense_details.check_link(details, expense_id, stops, plans, expenses)
         expenses.append(
             store.Expense(
-                id=_new_id(),
+                id=expense_id,
                 description=details.description,
                 date_charged=details.date_charged,
                 total=details.total,
@@ -155,6 +214,8 @@ def build(today: date) -> Seed:
                 private_note=details.private_note,
                 last_updated=now,
                 shares=[store.Share(s.traveler, s.amount) for s in details.shares],
+                stop_id=details.stop_id,
+                plan_id=details.plan_id,
             )
         )
     repayments = []
@@ -171,7 +232,91 @@ def build(today: date) -> Seed:
                 last_updated=now,
             )
         )
-    return Seed(trip=trip, expenses=expenses, repayments=repayments)
+    return Seed(trip=trip, stops=stops, plans=plans, expenses=expenses, repayments=repayments)
+
+
+def _stop_bodies(trip_day) -> list[tuple[dict, dict]]:
+    """The seed's Stops and their Group Details, as the Conductor would send them.
+    trip_day(0) is the Trip's first day. Porto's arrival is Lisbon's departure: a shared travel day."""
+    return [
+        (
+            {"name": "Lisbon", "arrivalDate": trip_day(0), "departureDate": trip_day(4)},
+            {
+                "lodgingName": "Apartment in Alfama",
+                "address": "Rua dos Remédios 21, 1100-445 Lisboa",
+                "checkIn": "15:00",
+                "checkOut": "11:00",
+                "wifiName": "AlfamaGuest",
+                "wifiPassword": "sardinhas-demo-2027",
+                "notes": "Key box by the blue door, code 4821. Third floor, no lift: pack light.",
+            },
+        ),
+        (
+            {"name": "Porto", "arrivalDate": trip_day(4), "departureDate": trip_day(7)},
+            {
+                "lodgingName": "Guesthouse in Porto",
+                "address": "Rua das Flores 88, 4050-265 Porto",
+                "checkIn": "14:00",
+                "checkOut": "10:30",
+                "wifiName": "Flores88",
+                "wifiPassword": "francesinha-demo",
+                "notes": "Ring the bell marked Reception. Breakfast is 8 to 10 on the terrace.",
+            },
+        ),
+    ]
+
+
+def _plan_bodies(trip_day) -> list[dict]:
+    """The seed's Plans: some timed, some not, and Travel between the Stops (ADR 0008)."""
+    return [
+        {
+            "title": "Fly into Lisbon",
+            "date": trip_day(0),
+            "time": "09:40",
+            "place": "Lisbon Airport (LIS)",
+            "note": "Meet at baggage claim. We'll take two taxis to the apartment.",
+            "travel": True,
+        },
+        {"title": "Welcome dinner", "date": trip_day(0), "time": "20:00", "place": "Largo do Chafariz de Dentro"},
+        {"title": "Belém and the riverside walk", "date": trip_day(1), "note": "No fixed time: pastries first, then the river."},
+        {
+            "title": "Day trip to Sintra",
+            "date": trip_day(2),
+            "time": "09:30",
+            "place": "Rossio station",
+            "note": "Palace tickets are booked for 11:00. Wear good shoes.",
+        },
+        {"title": "Train to Porto", "date": trip_day(4), "time": "11:09", "place": "Santa Apolónia station", "travel": True},
+        {
+            "title": "Douro Valley wine tour",
+            "date": trip_day(5),
+            "time": "08:45",
+            "place": "Pickup outside the guesthouse",
+            "note": "Lunch at the vineyard is included.",
+        },
+        {"title": "Port cellars in Gaia", "date": trip_day(6), "note": "Walk over the bridge whenever you're ready."},
+        {
+            "title": "Fly home",
+            "date": trip_day(7),
+            "time": "13:15",
+            "place": "Porto Airport (OPO)",
+            "note": "Theo, your extra checked bag is paid for.",
+            "travel": True,
+        },
+    ]
+
+
+# Which Stop (by name) or Plan (by title) each seeded Expense links to, by its description.
+_LINKS = {
+    "Apartment in Alfama, 4 nights": "Lisbon",
+    "Guesthouse in Porto, 3 nights": "Porto",
+    "Award flights: taxes and fees": "Fly into Lisbon",
+    "Lisbon to Porto train": "Train to Porto",
+    "Douro Valley wine tour": "Douro Valley wine tour",
+    "Sintra palace tickets": "Day trip to Sintra",
+    # Jamie, the demo Traveler, has no Share in this one: the price stays hidden from them.
+    "Extra checked bag for Theo": "Fly home",
+}
 
 
 def _expense_bodies(ids: dict[str, str], day) -> list[dict]:

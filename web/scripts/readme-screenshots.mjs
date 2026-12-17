@@ -47,6 +47,12 @@ const lisbon = traveler.getByRole("article", { name: "Lisbon" }); // the seed's 
 await shoot(traveler, "traveler-itinerary", lisbon);
 await lisbon.getByRole("button", { name: /^Lisbon/ }).click();
 await shoot(traveler, "traveler-stop", traveler.getByRole("term").filter({ hasText: "Wi-Fi password" }));
+// The Trip tab, scrolled to the Traveler's own Personal Note and Checklist (Release B, ADR 0009).
+await openTab(traveler, "Trip");
+const yourNote = traveler.getByRole("region", { name: "Your note" });
+await traveler.getByRole("region", { name: "Your checklist" }).waitFor();
+await yourNote.evaluate((note) => note.scrollIntoView({ block: "start" }));
+await shoot(traveler, "traveler-trip", yourNote);
 await openTab(traveler, "Expenses");
 await shoot(traveler, "traveler-expenses", traveler.getByText(/^\d+ Expenses$/));
 

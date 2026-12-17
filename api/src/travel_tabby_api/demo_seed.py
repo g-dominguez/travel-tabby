@@ -17,6 +17,16 @@ link to a Stop or Plan and a link needs its Stop or Plan to exist. One link is
 there to show a rule: Theo's checked bag is linked to the flight home, and the
 demo Traveler has no Share in it, so "Try as Traveler" shows that Plan with no
 price.
+
+Release B (ADR 0009) adds what Travelers write themselves: Personal Notes on the
+Trip, Stops and Plans, Checklist items, and the Conductor's Group Items with some
+ticks. Each is a mix of Private and Shared, from the demo Traveler and others, so
+"Try as Traveler" shows both kinds and never another Traveler's Private writing.
+They go in last, since a note needs its Stop or Plan and every author must be on
+the Trip.
+
+Demo visitors all sign in as the same two users, so whatever one writes the next
+one sees until the nightly reset, which deletes everything and reseeds.
 """
 
 import json
@@ -27,7 +37,9 @@ from datetime import UTC, date, datetime, timedelta
 
 from travel_tabby_api import (
     accounts,
+    checklist_details,
     expense_details,
+    note_details,
     plan_details,
     repayment_details,
     roster,
@@ -46,12 +58,24 @@ class NotTheDemo(Exception):
 
 
 @dataclass(frozen=True)
+class SeededNote:
+    on: str
+    """What it's on: store.TRIP_NOTES, or a Stop's or Plan's sort key (store.stop_notes, store.plan_notes)."""
+    note: store.PersonalNote
+
+
+@dataclass(frozen=True)
 class Seed:
     trip: store.Trip
     stops: list[store.Stop]
     plans: list[store.Plan]
     expenses: list[store.Expense]
     repayments: list[store.Repayment]
+    notes: list[SeededNote]
+    checklist: list[store.ChecklistItem]
+    group_items: list[store.GroupItem]
+    ticks: list[tuple[str, str]]
+    """Who has ticked which Group Item, as (Group Item ID, Traveler ID)."""
 
 
 @dataclass(frozen=True)
@@ -73,6 +97,9 @@ def handler(event: object, context: object) -> dict:
         "plans": len(seed.plans),
         "expenses": len(seed.expenses),
         "repayments": len(seed.repayments),
+        "personalNotes": len(seed.notes),
+        "checklistItems": len(seed.checklist),
+        "groupItems": len(seed.group_items),
         "accountsDeleted": done.accounts_deleted,
     }
     print(json.dumps(summary))  # one line in CloudWatch Logs per reset
@@ -106,6 +133,14 @@ def reset(today: date) -> Reset:
         store.add_expense(seed.trip.id, expense)
     for repayment in seed.repayments:
         store.add_repayment(seed.trip.id, repayment)
+    for seeded in seed.notes:
+        store.put_note(seed.trip.id, seeded.on, seeded.note)
+    for item in seed.checklist:
+        store.add_checklist_item(seed.trip.id, item)
+    for group_item in seed.group_items:
+        store.add_group_item(seed.trip.id, group_item)
+    for item_id, traveler_id in seed.ticks:
+        store.tick_group_item(seed.trip.id, item_id, traveler_id, ticked=True)
     demo_users = {os.environ["DEMO_CONDUCTOR_EMAIL"], os.environ["DEMO_TRAVELER_EMAIL"]}
     return Reset(seed=seed, accounts_deleted=accounts.delete_all_except(demo_users))
 
@@ -232,7 +267,97 @@ def build(today: date) -> Seed:
                 last_updated=now,
             )
         )
-    return Seed(trip=trip, stops=stops, plans=plans, expenses=expenses, repayments=repayments)
+    notes, checklist, group_items, ticks = _travelers_writing(ids, stops, plans, datetime.now(UTC))
+    return Seed(
+        trip=trip,
+        stops=stops,
+        plans=plans,
+        expenses=expenses,
+        repayments=repayments,
+        notes=notes,
+        checklist=checklist,
+        group_items=group_items,
+        ticks=ticks,
+    )
+
+
+def _travelers_writing(
+    ids: dict[str, str], stops: list[store.Stop], plans: list[store.Plan], now: datetime
+) -> tuple[list[SeededNote], list[store.ChecklistItem], list[store.GroupItem], list[tuple[str, str]]]:
+    """The seed's Personal Notes, Checklist items, Group Items and ticks (ADR 0009), each checked
+    the way the API checks what a Traveler sends. Items are a second apart, so each list keeps
+    the order written here."""
+    targets = {TRIP: store.TRIP_NOTES} | {s.name: store.stop_notes(s.id) for s in stops} | {p.title: store.plan_notes(p.id) for p in plans}
+    notes = []
+    for author, on, body in _note_bodies():
+        details = note_details.note(body)
+        notes.append(SeededNote(on=targets[on], note=store.PersonalNote(author_id=ids[author], text=details.text, shared=details.shared)))
+
+    def added(n: int) -> str:
+        return (now + timedelta(seconds=n)).isoformat()
+
+    checklist = []
+    for n, (author, body) in enumerate(_checklist_bodies()):
+        details = checklist_details.change(body)
+        checklist.append(
+            store.ChecklistItem(
+                id=_new_id(), author_id=ids[author], text=details.text, shared=details.shared, ticked=details.ticked, added_at=added(n)
+            )
+        )
+    group_items = []
+    ticks = []
+    for n, (body, ticked_by) in enumerate(_group_item_bodies()):
+        item = store.GroupItem(id=_new_id(), text=checklist_details.group_item(body), added_at=added(n))
+        group_items.append(item)
+        ticks += [(item.id, ids[name]) for name in ticked_by]
+    return notes, checklist, group_items, ticks
+
+
+TRIP = "the Trip"
+"""Where a seeded note is, when it's on the Trip itself rather than a Stop (by name) or a Plan (by title)."""
+
+
+def _note_bodies() -> list[tuple[str, str, dict]]:
+    """The seed's Personal Notes: who wrote each, what it's on, and what they'd send.
+    Jamie, the demo Traveler, has Private and Shared ones on the Trip, a Stop and a Plan,
+    but none on "Port cellars in Gaia": the end-to-end test writes one there (web/e2e/)."""
+    return [
+        (TRAVELER, TRIP, {"text": "Travel insurance policy DEMO-5512. The claims number is on the back of the card.", "shared": False}),
+        (TRAVELER, "Lisbon", {"text": "I'm bringing a travel adapter with three USB ports if anyone needs to charge.", "shared": True}),
+        (TRAVELER, "Day trip to Sintra", {"text": "Pack the rain jacket: Pena Palace is in the clouds half the time.", "shared": False}),
+        (CONDUCTOR, TRIP, {"text": "The group chat is the fastest way to reach me on the trip. I'll post each day's plan there by 8.", "shared": True}),
+        (CONDUCTOR, "Porto", {"text": "Ask the guesthouse about a late checkout on the last day.", "shared": False}),
+        (CONDUCTOR, "Douro Valley wine tour", {"text": "Bring some cash for tips: the guide doesn't take cards.", "shared": True}),
+        ("Priya", "Lisbon", {"text": "There's a bakery two streets down from the apartment that opens at 7. Pastéis de nata for everyone.", "shared": True}),
+        ("Priya", "Fly into Lisbon", {"text": "Seat 23C. Ask at the gate about moving up front.", "shared": False}),
+        ("Lena", TRIP, {"text": "Look for a cooking class in Porto for the day I skip the wine tour.", "shared": False}),
+        ("Omar", "Day trip to Sintra", {"text": "Trains run every 20 minutes. I'll buy tickets for everyone at the machine.", "shared": True}),
+        ("Theo", "Fly home", {"text": "Taking the metro to the airport at 10:30 if anyone wants to come along.", "shared": True}),
+    ]
+
+
+def _checklist_bodies() -> list[tuple[str, dict]]:
+    """The seed's own Checklist items: who wrote each, and the whole item as they'd save it."""
+    return [
+        (TRAVELER, {"text": "Order euros from the bank", "shared": False, "ticked": True}),
+        (TRAVELER, {"text": "Bring the travel adapter", "shared": True, "ticked": False}),
+        (TRAVELER, {"text": "Break in the new walking shoes", "shared": False, "ticked": False}),
+        (CONDUCTOR, {"text": "Confirm the wine tour headcount", "shared": True, "ticked": False}),
+        (CONDUCTOR, {"text": "Print the apartment's check-in details", "shared": False, "ticked": True}),
+        ("Priya", {"text": "Buy Lisboa Cards for the trams", "shared": True, "ticked": True}),
+        ("Priya", {"text": "Renew my sunglasses prescription", "shared": False, "ticked": False}),
+        ("Theo", {"text": "Weigh the checked bag", "shared": True, "ticked": False}),
+        ("Lena", {"text": "Ask work about the Friday off", "shared": False, "ticked": False}),
+    ]
+
+
+def _group_item_bodies() -> list[tuple[dict, list[str]]]:
+    """The Conductor's Group Items, and who has ticked each. Jamie has ticked one but not the others."""
+    return [
+        ({"text": "Passport valid 6+ months after the trip"}, [CONDUCTOR, TRAVELER, "Omar", "Priya", "Theo"]),
+        ({"text": "Tell your bank you're traveling"}, [CONDUCTOR, "Priya"]),
+        ({"text": "Download offline maps of Lisbon and Porto"}, []),
+    ]
 
 
 def _stop_bodies(trip_day) -> list[tuple[dict, dict]]:

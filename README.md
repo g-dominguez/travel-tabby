@@ -1,8 +1,8 @@
 # Travel Tabby 🐱🧳
 
-A phone-first web app for the person who books a group trip on their own card and then has to track who owes what, with a simple itinerary beside the money: where the group is staying, and what's on each day.
+A phone-first web app for the person who books a group trip on their own card and then has to track who owes what, with a simple itinerary beside the money: where the group is staying, and what's on each day. Each Traveler also keeps their own notes and checklist for the Trip.
 
-**[Try the demo →](https://demo.travel-tabby.com)** Tap "Try as Conductor" or "Try as Traveler". You don't need an account or an email, and the demo resets every night.
+**[Try the demo →](https://demo.travel-tabby.com)** Tap "Try as Conductor" or "Try as Traveler". You don't need an account or an email, and the demo resets every night. Every visitor signs in as the same two people, so anything you write there (notes, checklist items, Expenses) is seen by the next visitor until it's cleared in the nightly reset.
 
 <p>
   <img src="docs/screenshots/conductor-dashboard.png" width="200" alt="The Conductor's dashboard: what's outstanding, and each Traveler's Shares, Repayments, Balance and status">
@@ -29,9 +29,10 @@ Travel Tabby replaces both. The Conductor logs each **Expense** and how it's spl
 - **Or forward it.** Each Trip can have a private Forwarding Address. A confirmation the Conductor forwards there becomes an **Expense Draft** waiting on the Expenses tab: "N drafts to review". A draft opens in the same form with nobody ticked, so the Conductor chooses who's splitting it, and it warns when the booking reference matches something already on the Trip.
 - **An itinerary everyone can read.** The Conductor lays out the Trip as **Stops** (a place, with arrival and departure dates) and **Plans** (a title and a date, with an optional time, place and note). Flights and trains are Travel, drawn between two Stops. Each Stop has **Group Details**: lodging, address, check-in and check-out times, and Wi-Fi, with the address opening a map and the password copied with a tap. Times are shown as printed on the ticket, with no time zones to convert. Travelers read it but can't change it. Home counts down to the Trip, and once it starts shows where the group is and what's on today.
 - **Bookings linked to the plan.** An Expense can link to the Stop it pays for (the apartment) or a Plan (the boat tour). Everyone sees every Plan, but only Travelers with a Share see its price.
+- **Notes and checklists of your own.** Every Traveler, the Conductor included, can keep a **Personal Note** on the Trip, on each Stop and on each Plan (their own flight's booking reference, say), and a **Checklist** of things to do before the Trip. Each note and item is **Private**, seen only by its author, or **Shared** with the whole Trip under the author's name. The Conductor can add **Group Items** ("Passport valid 6+ months") that go on everyone's Checklist. Each person ticks their own copy, and the Conductor sees who hasn't yet.
 - **Balances that can't drift.** Balances and Repayment Status (Unpaid, Partially paid, Paid, Credit) are calculated from the Shares and Repayments every time, never stored.
-- **Private by design.** A Traveler never sees anyone else's Shares, Repayments or Balance, Expenses they aren't part of, or the Conductor's private notes.
-- **Preview as Traveler.** The Conductor can see the app exactly as any Traveler will before inviting them, read-only.
+- **Private by design.** A Traveler never sees anyone else's Shares, Repayments or Balance, Expenses they aren't part of, or the Conductor's private notes. A Private Personal Note or Checklist item is seen by nobody but its author, the Conductor included.
+- **Preview as Traveler.** The Conductor can see the app as any Traveler will before inviting them, read-only, without that Traveler's Private notes and items.
 - **Invite-only, passwordless sign-in.** The Conductor adds Travelers by email, and Travelers sign in with an emailed code. A device stays signed in for a year.
 - **Installable** on a phone's home screen.
 - **A public demo** that's completely separate from the real app, with made-up data that resets nightly. It offers sample confirmations to paste. Forwarding works only in the real app.
@@ -68,7 +69,8 @@ flowchart LR
 ## Design highlights
 
 - **Privacy enforced by the API, not hidden in the UI.** Every request goes through an access module that works out who's asking and as whom. A Traveler's view of an Expense is a separate response shape, with every field listed by hand, and it has no field for other people's Shares or the private note. Leaking them would mean adding a field, not forgetting to hide one. Asking about a Trip you're not on returns "not found", so the API doesn't even reveal that the Trip exists.
-- **Preview uses the real rules.** "Preview as Traveler" runs the same code path as that Traveler's own requests, with every write refused, so what the Conductor previews is what the Traveler gets.
+- **Preview uses the real rules.** "Preview as Traveler" runs the same code path as that Traveler's own requests, with every write refused, so what the Conductor previews is what the Traveler gets, minus the Traveler's Private notes and items.
+- **Private means private, even from the Conductor** ([ADR 0009](docs/adr/0009-travelers-write-personal-notes-and-checklists.md)). The API sends a Private note or item to its author and nobody else, so no browser bug or curious look at the network traffic can reveal one. Saving your own note, item or tick checks, in the same DynamoDB transaction, that you're still an active Traveler on the Trip, so someone deactivated mid-request changes nothing. Each Traveler's note on a Stop or Plan is stored under a key made of the Stop or Plan and the author, so there can only ever be one.
 - **Money in whole cents.** All money logic lives in one pure module (`api/src/travel_tabby_api/money.py`) and works in integer cents, so there's no floating-point rounding. Each Trip has one currency ([ADR 0001](docs/adr/0001-one-currency-per-trip.md)).
 - **One DynamoDB table.** A Trip with everything in it is one query. An email index finds a person's Trips and recognizes someone added to a second Trip ([ADR 0005](docs/adr/0005-travelers-found-by-verified-email-single-table.md)). An Expense stores its Shares inside it, so the two are always saved together.
 - **The AI proposes, the Conductor decides** ([ADR 0006](docs/adr/0006-fill-expenses-from-booking-confirmations.md)). The model gets only the email's text, has no tools, and can't save anything. Plain Python checks every value it returns. A value whose quoted source line isn't really in the email, or that fails a check, comes back blank and flagged rather than repaired. So even an email written to trick the model can do no more than put a wrong value in a form the Conductor reviews. A set of sample confirmations is used to score the real model field by field (`make eval`).
@@ -79,11 +81,11 @@ flowchart LR
 
 ## Testing
 
-- **API:** the handlers run in-process against DynamoDB Local, with each request carrying already-verified sign-in claims, which is exactly what the code receives in production. The tests cover the money rules and every access rule, for example that a Traveler can't read another Traveler's Balance or an Expense they're not in. Money, access and privacy rules were built test-first.
+- **API:** the handlers run in-process against DynamoDB Local, with each request carrying already-verified sign-in claims, which is exactly what the code receives in production. The tests cover the money rules and every access rule, for example that a Traveler can't read another Traveler's Balance or an Expense they're not in. Each route where a Traveler writes is tested for the author, the Conductor, another Traveler, a deactivated Traveler and a preview, with both Private and Shared items. Money, access and privacy rules were built test-first.
 - **Infrastructure:** CDK assertion tests check the synthesized templates. For example, the prod table is protected and backed up, API routes need a token, the demo is prod plus only its demo extras, and browsers cache files correctly.
 - **Frontend:** Vitest and Testing Library tests drive the React app through a fake API, the way a person would use it.
 - **The model:** tests use a fake model, so they're free and repeatable. The real one is scored by hand with `make eval` against sample confirmations, never in CI.
-- **Smoke tests:** after every deploy, Playwright signs in to the live demo on a phone-sized screen. The Conductor adds an Expense and a Repayment, and the Traveler checks that their Balance moved by exactly that much. The Traveler also opens a Stop on the Itinerary and reads its Group Details.
+- **Smoke tests:** after every deploy, Playwright signs in to the live demo on a phone-sized screen. The Conductor adds an Expense and a Repayment, and the Traveler checks that their Balance moved by exactly that much. The Traveler also opens a Stop on the Itinerary and reads its Group Details. Then the Traveler writes a Private note on a Plan, ticks a Group Item and shares a Checklist item, and the Conductor sees the Shared item and the tick but not the Private note. Each test deletes what it wrote.
 
 Every push runs the tests. Every push to `main` also deploys both stages and then runs the smoke tests.
 
@@ -108,7 +110,7 @@ Deploying your own copy, sign-in setup, and looking after the demo: see [docs/op
 
 ## Design docs
 
-- [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md): the agreed v1 design, with roles, money rules and scope.
+- [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md): the agreed design, with roles, money rules and scope.
 - [GLOSSARY.md](GLOSSARY.md): the domain language (Conductor, Traveler, Share, Balance and so on), used the same way in the code, UI and docs.
 - Architecture decision records:
   1. [One currency per Trip](docs/adr/0001-one-currency-per-trip.md)
@@ -119,6 +121,7 @@ Deploying your own copy, sign-in setup, and looking after the demo: see [docs/op
   6. [Fill Expenses from pasted Booking Confirmations, with Claude on Bedrock](docs/adr/0006-fill-expenses-from-booking-confirmations.md)
   7. [Forward booking emails to a Trip as Expense Drafts](docs/adr/0007-forward-booking-emails-as-expense-drafts.md)
   8. [A simple travel app, planned by the Conductor](docs/adr/0008-a-simple-travel-app-with-the-conductor-as-planner.md)
+  9. [Travelers write their own Personal Notes and Checklists](docs/adr/0009-travelers-write-personal-notes-and-checklists.md)
 
 ## Credits
 

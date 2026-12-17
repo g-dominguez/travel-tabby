@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { apiDelete, apiGet, apiSend, NotFound, Refused, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { card, fieldLabel, hint, input, label, primaryButton, Problem, secondaryButton, smallButton, textButton } from "./ui";
@@ -6,26 +6,43 @@ import { card, fieldLabel, hint, input, label, primaryButton, Problem, secondary
 /** A Personal Note as its author sees it. */
 type Note = { text: string; shared: boolean };
 
-/** The API's answer about the Trip's Personal Notes (see handler.py): what this person may see, and do. */
+/** The API's answer about the Personal Notes on the Trip or a Stop (see handler.py): what this person may see, and do. */
 type Notes = {
   you: { id: string; canWrite: boolean };
   mine: Note | null;
   shared: { authorId: string; authorName: string; text: string; canDelete: boolean }[];
 };
 
+/** The heading level that fits where the notes are: under the Trip tab's, or under a Stop's name. */
+type Heading = "h2" | "h4";
+
 /**
- * The Personal Notes on the Trip tab (ADR 0009): your own note on the Trip, Private or Shared,
- * and below it everyone else's Shared notes, which the Conductor can delete but not edit.
+ * The Personal Notes on the Trip tab or a Stop page (ADR 0009): your own note on it, Private or
+ * Shared, and below it everyone else's Shared notes, which the Conductor can delete but not edit.
  * The API decides who may see and do what: a Private note never reaches anyone but its author,
  * and canWrite is false in a preview and once deactivated.
  */
-export function TripNotes({ auth, tripId, onSignedOut }: { auth: Auth; tripId: string; onSignedOut: () => void }) {
+export function PersonalNotes({
+  auth,
+  path,
+  on,
+  heading: Heading = "h2",
+  onSignedOut,
+}: {
+  auth: Auth;
+  /** The notes' API path, like /api/trips/europe/notes or /api/trips/europe/stops/lisbon/notes. */
+  path: string;
+  /** What they're on, for the empty state: "the Trip", "this Stop". */
+  on: string;
+  heading?: Heading;
+  onSignedOut: () => void;
+}) {
+  const sharedHeadingId = useId();
   const [notes, setNotes] = useState<Notes | null>(null);
   /** Each card says what went wrong in it: loading, saving your note, or deleting someone else's. */
   const [loadProblem, setLoadProblem] = useState<string | null>(null);
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
   const [deleteProblem, setDeleteProblem] = useState<string | null>(null);
-  const path = `/api/trips/${tripId}/notes`;
 
   useEffect(() => {
     apiGet<Notes>(auth, path)
@@ -66,12 +83,12 @@ export function TripNotes({ auth, tripId, onSignedOut }: { auth: Auth; tripId: s
 
   return (
     <>
-      <YourNote note={notes.mine} canWrite={notes.you.canWrite} onSave={save} problem={saveProblem} />
+      <YourNote note={notes.mine} on={on} heading={Heading} canWrite={notes.you.canWrite} onSave={save} problem={saveProblem} />
       {notes.shared.length > 0 && (
-        <section aria-labelledby="shared-notes" className={`mt-4 ${card} text-sm`}>
-          <h2 id="shared-notes" className={label}>
+        <section aria-labelledby={sharedHeadingId} className={`mt-4 ${card} text-sm`}>
+          <Heading id={sharedHeadingId} className={label}>
             Shared by others
-          </h2>
+          </Heading>
           <ul className="mt-2 divide-y divide-line">
             {notes.shared.map((note) => (
               <li key={note.authorId} className="py-3">
@@ -105,17 +122,22 @@ export function TripNotes({ auth, tripId, onSignedOut }: { auth: Auth; tripId: s
 
 function YourNote({
   note,
+  on,
+  heading: Heading,
   canWrite,
   onSave,
   problem,
 }: {
   note: Note | null;
+  on: string;
+  heading: Heading;
   canWrite: boolean;
   onSave: (note: Note) => Promise<boolean>;
   problem: string | null;
 }) {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const headingId = useId();
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -127,10 +149,10 @@ function YourNote({
   }
 
   return (
-    <section aria-labelledby="your-note" className={`mt-4 ${card} text-sm`}>
-      <h2 id="your-note" className={label}>
+    <section aria-labelledby={headingId} className={`mt-4 ${card} text-sm`}>
+      <Heading id={headingId} className={label}>
         Your note
-      </h2>
+      </Heading>
       {editing ? (
         <form onSubmit={submit} className="mt-2">
           <label className={fieldLabel}>
@@ -178,7 +200,7 @@ function YourNote({
       ) : (
         <>
           <p className={hint}>
-            {canWrite ? "Something just for you, like a booking reference, or share it with everyone on the Trip." : "No note on the Trip."}
+            {canWrite ? "Something just for you, like a booking reference, or share it with everyone on the Trip." : `No note on ${on}.`}
           </p>
           {canWrite && (
             <button type="button" onClick={() => setEditing(true)} className={`mt-3 w-full ${secondaryButton}`}>

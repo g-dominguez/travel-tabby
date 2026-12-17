@@ -72,7 +72,7 @@ def can_create_trip(caller: Caller) -> bool:
 
 
 class Authored(Protocol):
-    """Anything a Traveler writes for themselves (ADR 0009): a Personal Note, and later a Checklist item."""
+    """Anything a Traveler writes for themselves (ADR 0009): a Personal Note or one of their own Checklist items."""
 
     author_id: str
     shared: bool

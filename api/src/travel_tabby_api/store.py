@@ -15,6 +15,7 @@ with everything in it:
     TRIP#<trip id>   FORWARDING          the Trip's current Forwarding Address, if forwarding is on
     TRIP#<trip id>   DRAFT#<message id>  an Expense Draft from a forwarded email: extracted fields, subject, when it arrived
     TRIP#<trip id>   NOTE#<on>#<author>  a Traveler's Personal Note on the Trip (<on> is TRIP), a Stop (STOP#<id>) or a Plan (PLAN#<id>): author, text, Shared or Private
+    TRIP#<trip id>   CHECK#<id>          one of a Traveler's own Checklist items: author, text, Shared or Private, ticked or not, when it was added
     ADDRESS#<addr>   ADDRESS             which Trip a current Forwarding Address belongs to: one read from address to Trip
     DEMO             EXTRACTIONS#<day>   on the demo stage only: how many it has had read that day, across every Trip
 
@@ -241,18 +242,22 @@ def delete_traveler(trip_id: str, traveler: Traveler) -> None:
     """Delete a Traveler from a Trip, and with them the guard on their email (if
     they have one), in one transaction, so the email is free for someone else.
 
-    Their Personal Notes go first, in batches: a Traveler can have one on every Stop and
-    Plan, more than a transaction holds. If this stops partway, the Traveler is still
-    there, and deleting them again finishes it."""
-    notes = _query_all(
-        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with("NOTE#"),
-        FilterExpression=Attr("authorId").eq(traveler.id),
-        ConsistentRead=True,
-        ProjectionExpression="pk, sk",
-    )
+    Their Personal Notes and Checklist items go first, in batches: a Traveler can have a note
+    on every Stop and Plan and any number of items, more than a transaction holds. If this
+    stops partway, the Traveler is still there, and deleting them again finishes it."""
+    written = [
+        item
+        for prefix in ("NOTE#", "CHECK#")
+        for item in _query_all(
+            KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with(prefix),
+            FilterExpression=Attr("authorId").eq(traveler.id),
+            ConsistentRead=True,
+            ProjectionExpression="pk, sk",
+        )
+    ]
     with _table().batch_writer() as batch:
-        for note in notes:
-            batch.delete_item(Key={"pk": note["pk"], "sk": note["sk"]})
+        for item in written:
+            batch.delete_item(Key={"pk": item["pk"], "sk": item["sk"]})
     keys = [{"pk": _trip_pk(trip_id), "sk": f"TRAVELER#{traveler.id}"}, *_email_guards(trip_id, traveler.email)]
     # No condition on the guard: Trips from before guards existed may not have one.
     _client().transact_write_items(TransactItems=[{"Delete": {"TableName": _table().name, "Key": key}} for key in keys])
@@ -1166,6 +1171,102 @@ def notes(trip_id: str, on: str) -> list[PersonalNote]:
         PersonalNote(author_id=item["sk"].removeprefix(f"NOTE#{on}#"), text=item["text"], shared=item["shared"])
         for item in items
     ]
+
+
+class NoSuchChecklistItem(Exception):
+    """The Checklist item isn't there, or is no longer Shared for someone else to delete."""
+
+
+@dataclass(frozen=True)
+class ChecklistItem:
+    id: str
+    author_id: str
+    text: str
+    shared: bool
+    ticked: bool
+    added_at: str
+    """When it was added (ISO 8601, UTC), so each list keeps the order it was written in."""
+
+
+def add_checklist_item(trip_id: str, item: ChecklistItem) -> None:
+    """Add one of a Traveler's own Checklist items, only while they're still on the Trip and
+    active (AuthorInactive otherwise), so a Traveler deactivated or deleted mid-request adds nothing."""
+    _transact_as_author(trip_id, item.author_id, {"Put": {"TableName": _table().name, "Item": _checklist_item(trip_id, item)}})
+
+
+def replace_checklist_item(trip_id: str, item: ChecklistItem) -> None:
+    """Save all of one of a Traveler's own Checklist items again, only while they're still on
+    the Trip and active (AuthorInactive otherwise), and only if it's still there
+    (NoSuchChecklistItem otherwise), so an item the Conductor has just deleted stays deleted."""
+    put = {"TableName": _table().name, "Item": _checklist_item(trip_id, item), "ConditionExpression": "attribute_exists(pk)"}
+    try:
+        _transact_as_author(trip_id, item.author_id, {"Put": put})
+    except ClientError as error:
+        reasons = error.response.get("CancellationReasons", [])
+        if reasons and reasons[0].get("Code") == "ConditionalCheckFailed":
+            raise NoSuchChecklistItem from None
+        raise
+
+
+def delete_checklist_item(trip_id: str, item: ChecklistItem, *, by_author: bool) -> None:
+    """Delete one Checklist item, checked in the same write like a Personal Note: by its author,
+    only while they're still on the Trip and active (AuthorInactive otherwise); by anyone else,
+    only if it's still Shared (NoSuchChecklistItem otherwise), so an item its author has just
+    made Private is never deleted by someone else."""
+    key = {"pk": _trip_pk(trip_id), "sk": f"CHECK#{item.id}"}
+    if by_author:
+        _transact_as_author(trip_id, item.author_id, {"Delete": {"TableName": _table().name, "Key": key}})
+        return
+    try:
+        _table().delete_item(
+            Key=key,
+            ConditionExpression="#shared = :true",
+            ExpressionAttributeNames={"#shared": "shared"},
+            ExpressionAttributeValues={":true": True},
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchChecklistItem from None
+        raise
+
+
+def get_checklist_item(trip_id: str, item_id: str) -> ChecklistItem | None:
+    """One Checklist item, or None."""
+    found = _table().get_item(Key={"pk": _trip_pk(trip_id), "sk": f"CHECK#{item_id}"}, ConsistentRead=True)
+    return _checklist_item_from(found["Item"]) if "Item" in found else None
+
+
+def checklist_items(trip_id: str) -> list[ChecklistItem]:
+    """Every Checklist item on a Trip, Private ones included, in the order they were added:
+    access.py decides who sees which."""
+    items = _query_all(
+        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with("CHECK#"),
+        ConsistentRead=True,
+    )
+    return sorted((_checklist_item_from(item) for item in items), key=lambda i: (i.added_at, i.id))
+
+
+def _checklist_item(trip_id: str, item: ChecklistItem) -> dict:
+    return {
+        "pk": _trip_pk(trip_id),
+        "sk": f"CHECK#{item.id}",
+        "authorId": item.author_id,
+        "text": item.text,
+        "shared": item.shared,
+        "ticked": item.ticked,
+        "addedAt": item.added_at,
+    }
+
+
+def _checklist_item_from(item: dict) -> ChecklistItem:
+    return ChecklistItem(
+        id=item["sk"].removeprefix("CHECK#"),
+        author_id=item["authorId"],
+        text=item["text"],
+        shared=item["shared"],
+        ticked=item["ticked"],
+        added_at=item["addedAt"],
+    )
 
 
 def _note_sk(on: str, author_id: str) -> str:

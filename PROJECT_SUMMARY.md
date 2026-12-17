@@ -79,7 +79,7 @@ A Traveler **never** sees another Traveler's Shares, Repayments or Balance, or a
 - A Shared Checklist item is read-only for everyone else: it shows under "Shared by others" with the author's name and their tick, and never goes on anyone else's list.
 - Deleting a Stop or Plan deletes its Personal Notes, after a warning that says how many, Private ones included. That count is the one thing the Conductor learns about Private notes.
 - Deactivated Travelers can read their own notes and Checklist but not change them, and what they shared stays visible.
-- The Checklist and the Trip-wide Personal Note live on the Trip tab. A Stop's notes are on its Stop page, and a Plan's show when its row on the Itinerary is tapped open.
+- The Checklist and the Trip-wide Personal Note live on a Traveler's Home and on the Conductor's Trip tab. A Stop's notes are at the bottom of its Stop page, and a Plan's show when its row on the Itinerary is tapped open.
 
 **Traveler**
 - Sign in (invite-only)
@@ -117,7 +117,7 @@ Deactivated Travelers can still sign in to see their own Balance and Repayments.
 
 Chosen in #32 from three prototypes (kept on the `32-prototype-look-and-feel` branch): the **"Boarding pass"** direction with **"Midnight party"** colours. Playful in its picture and its cat, calm where the money is.
 
-- **Layout:** app-like, with a bottom tab bar instead of one long scroll. A Traveler gets **Home**, **Itinerary**, **Expenses** and **Trip** tabs (the Balance ticket card moves to Home). The Conductor gets **Dashboard**, **Itinerary**, **Expenses**, **Repayments** and **Trip**, where Trip holds the roster, How to pay, Edit Trip and Preview as Traveler. Everyone's Trip tab also holds their Trip-wide Personal Note and their Checklist. A preview shows the Traveler's tabs, with the preview banner always visible. A dark header holds the cat logo, the Trip's name and dates, and who's signed in.
+- **Layout:** app-like, with a bottom tab bar instead of one long scroll. A Traveler gets **Home**, **Itinerary** and **Expenses** tabs. Home holds the party cats, the Overview (dates with a countdown, Stops), their Trip-wide Personal Note and their Checklist; Expenses opens with their Balance ticket, How to pay and their Repayments, above their Expenses. Travelers don't see the roster (#116). The Conductor gets **Dashboard**, **Itinerary**, **Expenses**, **Repayments** and **Trip**, where Trip holds the roster, How to pay, their own Trip-wide Personal Note and Checklist, Edit Trip and Preview as Traveler. A Stop page shows its Lodging (Group Details), then its Cost, then its Plans, with Personal Notes at the bottom. A preview shows the Traveler's tabs, with the preview banner always visible. A dark header holds the cat logo, the Trip's name and dates, and who's signed in.
 - **Balance:** a ticket card. The amount is large on top, then a perforated line, then a stub with Shares, Repaid and Repayment Status.
 - **Expenses:** Category chips filter the list. With "All", the list is grouped by Category, each heading with its subtotal.
 - **Colours:** set once as theme colours in `index.css`, never written into a screen.
@@ -133,7 +133,7 @@ Chosen in #32 from three prototypes (kept on the `32-prototype-look-and-feel` br
 
   The prototype's lighter pink and grey (`#e8338a` and `#8b84a6`) fall short of the WCAG AA contrast of 4.5:1 for small text, hence accent-text and the darker muted.
 - **Type:** system fonts only. Amounts use fixed-width (monospace) figures so columns of numbers line up.
-- **Imagery:** one picture, six tabby cats dancing at a beach party, shown as a short banner above the Balance on the Traveler's Home tab. It's cropped to the cats, shipped as a ~160 KB WebP, and purely decorative (empty `alt`). Nothing is ever written on it, and amounts never sit on any picture. It's AI-generated (Google Gemini) and credited as such in the README.
+- **Imagery:** one picture, six tabby cats dancing at a beach party, shown as a short banner at the top of the Traveler's Home tab. It's cropped to the cats, shipped as a ~160 KB WebP, and purely decorative (empty `alt`). Nothing is ever written on it, and amounts never sit on any picture. It's AI-generated (Google Gemini) and credited as such in the README.
 - **The cat:** the app icon's tabby head is the header logo, on a pink tile, and appears greyed out on empty lists. The app icon and the browser's theme colour follow the palette.
 
 ## Architecture (hand-built AWS serverless)

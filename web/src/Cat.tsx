@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import partyCats from "./assets/party-cats.webp";
 
 /**
  * The app icon's tabby head (web/public/icons/icon.svg), drawn in the page so it can take
@@ -41,4 +42,12 @@ export function Logo() {
       <Cat fur="fill-brand" stripes="fill-accent" className="h-7 w-7" />
     </div>
   );
+}
+
+/**
+ * Six tabbies dancing at a beach party: the banner at the top of a Traveler's Home. Decorative, so no
+ * alt text. Cropped to the cats; nothing is ever written on it.
+ */
+export function PartyCats() {
+  return <img src={partyCats} alt="" className="mb-4 h-36 w-full rounded-3xl object-cover object-[50%_80%] shadow-lg" />;
 }

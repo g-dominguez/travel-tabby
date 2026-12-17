@@ -601,6 +601,24 @@ test("a linked Expense's total and the viewer's own Share show on its Stop page 
   expect(within(page).getByRole("region", { name: "Plans" })).toHaveTextContent("Total 120.00 · Your Share 60.00");
 });
 
+test("a Stop page goes Lodging, then Cost, then Plans, with your note at the bottom", async () => {
+  const lisbon = { ...LISBON, expense: { id: "apartment", description: "Lisbon apartment", total: 900_00, myShare: 300_00 } };
+  fakeApi({ isConductor: false, stops: [lisbon, PORTO] });
+  render(<App />);
+  await openTab("Itinerary");
+
+  const page = await openStop("Lisbon");
+  const order = [
+    within(page).getByText("Casa Azul"),
+    within(page).getByRole("region", { name: "Cost" }),
+    within(page).getByRole("region", { name: "Plans" }),
+    await within(page).findByRole("region", { name: "Your note" }),
+  ];
+  for (let i = 1; i < order.length; i++) {
+    expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+});
+
 test("with no Share in it, a Stop or Plan shows no price: the API sends none, and the Conductor with no Share sees just the total", async () => {
   const tour = { ...BOAT_TOUR, expense: { id: "tour", description: "Boat tour", total: 120_00 } };
   fakeApi({ stops: [LISBON, PORTO], plans: [tour] });

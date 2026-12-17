@@ -7,14 +7,14 @@ A phone-first web app for the person who books a group trip on their own card an
 <p>
   <img src="docs/screenshots/conductor-dashboard.png" width="200" alt="The Conductor's dashboard: what's outstanding, and each Traveler's Shares, Repayments, Balance and status">
   <img src="docs/screenshots/conductor-expenses.png" width="200" alt="The Conductor's Expenses: every booking, with every Traveler's Share">
-  <img src="docs/screenshots/traveler-home.png" width="200" alt="A Traveler's Home: the countdown to the Trip, its Stops, what they owe and how to pay">
+  <img src="docs/screenshots/traveler-home.png" width="200" alt="A Traveler's Home: the party cats, the countdown to the Trip and its Stops">
   <img src="docs/screenshots/traveler-itinerary.png" width="200" alt="The Itinerary: each Stop with its Plans by day, and Travel between Stops">
   <img src="docs/screenshots/traveler-stop.png" width="200" alt="A Stop page: the lodging, address, check-in times and Wi-Fi, with a button to copy the password">
-  <img src="docs/screenshots/traveler-trip.png" width="200" alt="A Traveler's Trip tab: their Private note, a note the Conductor shared, and their Checklist with the Group Items and their own Private and Shared items">
-  <img src="docs/screenshots/traveler-expenses.png" width="200" alt="A Traveler's Expenses: only the bookings they're in, with only their own Share">
+  <img src="docs/screenshots/traveler-notes.png" width="200" alt="Further down a Traveler's Home: their Private note, a note the Conductor shared, and their Checklist with the Group Items and their own Private and Shared items">
+  <img src="docs/screenshots/traveler-expenses.png" width="200" alt="A Traveler's Expenses: what they owe and how to pay, then only the bookings they're in, with only their own Share">
 </p>
 
-*Left to right: the Conductor's dashboard and Expenses, then a Traveler's Home, the Itinerary, a Stop page, their Trip tab with their own note and Checklist, and their Expenses. The Traveler sees only the bookings they're part of, and only their own Share of each.*
+*Left to right: the Conductor's dashboard and Expenses, then a Traveler's Home, the Itinerary, a Stop page, their own note and Checklist further down Home, and their Expenses with what they owe. The Traveler sees only the bookings they're part of, and only their own Share of each.*
 
 ## The problem
 

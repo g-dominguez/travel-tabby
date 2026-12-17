@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { openTab } from "./testing";
 
 const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
 
@@ -74,6 +75,7 @@ afterEach(() => vi.unstubAllGlobals());
 test("a Traveler sees their Shares, what they've repaid, their Balance and Repayment Status", async () => {
   fakeApi(PARTLY_PAID);
   render(<App />);
+  await openTab("Expenses");
 
   // The ticket: what they owe on top, then the stub.
   const summary = await screen.findByRole("list", { name: "Your Balance" });
@@ -86,28 +88,31 @@ test("a Traveler sees their Shares, what they've repaid, their Balance and Repay
   expect(screen.getByText("Partially paid")).toBeInTheDocument();
 });
 
-test("the Balance is on Home, the tab that opens first, under the party cats", async () => {
+test("a Traveler's Home opens first, with the party cats on top; their Balance is on Expenses", async () => {
   fakeApi(PARTLY_PAID);
   render(<App />);
 
-  await screen.findByRole("list", { name: "Your Balance" });
-  const tabs = screen.getByRole("navigation", { name: "Screens" });
-  expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["Home", "Itinerary", "Expenses", "Trip"]);
+  const tabs = await screen.findByRole("navigation", { name: "Screens" });
+  expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["Home", "Itinerary", "Expenses"]);
   expect(within(tabs).getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
-  // Decorative: empty alt text, so screen readers skip it.
-  const region = screen.getByRole("region", { name: "My Balance" });
-  expect(region.querySelector("img")).toHaveAttribute("alt", "");
-
-  fireEvent.click(within(tabs).getByRole("button", { name: "Trip" }));
-
+  // The cats come first on Home, above everything else. Decorative: empty alt text, so screen readers skip it.
+  const home = screen.getByRole("region", { name: "Home" });
+  expect(home.firstElementChild?.tagName).toBe("IMG");
+  expect(home.firstElementChild).toHaveAttribute("alt", "");
   expect(screen.queryByRole("region", { name: "My Balance" })).not.toBeInTheDocument();
-  expect(within(tabs).getByRole("button", { name: "Trip" })).toHaveAttribute("aria-current", "page");
+
+  fireEvent.click(within(tabs).getByRole("button", { name: "Expenses" }));
+
+  await screen.findByRole("list", { name: "Your Balance" });
+  expect(screen.getByText("Every amount is in USD.")).toBeInTheDocument();
+  expect(within(tabs).getByRole("button", { name: "Expenses" })).toHaveAttribute("aria-current", "page");
   expect(within(tabs).getByRole("button", { name: "Home" })).not.toHaveAttribute("aria-current");
 });
 
 test("a Traveler sees their Repayments newest first, and how to pay the Conductor", async () => {
   fakeApi(PARTLY_PAID);
   render(<App />);
+  await openTab("Expenses");
 
   const history = await screen.findByRole("list", { name: "Your Repayments" });
   const rows = within(history).getAllByRole("listitem");
@@ -124,6 +129,7 @@ test("a Traveler sees their Repayments newest first, and how to pay the Conducto
 test("an overpayment shows as a Credit, not a negative amount owed", async () => {
   fakeApi({ ...PARTLY_PAID, totalRepaid: 267_00, balance: -17_00, status: "Credit" });
   render(<App />);
+  await openTab("Expenses");
 
   const summary = await screen.findByRole("list", { name: "Your Balance" });
   expect(within(summary).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
@@ -138,6 +144,7 @@ test("an overpayment shows as a Credit, not a negative amount owed", async () =>
 test("before anything is owed or repaid there is no status, and no empty history", async () => {
   fakeApi({ totalShares: 0, totalRepaid: 0, balance: 0, status: null, howToPay: "", repayments: [] });
   render(<App />);
+  await openTab("Expenses");
 
   await screen.findByRole("list", { name: "Your Balance" });
   expect(screen.getByText("No Repayments yet.")).toBeInTheDocument();

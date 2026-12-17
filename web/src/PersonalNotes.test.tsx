@@ -4,9 +4,9 @@ import { App } from "./App";
 import { openTab } from "./testing";
 
 /*
- * Personal Notes on the Trip tab (ADR 0009): each person writes their own note on the
- * Trip, Private or Shared, and reads the others' Shared ones below it. What anyone may
- * see or do is the API's decision; the screen shows what it's told.
+ * Personal Notes on the Trip, on a Traveler's Home and the Conductor's Trip tab (ADR 0009): each
+ * person writes their own note on the Trip, Private or Shared, and reads the others' Shared ones
+ * below it. What anyone may see or do is the API's decision; the screen shows what it's told.
  */
 
 const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
@@ -95,7 +95,7 @@ afterEach(() => {
 test("a Traveler writes their own note on the Trip, Private unless they share it", async () => {
   const { sent } = fakeApi();
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   fireEvent.click(within(await yourNote()).getByRole("button", { name: "Add a note" }));
   fireEvent.change(within(await yourNote()).getByRole("textbox", { name: "Note" }), { target: { value: "Booking ref ABC123" } });
@@ -111,7 +111,7 @@ test("a Traveler writes their own note on the Trip, Private unless they share it
 test("a Traveler switches their note between Private and Shared at any time", async () => {
   const { sent } = fakeApi({ mine: { text: "Meet at the lobby at 8", shared: false } });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   fireEvent.click(within(await yourNote()).getByRole("button", { name: "Share it" }));
 
@@ -124,7 +124,7 @@ test("a Traveler switches their note between Private and Shared at any time", as
 test("emptying a note and saving it removes it", async () => {
   fakeApi({ mine: { text: "Meet at the lobby at 8", shared: true } });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   fireEvent.click(within(await yourNote()).getByRole("button", { name: "Edit" }));
   fireEvent.change(within(await yourNote()).getByRole("textbox", { name: "Note" }), { target: { value: "  " } });
@@ -143,7 +143,7 @@ function sharedByOthers() {
 test("everyone reads the others' Shared notes, each with its author's name, and can't change them", async () => {
   fakeApi({ shared: [MAXS_NOTE] });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   const list = within(await sharedByOthers()).getByRole("list");
   expect(within(list).getByRole("listitem")).toHaveTextContent("Max");
@@ -168,7 +168,7 @@ test("the Conductor can delete someone else's Shared note, but never edit it", a
 test("with nothing shared by others, there's no list of them", async () => {
   fakeApi();
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
   await yourNote();
 
   expect(screen.queryByRole("region", { name: "Shared by others" })).not.toBeInTheDocument();
@@ -177,7 +177,7 @@ test("with nothing shared by others, there's no list of them", async () => {
 test("in a preview or once deactivated, a note is shown read-only", async () => {
   fakeApi({ canWrite: false, mine: { text: "Meet at the lobby at 8", shared: true } });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   const card = await yourNote();
   expect(await within(card).findByText("Meet at the lobby at 8")).toBeInTheDocument();
@@ -187,7 +187,7 @@ test("in a preview or once deactivated, a note is shown read-only", async () => 
 test("with no note and no way to write one, there's nothing to add", async () => {
   fakeApi({ canWrite: false });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   expect(within(await yourNote()).queryByRole("button")).not.toBeInTheDocument();
 });
@@ -225,7 +225,7 @@ test("while switching a note between Private and Shared, it can't be edited", as
   const saveHeld = new Promise<void>((resolve) => (letGo = resolve));
   fakeApi({ mine: { text: "Meet at the lobby at 8", shared: false }, saveHeld });
   render(<App />);
-  await openTab("Trip");
+  await openTab("Home");
 
   fireEvent.click(within(await yourNote()).getByRole("button", { name: "Share it" }));
 

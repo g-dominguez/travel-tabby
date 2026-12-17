@@ -13,7 +13,8 @@ export async function tryAs(page: Page, role: "Conductor" | "Traveler") {
   // The app opens the newest Trip. A visitor may have made a newer one, so switch back if so.
   await expect(screens(page)).toBeVisible();
   if ((await page.getByRole("heading", { level: 1 }).textContent()) !== TRIP) {
-    await openTab(page, "Trip");
+    // The switcher is on the Conductor's Trip tab, and at the bottom of a Traveler's Home.
+    await openTab(page, role === "Conductor" ? "Trip" : "Home");
     await page.getByRole("combobox", { name: "Trip", exact: true }).selectOption({ label: TRIP });
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(TRIP);
   }

@@ -473,14 +473,15 @@ test("cancelling a delete keeps the Traveler and sends nothing", async () => {
   expect(sent.some((c) => c.method === "DELETE")).toBe(false);
 });
 
-test("a Traveler sees only names, and no way to change the roster", async () => {
+test("a Traveler has no Trip tab, so no roster and no way to change it", async () => {
   fakeApi({ trips: [trip("europe", "Europe 2027", { viewer: { isConductor: false } })], isConductor: false });
   render(<App />);
 
   await tripOpened("Europe 2027");
-  await openTab("Trip");
-  const roster = screen.getByRole("list", { name: "Travelers" });
-  expect(within(roster).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Olivia", "Theo"]);
-  expect(screen.queryByRole("button", { name: "Add Traveler" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /^(Rename|Deactivate)/ })).not.toBeInTheDocument();
+  const tabs = screen.getByRole("navigation", { name: "Screens" });
+  expect(within(tabs).queryByRole("button", { name: "Trip" })).not.toBeInTheDocument();
+  // On any tab, shown or not.
+  expect(screen.queryByRole("list", { name: "Travelers", hidden: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add Traveler", hidden: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^(Rename|Deactivate)/, hidden: true })).not.toBeInTheDocument();
 });

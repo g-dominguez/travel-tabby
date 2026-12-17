@@ -12,6 +12,7 @@ import { Overview } from "./Overview";
 import { Repayments } from "./RepaymentList";
 import { Roster, TravelerRoster } from "./Roster";
 import { Content, Tabs } from "./Shell";
+import { TripNotes } from "./TripNotes";
 import { dateRange, type Trip } from "./trips";
 import { card, fieldLabel, hint, input, label, Loading, Problem, secondaryButton } from "./ui";
 
@@ -132,7 +133,7 @@ function TripContent({
               ),
             },
             { name: "Expenses", content: <MyExpenses auth={auth} trip={trip} onSignedOut={onSignedOut} /> },
-            { name: "Trip", content: <TravelerTrip trip={trip} tripControls={tripControls} /> },
+            { name: "Trip", content: <TravelerTrip auth={auth} trip={trip} onSignedOut={onSignedOut} tripControls={tripControls} /> },
           ]}
         />
       </Content>
@@ -261,6 +262,8 @@ function ConductorTrip({
 
       <HowToPay howToPay={trip.howToPay} />
 
+      <TripNotes auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
+
       <Forwarding auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
 
       <section className={`mt-4 ${card} text-sm`}>
@@ -317,8 +320,18 @@ function HowToPay({ howToPay }: { howToPay: string }) {
   );
 }
 
-/** A Traveler's Trip tab: who's coming, when, and the currency every amount is in. */
-function TravelerTrip({ trip, tripControls }: { trip: Trip; tripControls: ReactNode }) {
+/** A Traveler's Trip tab: who's coming, when, the currency every amount is in, and the Personal Notes on the Trip. */
+function TravelerTrip({
+  auth,
+  trip,
+  onSignedOut,
+  tripControls,
+}: {
+  auth: Auth;
+  trip: Trip;
+  onSignedOut: () => void;
+  tripControls: ReactNode;
+}) {
   return (
     <>
       <section aria-labelledby="travelers" className={card}>
@@ -333,6 +346,7 @@ function TravelerTrip({ trip, tripControls }: { trip: Trip; tripControls: ReactN
         <h2 className={`mt-3 ${label}`}>Currency</h2>
         <p className="mt-1 font-semibold">{trip.currency}</p>
       </section>
+      <TripNotes auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
       {tripControls}
     </>
   );

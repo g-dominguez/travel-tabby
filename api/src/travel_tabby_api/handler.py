@@ -602,6 +602,70 @@ def list_plans(event: Event, viewer: Viewer) -> Response:
     return _json(200, {"plans": [_plan_view(p) | _linked_price(by_plan.get(p.id), viewer) for p in plans]})
 
 
+@on_trip
+def list_trip_notes(event: Event, viewer: Viewer) -> Response:
+    """The viewer's own Personal Note on the Trip, and the others' Shared ones."""
+    notes = store.notes(viewer.trip.id, store.TRIP_NOTES)
+    mine = access.own_note(viewer, notes)
+    names = _names(viewer.trip)
+    shared = sorted(access.others_shared_notes(viewer, notes), key=lambda n: names.get(n.author_id, ""))
+    return _json(
+        200,
+        {
+            "you": {"id": viewer.traveler.id, "canWrite": access.can_write(viewer)},
+            "mine": None if mine is None else _note_view(mine),
+            "shared": [_shared_note_view(n, names) | {"canDelete": access.can_write(viewer) and access.can_delete_note(viewer, n) is True} for n in shared],
+        },
+    )
+
+
+@on_trip
+def save_trip_note(event: Event, viewer: Viewer, author_id: str) -> Response:
+    """A Traveler saves their own Personal Note on the Trip, replacing any they had.
+    Saving an empty note deletes it: an empty note is the same as none."""
+    if not access.can_write_note(viewer, author_id):
+        return NOT_AUTHOR
+    if not viewer.traveler.active:
+        return DEACTIVATED
+    body = _body(event)
+    if not isinstance(body, dict) or not isinstance(body.get("text"), str) or not isinstance(body.get("shared"), bool):
+        raise BadRequest("A Personal Note needs text and shared (true or false)")
+    if len(body["text"]) > NOTE_MAX:
+        raise BadRequest(f"text must be {NOTE_MAX} characters or fewer")
+    if not body["text"].strip():
+        store.delete_note(viewer.trip.id, store.TRIP_NOTES, author_id)
+        return _json(200, None)
+    note = store.PersonalNote(author_id=author_id, text=body["text"], shared=body["shared"])
+    store.put_note(viewer.trip.id, store.TRIP_NOTES, note)
+    return _json(200, _note_view(note))
+
+
+@on_trip
+def delete_trip_note(event: Event, viewer: Viewer, author_id: str) -> Response:
+    """A Traveler deletes their own Personal Note on the Trip, or the Conductor deletes someone else's Shared one."""
+    note = store.get_note(viewer.trip.id, store.TRIP_NOTES, author_id)
+    allowed = None if note is None else access.can_delete_note(viewer, note)
+    if allowed is None:
+        return NOT_FOUND
+    if not allowed:
+        return _json(403, {"error": "only its author or the Conductor can delete a Shared Personal Note"})
+    if not viewer.traveler.active:
+        return DEACTIVATED
+    try:
+        store.delete_note(viewer.trip.id, store.TRIP_NOTES, author_id, only_if_shared=author_id != viewer.traveler.id)
+    except store.NoSuchNote:
+        return NOT_FOUND
+    return _json(200, None)
+
+
+def _note_view(note: store.PersonalNote) -> dict:
+    return {"text": note.text, "shared": note.shared}
+
+
+def _shared_note_view(note: store.PersonalNote, names: dict[str, str]) -> dict:
+    return {"authorId": note.author_id, "authorName": names[note.author_id], "text": note.text}
+
+
 def _plan_view(plan: store.Plan) -> dict:
     """Time, place and note are left out when not filled in, like Group Details."""
     view: dict = {"id": plan.id, "title": plan.title, "date": plan.date}
@@ -924,6 +988,9 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/plans", add_plan),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)", edit_plan),
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/plans/(?P<plan_id>[^/]+)", delete_plan),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/notes", list_trip_notes),
+        ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/notes/(?P<author_id>[^/]+)", save_trip_note),
+        ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/notes/(?P<author_id>[^/]+)", delete_trip_note),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/balance", my_balance),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/dashboard", dashboard),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/drafts", list_drafts),
@@ -970,5 +1037,9 @@ def _json(status: int, body: object) -> Response:
 
 
 NOT_FOUND = _json(404, {"error": "not found"})
+# The most characters a Personal Note holds, like the other free-text notes.
+NOTE_MAX = 2000
+NOT_AUTHOR = _json(403, {"error": "only its author can change a Personal Note"})
+DEACTIVATED = _json(403, {"error": "a deactivated Traveler can't change anything"})
 # Two saves raced and the Stop or Plan changed between checking it and saving: nothing was saved.
 LINK_CHANGED = _json(409, {"error": "That Stop or Plan changed while saving. Reload and try again."})

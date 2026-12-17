@@ -1,0 +1,185 @@
+import { useEffect, useState } from "react";
+import { apiDelete, apiGet, apiSend, Refused, SignedOut } from "./api";
+import type { Auth } from "./auth";
+import { card, fieldLabel, hint, input, label, primaryButton, Problem, secondaryButton, smallButton, textButton } from "./ui";
+
+/** A Personal Note as its author sees it. */
+type Note = { text: string; shared: boolean };
+
+/** The API's answer about the Trip's Personal Notes (see handler.py): what this person may see, and do. */
+type Notes = {
+  you: { id: string; canWrite: boolean };
+  mine: Note | null;
+  shared: { authorId: string; authorName: string; text: string; canDelete: boolean }[];
+};
+
+/**
+ * The Personal Notes on the Trip tab (ADR 0009): your own note on the Trip, Private or Shared,
+ * and below it everyone else's Shared notes, which the Conductor can delete but not edit.
+ * The API decides who may see and do what: a Private note never reaches anyone but its author,
+ * and canWrite is false in a preview and once deactivated.
+ */
+export function TripNotes({ auth, tripId, onSignedOut }: { auth: Auth; tripId: string; onSignedOut: () => void }) {
+  const [notes, setNotes] = useState<Notes | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const path = `/api/trips/${tripId}/notes`;
+
+  useEffect(() => {
+    apiGet<Notes>(auth, path)
+      .then(setNotes)
+      .catch((error) => (error instanceof SignedOut ? onSignedOut() : setProblem("Couldn't load the notes.")));
+  }, [auth, path, onSignedOut]);
+
+  /** Saves your note (an empty one deletes it), and shows it as the API now has it. */
+  async function save(note: Note): Promise<boolean> {
+    setProblem(null);
+    try {
+      const mine = await apiSend<Note | null>(auth, "PUT", `${path}/${notes!.you.id}`, note);
+      setNotes((current) => current && { ...current, mine });
+      return true;
+    } catch (error) {
+      if (error instanceof SignedOut) onSignedOut();
+      else setProblem(error instanceof Refused ? error.message : "That didn't save. Try again.");
+      return false;
+    }
+  }
+
+  /** The Conductor deletes someone else's Shared note. */
+  async function remove(authorId: string) {
+    setProblem(null);
+    try {
+      await apiDelete(auth, `${path}/${authorId}`);
+      setNotes((current) => current && { ...current, shared: current.shared.filter((n) => n.authorId !== authorId) });
+    } catch (error) {
+      if (error instanceof SignedOut) onSignedOut();
+      else setProblem(error instanceof Refused ? error.message : "That didn't delete. Try again.");
+    }
+  }
+
+  if (!notes) return problem ? <Problem>{problem}</Problem> : null;
+
+  return (
+    <>
+      <YourNote note={notes.mine} canWrite={notes.you.canWrite} onSave={save} problem={problem} />
+      {notes.shared.length > 0 && (
+        <section aria-labelledby="shared-notes" className={`mt-4 ${card} text-sm`}>
+          <h2 id="shared-notes" className={label}>
+            Shared by others
+          </h2>
+          <ul className="mt-2 divide-y divide-line">
+            {notes.shared.map((note) => (
+              <li key={note.authorId} className="py-3">
+                <div className="flex items-start gap-2">
+                  <div className="flex-1">
+                    <p className="font-semibold">{note.authorName}</p>
+                    <p className="mt-1 whitespace-pre-wrap">{note.text}</p>
+                  </div>
+                  {note.canDelete && (
+                    <button
+                      type="button"
+                      aria-label={`Delete ${note.authorName}'s note`}
+                      onClick={() => {
+                        if (window.confirm(`Delete ${note.authorName}'s note? It'll be gone for everyone, ${note.authorName} included.`)) remove(note.authorId);
+                      }}
+                      className={`shrink-0 ${smallButton}`}
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
+function YourNote({
+  note,
+  canWrite,
+  onSave,
+  problem,
+}: {
+  note: Note | null;
+  canWrite: boolean;
+  onSave: (note: Note) => Promise<boolean>;
+  problem: string | null;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    const saved = await onSave({ text: String(form.get("text")), shared: form.get("shared") === "on" });
+    setBusy(false);
+    if (saved) setEditing(false);
+  }
+
+  return (
+    <section aria-labelledby="your-note" className={`mt-4 ${card} text-sm`}>
+      <h2 id="your-note" className={label}>
+        Your note
+      </h2>
+      {editing ? (
+        <form onSubmit={submit} className="mt-2">
+          <label className={fieldLabel}>
+            Note
+            <textarea name="text" defaultValue={note?.text} maxLength={2000} rows={4} className={input} />
+          </label>
+          <label className="mt-3 flex items-center gap-2 font-semibold">
+            <input name="shared" type="checkbox" defaultChecked={note?.shared ?? false} />
+            Share with everyone on the Trip
+          </label>
+          <div className="mt-4 flex items-center gap-2">
+            <button type="submit" disabled={busy} className={`flex-1 ${primaryButton}`}>
+              Save
+            </button>
+            <button type="button" onClick={() => setEditing(false)} className={textButton}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : note ? (
+        <>
+          <p className="mt-2 whitespace-pre-wrap">{note.text}</p>
+          <p className={hint}>{note.shared ? "Shared with everyone on the Trip." : "Private: only you can see this."}</p>
+          {canWrite && (
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={() => setEditing(true)} className={smallButton}>
+                Edit
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  await onSave({ ...note, shared: !note.shared });
+                  setBusy(false);
+                }}
+                className={smallButton}
+              >
+                {note.shared ? "Make it private" : "Share it"}
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <p className={hint}>
+            {canWrite ? "Something just for you, like a booking reference, or share it with everyone on the Trip." : "No note on the Trip."}
+          </p>
+          {canWrite && (
+            <button type="button" onClick={() => setEditing(true)} className={`mt-3 w-full ${secondaryButton}`}>
+              Add a note
+            </button>
+          )}
+        </>
+      )}
+      {problem && <Problem>{problem}</Problem>}
+    </section>
+  );
+}

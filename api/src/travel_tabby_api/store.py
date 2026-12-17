@@ -14,6 +14,7 @@ with everything in it:
     TRIP#<trip id>   EXTRACTIONS#<day>   how many Booking Confirmations the Trip has had read that day (UTC)
     TRIP#<trip id>   FORWARDING          the Trip's current Forwarding Address, if forwarding is on
     TRIP#<trip id>   DRAFT#<message id>  an Expense Draft from a forwarded email: extracted fields, subject, when it arrived
+    TRIP#<trip id>   NOTE#<on>#<author>  a Traveler's Personal Note on the Trip (<on> is TRIP): text, Shared or Private
     ADDRESS#<addr>   ADDRESS             which Trip a current Forwarding Address belongs to: one read from address to Trip
     DEMO             EXTRACTIONS#<day>   on the demo stage only: how many it has had read that day, across every Trip
 
@@ -59,6 +60,10 @@ class NoSuchStop(Exception):
 
 class NoSuchPlan(Exception):
     """The Plan isn't there (any more)."""
+
+
+class NoSuchNote(Exception):
+    """The Personal Note isn't there (any more), or is no longer Shared."""
 
 
 class LinkChanged(Exception):
@@ -225,7 +230,20 @@ def record_first_seen(trip_id: str, traveler_id: str, at: str) -> None:
 
 def delete_traveler(trip_id: str, traveler: Traveler) -> None:
     """Delete a Traveler from a Trip, and with them the guard on their email (if
-    they have one), in one transaction, so the email is free for someone else."""
+    they have one), in one transaction, so the email is free for someone else.
+
+    Their Personal Notes go first, in batches: a Traveler can have one on every Stop and
+    Plan, more than a transaction holds. If this stops partway, the Traveler is still
+    there, and deleting them again finishes it."""
+    notes = _query_all(
+        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with("NOTE#"),
+        ConsistentRead=True,
+        ProjectionExpression="pk, sk",
+    )
+    with _table().batch_writer() as batch:
+        for note in notes:
+            if note["sk"].endswith(f"#{traveler.id}"):
+                batch.delete_item(Key={"pk": note["pk"], "sk": note["sk"]})
     keys = [{"pk": _trip_pk(trip_id), "sk": f"TRAVELER#{traveler.id}"}, *_email_guards(trip_id, traveler.email)]
     # No condition on the guard: Trips from before guards existed may not have one.
     _client().transact_write_items(TransactItems=[{"Delete": {"TableName": _table().name, "Key": key}} for key in keys])
@@ -999,6 +1017,64 @@ def _plan_from(item: dict) -> Plan:
         note=item["note"],
         travel=item["travel"],
     )
+
+
+@dataclass(frozen=True)
+class PersonalNote:
+    author_id: str
+    text: str
+    shared: bool
+
+
+TRIP_NOTES = "TRIP"
+"""What a note is on, for notes on the Trip itself. Keyed by what it's on and its author,
+so each Traveler has at most one per target and saving again replaces it (ADR 0009)."""
+
+
+def put_note(trip_id: str, on: str, note: PersonalNote) -> None:
+    """Save a Traveler's Personal Note, replacing any they had on the same target."""
+    _table().put_item(
+        Item={"pk": _trip_pk(trip_id), "sk": _note_sk(on, note.author_id), "text": note.text, "shared": note.shared}
+    )
+
+
+def delete_note(trip_id: str, on: str, author_id: str, *, only_if_shared: bool = False) -> None:
+    """Delete a Traveler's Personal Note on one target, if they have one. With only_if_shared,
+    raises NoSuchNote unless it's there and still Shared, checked in the same write, so a note
+    its author has just made Private is never deleted by someone else."""
+    try:
+        _table().delete_item(
+            Key={"pk": _trip_pk(trip_id), "sk": _note_sk(on, author_id)},
+            **({"ConditionExpression": "#shared = :true", "ExpressionAttributeNames": {"#shared": "shared"}, "ExpressionAttributeValues": {":true": True}} if only_if_shared else {}),
+        )
+    except ClientError as error:
+        if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise NoSuchNote from None
+        raise
+
+
+def get_note(trip_id: str, on: str, author_id: str) -> PersonalNote | None:
+    """One Traveler's Personal Note on one target, or None."""
+    item = _table().get_item(Key={"pk": _trip_pk(trip_id), "sk": _note_sk(on, author_id)}, ConsistentRead=True)
+    if "Item" not in item:
+        return None
+    return PersonalNote(author_id=author_id, text=item["Item"]["text"], shared=item["Item"]["shared"])
+
+
+def notes(trip_id: str, on: str) -> list[PersonalNote]:
+    """Every Personal Note on one target, Private ones included: access.py decides who sees which."""
+    items = _query_all(
+        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with(f"NOTE#{on}#"),
+        ConsistentRead=True,
+    )
+    return [
+        PersonalNote(author_id=item["sk"].removeprefix(f"NOTE#{on}#"), text=item["text"], shared=item["shared"])
+        for item in items
+    ]
+
+
+def _note_sk(on: str, author_id: str) -> str:
+    return f"NOTE#{on}#{author_id}"
 
 
 def _trip_pk(trip_id: str) -> str:

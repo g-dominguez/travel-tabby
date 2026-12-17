@@ -41,7 +41,12 @@ await shoot(conductor, "conductor-expenses", conductor.getByText(/^\d+ Expenses$
 await context.clearCookies();
 await conductor.evaluate(() => localStorage.clear());
 const traveler = await tryAs("Traveler");
-await shoot(traveler, "traveler-balance", traveler.getByText("You owe", { exact: true }));
+await shoot(traveler, "traveler-home", traveler.getByText("You owe", { exact: true }));
+await openTab(traveler, "Itinerary");
+const lisbon = traveler.getByRole("article", { name: "Lisbon" }); // the seed's first Stop
+await shoot(traveler, "traveler-itinerary", lisbon);
+await lisbon.getByRole("button", { name: /^Lisbon/ }).click();
+await shoot(traveler, "traveler-stop", traveler.getByRole("term").filter({ hasText: "Wi-Fi password" }));
 await openTab(traveler, "Expenses");
 await shoot(traveler, "traveler-expenses", traveler.getByText(/^\d+ Expenses$/));
 

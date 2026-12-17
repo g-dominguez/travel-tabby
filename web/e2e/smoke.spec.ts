@@ -1,4 +1,5 @@
-import { type Browser, expect, type Locator, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
+import { openTab, TRAVELER, tryAs } from "./demo";
 
 /**
  * Smoke tests for the deployed demo: the Conductor adds Expenses and records a Repayment, then the
@@ -10,8 +11,6 @@ import { type Browser, expect, type Locator, type Page, test } from "@playwright
  * earlier crashed run's included.
  */
 
-const TRIP = "Lisbon & Porto"; // the seed's Trip (api/.../demo_seed.py)
-const TRAVELER = "Jamie"; // the demo Traveler's name in it
 const SMOKE = "Smoke test";
 const run = `${SMOKE} ${Date.now().toString(36)}`;
 const forJamie = `${run}: with ${TRAVELER}`;
@@ -38,7 +37,10 @@ test.afterAll(async ({ browser }) => {
     page.on("dialog", (dialog) => dialog.accept()); // the "Delete …?" confirmations
     await tryAs(page, "Conductor");
 
+    // Wait for each list to load before counting: count() doesn't wait, so counting while the
+    // list still says "Loading…" finds none and the cleanup quietly deletes nothing.
     await openTab(page, "Expenses");
+    await expect(page.getByRole("button", { name: "Add an Expense" })).toBeVisible();
     const expenses = page.getByRole("listitem", { name: new RegExp(`^${SMOKE}`) });
     while ((await expenses.count()) > 0) {
       const name = await expenses.first().getAttribute("aria-label");
@@ -47,6 +49,7 @@ test.afterAll(async ({ browser }) => {
     }
 
     await openTab(page, "Repayments");
+    await expect(page.getByRole("button", { name: "Record a Repayment" })).toBeVisible();
     const repayments = page.getByRole("region", { name: "Repayments" }).getByRole("listitem").filter({ hasText: SMOKE });
     while ((await repayments.count()) > 0) {
       const left = await repayments.count();
@@ -92,28 +95,6 @@ test("the Traveler sees their updated Balance and only the Expenses they have a 
   await expect(mine).toContainText("Your Share 12.34");
   await expect(page.getByRole("listitem", { name: notForJamie })).toHaveCount(0);
 });
-
-/** Signs in with a "Try as" button and opens the seed Trip. */
-async function tryAs(page: Page, role: "Conductor" | "Traveler") {
-  await page.goto("/");
-  await page.getByRole("button", { name: `Try as ${role}` }).click();
-  await expect(page.getByText(/^Signed in as /)).toBeVisible();
-  // The app opens the newest Trip. A visitor may have made a newer one, so switch back if so.
-  await expect(screens(page)).toBeVisible();
-  if ((await page.getByRole("heading", { level: 1 }).textContent()) !== TRIP) {
-    await openTab(page, "Trip");
-    await page.getByRole("combobox", { name: "Trip", exact: true }).selectOption({ label: TRIP });
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(TRIP);
-  }
-}
-
-function screens(page: Page): Locator {
-  return page.getByRole("navigation", { name: "Screens" });
-}
-
-async function openTab(page: Page, name: string) {
-  await screens(page).getByRole("button", { name, exact: true }).click();
-}
 
 /** Adds an Expense, split evenly among the Travelers `sharers` picks by name. */
 async function addExpense(

@@ -102,7 +102,7 @@ Deactivated Travelers can still sign in to see their own Balance and Repayments.
 - **Expense**: belongs to a Trip; description, date charged, total, Category, booking reference, private note, last updated, optional link to one Stop or one Plan
 - **Share**: what one Traveler owes for one Expense
 - **Repayment**: money one Traveler sent the Conductor on a Trip; amount, date, method, note, last updated
-- **Personal Note**: one Traveler's note on the Trip, a Stop or a Plan; text, Private or Shared
+- **Personal Note**: one of a Traveler's notes on the Trip, a Stop or a Plan (any number, shown as a Notes timeline, ADR 0010); text, Private or Shared, when it was written
 - **Checklist item**: one of a Traveler's own to-dos on a Trip; text, Private or Shared, ticked or not
 - **Group Item**: an item the Conductor puts on everyone's Checklist; text, and which Travelers have ticked it
 

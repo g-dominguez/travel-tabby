@@ -44,8 +44,12 @@ _Avoid_: Journey, transfer, leg
 ### Notes and Checklists
 
 **Personal Note**:
-One Traveler's own free-text note on a Stop, a Plan or the Trip, such as their own booking reference. Each Traveler has at most one on each. It is Private or Shared.
+One Traveler's own free-text note on a Stop, a Plan or the Trip, such as their own booking reference. A Traveler can write any number on each. Its first line is its title. Each one is Private or Shared.
 _Avoid_: Comment, memo, note (alone, it's ambiguous with a Stop's Group notes and a Plan's note for the group)
+
+**Notes timeline**:
+The Personal Notes on one Stop, Plan or the Trip that you can see (everyone's Shared ones and your own Private ones), in the order they were written.
+_Avoid_: Chat, thread, feed (there are no replies or notifications)
 
 **Checklist**:
 One Traveler's own to-do list for a Trip: their own items plus the Group Items. Each person ticks off their own.

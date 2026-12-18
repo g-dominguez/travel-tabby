@@ -44,10 +44,9 @@ const TRAIN: Plan = { id: "train", title: "Train to Sintra", date: "2027-06-05",
 
 type Sent = { method: string; url: string; body: any };
 
-type Note = { text: string; shared: boolean };
-type SharedNote = { authorId: string; authorName: string; text: string; canDelete: boolean };
 /** The Personal Notes on one Stop or Plan as the API answers them (ADR 0009). */
-type TargetNotes = { mine: Note | null; shared: SharedNote[] };
+/** A Personal Note on a Stop's or Plan's Notes timeline, as the API sends it. */
+type Note = { id: string; authorId: string; authorName: string; text: string; shared: boolean; writtenAt: string | null; canEdit: boolean; canDelete: boolean };
 
 /**
  * Signed in as Olivia, the Conductor (or as Theo). Stands in for our API, Stops and Plans included:
@@ -61,7 +60,7 @@ function fakeApi({
   isConductor = true,
   stops = [LISBON, PORTO] as Stop[],
   plans = [] as Plan[],
-  notes = {} as Record<string, TargetNotes>,
+  notes = {} as Record<string, Note[]>,
   notesOnDelete = {} as Record<string, number>,
 } = {}) {
   const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
@@ -117,13 +116,13 @@ function fakeApi({
       }
       const stopNotes = url.match(/^\/api\/trips\/europe\/(?:stops|plans)\/([^/]+)\/notes(?:\/([^/]+))?$/);
       if (stopNotes && method === "GET") {
-        const { mine, shared } = notes[stopNotes[1]] ?? { mine: null, shared: [] };
-        return Response.json({ you: { id: isConductor ? "olivia" : "theo", canWrite: asConductor || !isConductor }, mine, shared });
+        return Response.json({ you: { id: isConductor ? "olivia" : "theo", canWrite: asConductor || !isConductor }, notes: notes[stopNotes[1]] ?? [] });
       }
-      if (stopNotes?.[2] && method === "PUT") {
-        const note = body as Note;
-        notes[stopNotes[1]] = { shared: notes[stopNotes[1]]?.shared ?? [], mine: note.text.trim() ? note : null };
-        return Response.json(notes[stopNotes[1]].mine);
+      if (stopNotes && !stopNotes[2] && method === "POST") {
+        const { text, shared } = body as { text: string; shared: boolean };
+        const note: Note = { id: "new", authorId: "theo", authorName: "Theo", text, shared, writtenAt: "2027-06-02T09:00:00Z", canEdit: true, canDelete: true };
+        notes[stopNotes[1]] = [...(notes[stopNotes[1]] ?? []), note];
+        return Response.json(note, { status: 201 });
       }
       const deleting = url.match(/^\/api\/trips\/europe\/(?:stops|plans)\/([^/]+)\/deleting$/);
       if (deleting) {
@@ -304,43 +303,38 @@ test("a Traveler taps a Stop and sees only the Group Details that are filled in"
   expect(within(page).queryByRole("button", { name: "Edit Group Details" })).not.toBeInTheDocument();
 });
 
-test("below its Group Details, a Stop page shows your own Personal Note on it and the others' Shared ones", async () => {
-  fakeApi({
-    isConductor: false,
-    notes: {
-      lisbon: {
-        mine: { text: "My room is 4B", shared: false },
-        shared: [{ authorId: "max", authorName: "Max", text: "Meet in the lobby at 8", canDelete: false }],
-      },
-    },
-  });
+const THEOS_ROOM: Note = { id: "a", authorId: "theo", authorName: "Theo", text: "My room is 4B", shared: false, writtenAt: "2027-06-01T09:00:00Z", canEdit: true, canDelete: true };
+const MAXS_MEETING: Note = { id: "b", authorId: "max", authorName: "Max", text: "Meet in the lobby at 8", shared: true, writtenAt: "2027-06-01T10:00:00Z", canEdit: false, canDelete: false };
+
+test("below its Group Details, a Stop page shows the Notes timeline on it", async () => {
+  fakeApi({ isConductor: false, notes: { lisbon: [THEOS_ROOM, MAXS_MEETING] } });
   render(<App />);
   await openTab("Itinerary");
 
   const page = await openStop("Lisbon");
 
-  const yours = await within(page).findByRole("region", { name: "Your note" });
-  expect(yours).toHaveTextContent("My room is 4B");
-  expect(yours).toHaveTextContent("Private: only you can see this.");
-  const others = within(page).getByRole("region", { name: "Shared by others" });
-  expect(others).toHaveTextContent("Max");
-  expect(others).toHaveTextContent("Meet in the lobby at 8");
+  const timeline = await within(page).findByRole("region", { name: "Notes" });
+  expect(within(timeline).getAllByRole("article").map((n) => n.textContent)).toEqual([
+    expect.stringContaining("My room is 4B"),
+    expect.stringContaining("Meet in the lobby at 8"),
+  ]);
+  expect(within(timeline).getAllByRole("article")[0]).toHaveTextContent("Private, only you");
+  expect(within(timeline).getAllByRole("article")[1]).toHaveTextContent("Max");
   const groupDetails = within(page).getByText("Casa Azul");
-  expect(groupDetails.compareDocumentPosition(yours) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(groupDetails.compareDocumentPosition(timeline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
-test("a Traveler writes their own Personal Note on a Stop, and it's saved on that Stop", async () => {
+test("a Traveler adds a Personal Note on a Stop, and it's saved on that Stop", async () => {
   const sent = fakeApi({ isConductor: false });
   render(<App />);
   await openTab("Itinerary");
   const page = await openStop("Lisbon");
 
-  fireEvent.click(await within(page).findByRole("button", { name: "Add a note" }));
-  fireEvent.change(within(page).getByRole("textbox", { name: "Note" }), { target: { value: "Room 4B" } });
-  fireEvent.click(within(page).getByRole("button", { name: "Save" }));
+  fireEvent.change(await within(page).findByRole("textbox", { name: "Add a note" }), { target: { value: "Room 4B" } });
+  fireEvent.click(within(page).getByRole("button", { name: "Add" }));
 
   expect(await within(page).findByText("Room 4B")).toBeInTheDocument();
-  expect(sent).toContainEqual({ method: "PUT", url: "/api/trips/europe/stops/lisbon/notes/theo", body: { text: "Room 4B", shared: false } });
+  expect(sent).toContainEqual({ method: "POST", url: "/api/trips/europe/stops/lisbon/notes", body: { text: "Room 4B", shared: false } });
 });
 
 test("a Stop with no Group Details shows a short empty state with the greyed-out cat", async () => {
@@ -517,39 +511,34 @@ test("the Conductor deletes a Plan, once confirmed", async () => {
   expect(sent).toContainEqual({ method: "DELETE", url: "/api/trips/europe/plans/boat", body: undefined });
 });
 
-test("tapping a Plan opens it in place with your own Personal Note and the others' Shared ones, and tapping again closes it", async () => {
+test("tapping a Plan opens it in place with its Notes timeline, and tapping again closes it", async () => {
   fakeApi({
     isConductor: false,
     plans: [BOAT_TOUR],
-    notes: {
-      boat: {
-        mine: { text: "Booking ref ABC123", shared: false },
-        shared: [{ authorId: "max", authorName: "Max", text: "Seats 4A and 4B", canDelete: false }],
-      },
-    },
+    notes: { boat: [{ ...THEOS_ROOM, text: "Booking ref ABC123" }, { ...MAXS_MEETING, text: "Seats 4A and 4B" }] },
   });
   render(<App />);
   await openTab("Itinerary");
   const lisbon = await stopCard("Lisbon");
   const row = within(lisbon).getByRole("button", { name: "10:30 AM Boat tour" });
   expect(row).toHaveAttribute("aria-expanded", "false");
-  expect(within(lisbon).queryByRole("region", { name: "Your note" })).not.toBeInTheDocument();
+  expect(within(lisbon).queryByRole("region", { name: "Notes" })).not.toBeInTheDocument();
 
   fireEvent.click(row);
 
   expect(row).toHaveAttribute("aria-expanded", "true");
-  const yours = await within(lisbon).findByRole("region", { name: "Your note" });
-  expect(yours).toHaveTextContent("Booking ref ABC123");
-  expect(yours).toHaveTextContent("Private: only you can see this.");
-  const others = within(lisbon).getByRole("region", { name: "Shared by others" });
-  expect(others).toHaveTextContent("Max");
-  expect(others).toHaveTextContent("Seats 4A and 4B");
+  const timeline = await within(lisbon).findByRole("region", { name: "Notes" });
+  const [mine, maxs] = within(timeline).getAllByRole("article");
+  expect(mine).toHaveTextContent("Booking ref ABC123");
+  expect(mine).toHaveTextContent("Private, only you");
+  expect(maxs).toHaveTextContent("Max");
+  expect(maxs).toHaveTextContent("Seats 4A and 4B");
   expect(lisbon).toHaveTextContent("Bring a jacket");
 
   fireEvent.click(row);
 
   expect(row).toHaveAttribute("aria-expanded", "false");
-  expect(within(lisbon).queryByRole("region", { name: "Your note" })).not.toBeInTheDocument();
+  expect(within(lisbon).queryByRole("region", { name: "Notes" })).not.toBeInTheDocument();
 });
 
 test.each([
@@ -601,7 +590,7 @@ test("a linked Expense's total and the viewer's own Share show on its Stop page 
   expect(within(page).getByRole("region", { name: "Plans" })).toHaveTextContent("Total 120.00 · Your Share 60.00");
 });
 
-test("a Stop page goes Lodging, then Cost, then Plans, with your note at the bottom", async () => {
+test("a Stop page goes Lodging, then Cost, then Plans, with the notes at the bottom", async () => {
   const lisbon = { ...LISBON, expense: { id: "apartment", description: "Lisbon apartment", total: 900_00, myShare: 300_00 } };
   fakeApi({ isConductor: false, stops: [lisbon, PORTO] });
   render(<App />);
@@ -612,7 +601,7 @@ test("a Stop page goes Lodging, then Cost, then Plans, with your note at the bot
     within(page).getByText("Casa Azul"),
     within(page).getByRole("region", { name: "Cost" }),
     within(page).getByRole("region", { name: "Plans" }),
-    await within(page).findByRole("region", { name: "Your note" }),
+    await within(page).findByRole("region", { name: "Notes" }),
   ];
   for (let i = 1; i < order.length; i++) {
     expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

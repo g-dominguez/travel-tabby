@@ -1,4 +1,4 @@
-"""What a Traveler sends to save a Personal Note (ADR 0009): its text, and whether it's Shared."""
+"""What a Traveler sends to add or edit a Personal Note (ADR 0009, ADR 0010): its text, and whether it's Shared."""
 
 from dataclasses import dataclass
 from typing import Any
@@ -12,7 +12,7 @@ TEXT_LIMIT = 2000
 @dataclass(frozen=True)
 class Details:
     text: str
-    """Without spaces or blank lines around it. Empty means no note."""
+    """Without spaces or blank lines around it, and never empty."""
     shared: bool
 
 
@@ -22,6 +22,8 @@ def note(body: Any) -> Details:
     if not isinstance(text, str):
         raise BadRequest("text must be text")
     text = text.strip()
+    if not text:
+        raise BadRequest("text can't be empty")
     if len(text) > TEXT_LIMIT:
         raise BadRequest(f"text must be {TEXT_LIMIT} characters or fewer")
     shared = required(body, "shared")

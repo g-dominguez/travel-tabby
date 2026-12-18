@@ -49,12 +49,12 @@ def london(api: Api, trip_id: str) -> str:
     return api("POST", f"/api/trips/{trip_id}/stops", claims=OWNER, body=body).body["id"]
 
 
-def save(api: Api, trip_id: str, stop_id: str, author_id: str, claims: dict, text: str, *, shared: bool):
-    return api("PUT", f"/api/trips/{trip_id}/stops/{stop_id}/notes/{author_id}", claims=claims, body={"text": text, "shared": shared})
+def add(api: Api, trip_id: str, stop_id: str, claims: dict, text: str, *, shared: bool):
+    return api("POST", f"/api/trips/{trip_id}/stops/{stop_id}/notes", claims=claims, body={"text": text, "shared": shared})
 
 
 def test_a_note_on_a_stop_that_isnt_there_is_not_found(api: Api, trip_id: str, who):
-    refused = save(api, trip_id, "no-such-stop", who["Theo"], THEO, "Room 4B", shared=False)
+    refused = add(api, trip_id, "no-such-stop", THEO, "Room 4B", shared=False)
     read = api("GET", f"/api/trips/{trip_id}/stops/no-such-stop/notes", claims=THEO)
 
     assert (refused.status, refused.body) == (404, {"error": "not found"})
@@ -62,9 +62,9 @@ def test_a_note_on_a_stop_that_isnt_there_is_not_found(api: Api, trip_id: str, w
 
 
 def test_before_deleting_a_stop_the_conductor_learns_how_many_notes_go_with_it_private_ones_included(api: Api, trip_id: str, who, london: str):
-    save(api, trip_id, london, who["Theo"], THEO, "My passport number", shared=False)
-    save(api, trip_id, london, who["Max"], MAX, "Meet at the lobby at 8", shared=True)
-    save(api, trip_id, london, who["Olivia"], OWNER, "Room 4B", shared=False)
+    add(api, trip_id, london, THEO, "My passport number", shared=False)
+    add(api, trip_id, london, MAX, "Meet at the lobby at 8", shared=True)
+    add(api, trip_id, london, OWNER, "Room 4B", shared=False)
 
     deleting = api("GET", f"/api/trips/{trip_id}/stops/{london}/deleting", claims=OWNER)
 
@@ -74,7 +74,7 @@ def test_before_deleting_a_stop_the_conductor_learns_how_many_notes_go_with_it_p
 
 @pytest.mark.parametrize("reader, preview", [(THEO, None), (OWNER, "Theo")], ids=["a traveler", "a preview"])
 def test_only_the_conductor_learns_how_many_notes_a_stop_has(api: Api, trip_id: str, who, london: str, reader, preview):
-    save(api, trip_id, london, who["Theo"], THEO, "My passport number", shared=False)
+    add(api, trip_id, london, THEO, "My passport number", shared=False)
     headers = {"X-Preview-As": who[preview]} if preview else None
 
     refused = api("GET", f"/api/trips/{trip_id}/stops/{london}/deleting", claims=reader, headers=headers)
@@ -92,9 +92,9 @@ def test_deleting_a_stop_deletes_its_notes_and_its_expense_keeps_everything_but_
     everyone = [who["Olivia"], who["Theo"], who["Max"]]
     hotel = {"description": "London hotel", "dateCharged": "2027-01-10", "total": 900_00, "category": "Lodging", "privateNote": "Card", "evenAmong": everyone, "stopId": london}
     expense = api("POST", f"/api/trips/{trip_id}/expenses", claims=OWNER, body=hotel).body
-    save(api, trip_id, london, who["Theo"], THEO, "My passport number", shared=False)
-    save(api, trip_id, london, who["Max"], MAX, "Meet at the lobby at 8", shared=True)
-    api("PUT", f"/api/trips/{trip_id}/notes/{who['Theo']}", claims=THEO, body={"text": "On the Trip, not the Stop", "shared": True})
+    add(api, trip_id, london, THEO, "My passport number", shared=False)
+    add(api, trip_id, london, MAX, "Meet at the lobby at 8", shared=True)
+    api("POST", f"/api/trips/{trip_id}/notes", claims=THEO, body={"text": "On the Trip, not the Stop", "shared": True})
 
     assert api("DELETE", f"/api/trips/{trip_id}/stops/{london}", claims=OWNER).status == 200
 
@@ -104,3 +104,30 @@ def test_deleting_a_stop_deletes_its_notes_and_its_expense_keeps_everything_but_
     [kept] = api("GET", f"/api/trips/{trip_id}/expenses", claims=OWNER).body["expenses"]
     assert {k: v for k, v in kept.items() if k != "stopId"} == {k: v for k, v in expense.items() if k != "stopId"}
     assert "stopId" not in kept
+
+
+def test_a_note_cant_be_added_to_a_stop_that_was_just_deleted(api: Api, trip_id: str, who, london: str):
+    from travel_tabby_api import store
+
+    assert api("DELETE", f"/api/trips/{trip_id}/stops/{london}", claims=OWNER).status == 200
+
+    refused = add(api, trip_id, london, THEO, "Room 4B", shared=False)
+
+    assert (refused.status, refused.body) == (404, {"error": "not found"})
+    # No route reads a deleted Stop's notes, so ask the store: nothing was left behind.
+    assert store.notes(trip_id, store.stop_notes(london)) == []
+
+
+def test_deleting_a_stop_deletes_all_its_notes_even_more_than_a_transaction_holds(api: Api, trip_id: str, who, london: str):
+    from travel_tabby_api import store
+
+    for i in range(60):
+        add(api, trip_id, london, THEO, f"Theo's note {i}", shared=i % 2 == 0)
+        add(api, trip_id, london, MAX, f"Max's note {i}", shared=False)
+    assert api("GET", f"/api/trips/{trip_id}/stops/{london}/deleting", claims=OWNER).body == {"personalNotes": 120}
+
+    deleted = api("DELETE", f"/api/trips/{trip_id}/stops/{london}", claims=OWNER)
+
+    assert deleted.status == 200, deleted.body
+    assert store.notes(trip_id, store.stop_notes(london)) == []
+    assert api("GET", f"/api/trips/{trip_id}/stops/{london}/notes", claims=THEO).status == 404

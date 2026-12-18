@@ -51,12 +51,12 @@ def flight(api: Api, trip_id: str) -> str:
     return api("POST", f"/api/trips/{trip_id}/plans", claims=OWNER, body=FLIGHT).body["id"]
 
 
-def save(api: Api, trip_id: str, plan_id: str, author_id: str, claims: dict, text: str, *, shared: bool):
-    return api("PUT", f"/api/trips/{trip_id}/plans/{plan_id}/notes/{author_id}", claims=claims, body={"text": text, "shared": shared})
+def add(api: Api, trip_id: str, plan_id: str, claims: dict, text: str, *, shared: bool):
+    return api("POST", f"/api/trips/{trip_id}/plans/{plan_id}/notes", claims=claims, body={"text": text, "shared": shared})
 
 
 def test_a_note_on_a_plan_that_isnt_there_is_not_found(api: Api, trip_id: str, who):
-    refused = save(api, trip_id, "no-such-plan", who["Theo"], THEO, "Booking ref ABC123", shared=False)
+    refused = add(api, trip_id, "no-such-plan", THEO, "Booking ref ABC123", shared=False)
     read = api("GET", f"/api/trips/{trip_id}/plans/no-such-plan/notes", claims=THEO)
 
     assert (refused.status, refused.body) == (404, {"error": "not found"})
@@ -64,8 +64,8 @@ def test_a_note_on_a_plan_that_isnt_there_is_not_found(api: Api, trip_id: str, w
 
 
 def test_before_deleting_a_plan_the_conductor_learns_how_many_notes_go_with_it_private_ones_included(api: Api, trip_id: str, who, flight: str):
-    save(api, trip_id, flight, who["Theo"], THEO, "Booking ref ABC123", shared=False)
-    save(api, trip_id, flight, who["Max"], MAX, "Window seat swap?", shared=True)
+    add(api, trip_id, flight, THEO, "Booking ref ABC123", shared=False)
+    add(api, trip_id, flight, MAX, "Window seat swap?", shared=True)
 
     deleting = api("GET", f"/api/trips/{trip_id}/plans/{flight}/deleting", claims=OWNER)
 
@@ -75,7 +75,7 @@ def test_before_deleting_a_plan_the_conductor_learns_how_many_notes_go_with_it_p
 
 @pytest.mark.parametrize("reader, preview", [(THEO, None), (OWNER, "Theo")], ids=["a traveler", "a preview"])
 def test_only_the_conductor_learns_how_many_notes_a_plan_has(api: Api, trip_id: str, who, flight: str, reader, preview):
-    save(api, trip_id, flight, who["Theo"], THEO, "Booking ref ABC123", shared=False)
+    add(api, trip_id, flight, THEO, "Booking ref ABC123", shared=False)
     headers = {"X-Preview-As": who[preview]} if preview else None
 
     refused = api("GET", f"/api/trips/{trip_id}/plans/{flight}/deleting", claims=reader, headers=headers)
@@ -93,9 +93,9 @@ def test_deleting_a_plan_deletes_its_notes_and_its_expense_keeps_everything_but_
     everyone = [who["Olivia"], who["Theo"], who["Max"]]
     fare = {"description": "Flights", "dateCharged": "2027-01-10", "total": 600_00, "category": "Flights", "privateNote": "Card", "evenAmong": everyone, "planId": flight}
     expense = api("POST", f"/api/trips/{trip_id}/expenses", claims=OWNER, body=fare).body
-    save(api, trip_id, flight, who["Theo"], THEO, "Booking ref ABC123", shared=False)
-    save(api, trip_id, flight, who["Max"], MAX, "Window seat swap?", shared=True)
-    api("PUT", f"/api/trips/{trip_id}/notes/{who['Theo']}", claims=THEO, body={"text": "On the Trip, not the Plan", "shared": True})
+    add(api, trip_id, flight, THEO, "Booking ref ABC123", shared=False)
+    add(api, trip_id, flight, MAX, "Window seat swap?", shared=True)
+    api("POST", f"/api/trips/{trip_id}/notes", claims=THEO, body={"text": "On the Trip, not the Plan", "shared": True})
 
     assert api("DELETE", f"/api/trips/{trip_id}/plans/{flight}", claims=OWNER).status == 200
 
@@ -107,26 +107,54 @@ def test_deleting_a_plan_deletes_its_notes_and_its_expense_keeps_everything_but_
     assert "planId" not in kept
 
 
-def mine(api: Api, trip_id: str, plan_id: str, claims: dict):
-    return api("GET", f"/api/trips/{trip_id}/plans/{plan_id}/notes", claims=claims).body["mine"]
+def timeline(api: Api, trip_id: str, plan_id: str, claims: dict) -> list[tuple]:
+    """The Notes timeline on a Plan, as (text, Shared) only."""
+    return [(n["text"], n["shared"]) for n in api("GET", f"/api/trips/{trip_id}/plans/{plan_id}/notes", claims=claims).body["notes"]]
 
 
 def test_moving_a_plan_to_another_date_keeps_its_notes(api: Api, trip_id: str, who, flight: str):
-    save(api, trip_id, flight, who["Theo"], THEO, "Booking ref ABC123", shared=False)
+    add(api, trip_id, flight, THEO, "Booking ref ABC123", shared=False)
 
     moved = api("PUT", f"/api/trips/{trip_id}/plans/{flight}", claims=OWNER, body=FLIGHT | {"date": "2027-06-03"})
 
     assert moved.status == 200, moved.body
-    assert mine(api, trip_id, flight, THEO) == {"text": "Booking ref ABC123", "shared": False}
+    assert timeline(api, trip_id, flight, THEO) == [("Booking ref ABC123", False)]
 
 
 def test_moving_a_stops_dates_keeps_the_notes_on_its_plans(api: Api, trip_id: str, who):
     london = {"name": "London", "arrivalDate": "2027-06-01", "departureDate": "2027-06-05"}
     stop_id = api("POST", f"/api/trips/{trip_id}/stops", claims=OWNER, body=london).body["id"]
     tea = api("POST", f"/api/trips/{trip_id}/plans", claims=OWNER, body={"title": "Afternoon tea", "date": "2027-06-02"}).body["id"]
-    save(api, trip_id, tea, who["Theo"], THEO, "Gluten-free, told them", shared=True)
+    add(api, trip_id, tea, THEO, "Gluten-free, told them", shared=True)
 
     moved = api("PUT", f"/api/trips/{trip_id}/stops/{stop_id}", claims=OWNER, body=london | {"arrivalDate": "2027-06-08", "departureDate": "2027-06-12"})
 
     assert moved.status == 200, moved.body
-    assert mine(api, trip_id, tea, THEO) == {"text": "Gluten-free, told them", "shared": True}
+    assert timeline(api, trip_id, tea, THEO) == [("Gluten-free, told them", True)]
+
+
+def test_a_note_cant_be_added_to_a_plan_that_was_just_deleted(api: Api, trip_id: str, who, flight: str):
+    from travel_tabby_api import store
+
+    assert api("DELETE", f"/api/trips/{trip_id}/plans/{flight}", claims=OWNER).status == 200
+
+    refused = add(api, trip_id, flight, THEO, "Booking ref ABC123", shared=False)
+
+    assert (refused.status, refused.body) == (404, {"error": "not found"})
+    # No route reads a deleted Plan's notes, so ask the store: nothing was left behind.
+    assert store.notes(trip_id, store.plan_notes(flight)) == []
+
+
+def test_deleting_a_plan_deletes_all_its_notes_even_more_than_a_transaction_holds(api: Api, trip_id: str, who, flight: str):
+    from travel_tabby_api import store
+
+    for i in range(60):
+        add(api, trip_id, flight, THEO, f"Theo's note {i}", shared=i % 2 == 0)
+        add(api, trip_id, flight, MAX, f"Max's note {i}", shared=False)
+    assert api("GET", f"/api/trips/{trip_id}/plans/{flight}/deleting", claims=OWNER).body == {"personalNotes": 120}
+
+    deleted = api("DELETE", f"/api/trips/{trip_id}/plans/{flight}", claims=OWNER)
+
+    assert deleted.status == 200, deleted.body
+    assert store.notes(trip_id, store.plan_notes(flight)) == []
+    assert api("GET", f"/api/trips/{trip_id}/plans/{flight}/notes", claims=THEO).status == 404

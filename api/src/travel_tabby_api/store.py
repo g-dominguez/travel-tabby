@@ -9,12 +9,13 @@ with everything in it:
     TRIP#<trip id>   EMAIL#<email>       a guard: this email is taken on this Trip
     TRIP#<trip id>   EXPENSE#<id>        an Expense, with its Shares inside it so they're always written together, and any linked Stop or Plan
     TRIP#<trip id>   REPAYMENT#<id>      a Repayment: which Traveler, amount, date, method, note
-    TRIP#<trip id>   STOP#<id>           a Stop on the itinerary: name, arrival and departure dates, Group Details, any linked Expense, how many note writes it has had
-    TRIP#<trip id>   PLAN#<id>           a Plan on the itinerary: title, date, and any time, place, note; Travel or not; any linked Expense, how many note writes it has had
+    TRIP#<trip id>   STOP#<id>           a Stop on the itinerary: name, arrival and departure dates, Group Details, any linked Expense
+    TRIP#<trip id>   PLAN#<id>           a Plan on the itinerary: title, date, and any time, place, note; Travel or not; any linked Expense
     TRIP#<trip id>   EXTRACTIONS#<day>   how many Booking Confirmations the Trip has had read that day (UTC)
     TRIP#<trip id>   FORWARDING          the Trip's current Forwarding Address, if forwarding is on
     TRIP#<trip id>   DRAFT#<message id>  an Expense Draft from a forwarded email: extracted fields, subject, when it arrived
-    TRIP#<trip id>   NOTE#<on>#<author>  a Traveler's Personal Note on the Trip (<on> is TRIP), a Stop (STOP#<id>) or a Plan (PLAN#<id>): author, text, Shared or Private
+    TRIP#<trip id>   NOTE#<on>#<id>      a Personal Note on the Trip (<on> is TRIP), a Stop (STOP#<id>) or a Plan (PLAN#<id>): author, text, Shared or Private, when it was written.
+                                         A note from before ADR 0010 has its author's ID as its <id>, and no time
     TRIP#<trip id>   CHECK#<id>          one of a Traveler's own Checklist items: author, text, Shared or Private, ticked or not, when it was added
     TRIP#<trip id>   GROUP#<id>          a Group Item the Conductor put on everyone's Checklist: text, when it was added
     TRIP#<trip id>   TICK#<group item id>#<traveler id>  a Traveler has ticked their copy of a Group Item; unticked, it isn't there
@@ -79,7 +80,7 @@ class AuthorInactive(Exception):
 
 class LinkChanged(Exception):
     """An Expense's Stop or Plan was deleted, or linked to another Expense, while it was being saved;
-    or a Personal Note was saved on a Stop or Plan while it was being deleted."""
+    or a Stop or Plan was linked to another Expense while it was being deleted."""
 
 
 @dataclass(frozen=True)
@@ -559,7 +560,7 @@ def replace_stop(trip_id: str, stop: Stop) -> Stop:
 
 def delete_stop(trip_id: str, stop_id: str) -> None:
     """Delete a Stop and its Personal Notes. A linked Expense stays, and only loses its link (ADR 0008).
-    Raises NoSuchStop if it isn't there, and LinkChanged if its link or notes changed meanwhile."""
+    Raises NoSuchStop if it isn't there, and LinkChanged if its link changed meanwhile."""
     if not _delete_linked(trip_id, f"STOP#{stop_id}", "stopId"):
         raise NoSuchStop
 
@@ -963,43 +964,33 @@ def replace_plan(trip_id: str, plan: Plan) -> None:
 
 def delete_plan(trip_id: str, plan_id: str) -> None:
     """Delete a Plan and its Personal Notes. A linked Expense stays, and only loses its link (ADR 0008).
-    Raises NoSuchPlan if it isn't there, and LinkChanged if its link or notes changed meanwhile."""
+    Raises NoSuchPlan if it isn't there, and LinkChanged if its link changed meanwhile."""
     if not _delete_linked(trip_id, f"PLAN#{plan_id}", "planId"):
         raise NoSuchPlan
 
 
 def _delete_linked(trip_id: str, sk: str, link_field: str) -> bool:
-    """Delete a Stop or Plan item and, in the same transaction, its Personal Notes and the link
-    to it from its Expense, if it has one. False if the item isn't there.
+    """Delete a Stop or Plan item and, in the same transaction, the link to it from its Expense,
+    if it has one; then its Personal Notes. False if the item isn't there.
 
-    The notes are read first, so the delete checks that no note was saved on it since (its
-    noteWrites count is the same): a note saved meanwhile cancels it as LinkChanged rather
-    than being left behind. A Traveler has at most one note on it (ADR 0009), so they fit."""
+    Parent first, like delete_group_item (ADR 0010): from then on no note can be added on it
+    (add_note checks it's there in the same write), so the notes read after it are all there will
+    ever be. There can be more than a transaction holds, so they go in batches. If this stops
+    between the two, the leftover notes are on something nobody can open, and harmless."""
     key = {"pk": _trip_pk(trip_id), "sk": sk}
     item = _table().get_item(Key=key, ConsistentRead=True).get("Item")
     if item is None:
         return False
-    notes = _query_all(
-        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with(f"NOTE#{sk}#"),
-        ConsistentRead=True,
-        ProjectionExpression="pk, sk",
-    )
-    # The Stop or Plan must still be linked to the same Expense (or none), and have had no
-    # note saved on it, when it's deleted.
+    # The Stop or Plan must still be linked to the same Expense (or none) when it's deleted.
     expense_id = item.get("expenseId")
-    note_writes = item.get("noteWrites")
-    conditions = ["expenseId = :expense" if expense_id else "attribute_exists(pk) AND attribute_not_exists(expenseId)"]
-    conditions.append("noteWrites = :writes" if note_writes is not None else "attribute_not_exists(noteWrites)")
-    values = {**({":expense": expense_id} if expense_id else {}), **({":writes": note_writes} if note_writes is not None else {})}
     delete = {
         "Delete": {
             "TableName": _table().name,
             "Key": key,
-            "ConditionExpression": " AND ".join(conditions),
-            **({"ExpressionAttributeValues": values} if values else {}),
+            "ConditionExpression": "expenseId = :expense" if expense_id else "attribute_exists(pk) AND attribute_not_exists(expenseId)",
+            **({"ExpressionAttributeValues": {":expense": expense_id}} if expense_id else {}),
         }
     }
-    delete_notes = [{"Delete": {"TableName": _table().name, "Key": {"pk": n["pk"], "sk": n["sk"]}}} for n in notes]
     unlink = []
     if expense_id:
         unlink = [
@@ -1014,11 +1005,19 @@ def _delete_linked(trip_id: str, sk: str, link_field: str) -> bool:
             }
         ]
     try:
-        _client().transact_write_items(TransactItems=[delete, *unlink, *delete_notes])
+        _client().transact_write_items(TransactItems=[delete, *unlink])
     except ClientError as error:
         if error.response["Error"]["Code"] == "TransactionCanceledException":
             raise LinkChanged from None
         raise
+    notes = _query_all(
+        KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with(f"NOTE#{sk}#"),
+        ConsistentRead=True,
+        ProjectionExpression="pk, sk",
+    )
+    with _table().batch_writer() as batch:
+        for n in notes:
+            batch.delete_item(Key={"pk": n["pk"], "sk": n["sk"]})
     return True
 
 
@@ -1064,14 +1063,18 @@ def _plan_from(item: dict) -> Plan:
 
 @dataclass(frozen=True)
 class PersonalNote:
+    id: str
     author_id: str
     text: str
     shared: bool
+    written_at: str | None
+    """When it was written (ISO 8601, UTC), which orders the Notes timeline. None for a note
+    from before ADR 0010, stored under its author's ID: that ID is its note ID, and it sorts first."""
 
 
 TRIP_NOTES = "TRIP"
-"""What a note is on, for notes on the Trip itself. Keyed by what it's on and its author,
-so each Traveler has at most one per target and saving again replaces it (ADR 0009)."""
+"""What a note is on, for notes on the Trip itself. Each note is keyed by what it's on and its ID,
+so a Traveler can have any number on each target (ADR 0010)."""
 
 
 def stop_notes(stop_id: str) -> str:
@@ -1084,39 +1087,58 @@ def plan_notes(plan_id: str) -> str:
     return f"PLAN#{plan_id}"
 
 
-def put_note(trip_id: str, on: str, note: PersonalNote) -> None:
-    """Save a Traveler's Personal Note, replacing any they had on the same target. Raises
-    AuthorInactive unless the author is still on the Trip and active when it's written, and
-    NoSuchTarget if it's on a Stop or Plan that isn't there.
-
-    A note on a Stop or Plan also counts one more note write on it, in the same transaction:
-    deleting it checks that count, so a note saved while it's being deleted
-    either goes with it or stops the delete, and is never left behind (see _delete_linked)."""
-    item = {"pk": _trip_pk(trip_id), "sk": _note_sk(on, note.author_id), "authorId": note.author_id, "text": note.text, "shared": note.shared}
-    target = []
-    if on != TRIP_NOTES:
-        target = [
-            {
-                "Update": {
-                    "TableName": _table().name,
-                    "Key": {"pk": _trip_pk(trip_id), "sk": on},
-                    "UpdateExpression": "ADD noteWrites :one",
-                    "ConditionExpression": "attribute_exists(pk)",
-                    "ExpressionAttributeValues": {":one": 1},
-                }
-            }
-        ]
-    _transact_as_author(trip_id, note.author_id, {"Put": {"TableName": _table().name, "Item": item}}, *target)
+def add_note(trip_id: str, on: str, note: PersonalNote) -> None:
+    """Add a Traveler's Personal Note. Raises AuthorInactive unless the author is still on the
+    Trip and active when it's written, and NoSuchTarget if it's on a Stop or Plan that isn't there
+    (checked in the same write, so no note arrives after the Stop or Plan is deleted)."""
+    _transact_as_author(trip_id, note.author_id, {"Put": {"TableName": _table().name, "Item": _note_item(trip_id, on, note)}}, *_target_exists(trip_id, on))
 
 
-def delete_note(trip_id: str, on: str, author_id: str, *, by_author: bool) -> None:
-    """Delete a Traveler's Personal Note on one target, checked in the same write:
+def _target_exists(trip_id: str, on: str) -> list[dict]:
+    """A check that the Stop or Plan a note is on is still there. Nothing to check for the Trip itself."""
+    if on == TRIP_NOTES:
+        return []
+    return [{"ConditionCheck": {"TableName": _table().name, "Key": {"pk": _trip_pk(trip_id), "sk": on}, "ConditionExpression": "attribute_exists(pk)"}}]
+
+
+def _note_item(trip_id: str, on: str, note: PersonalNote) -> dict:
+    item = {"pk": _trip_pk(trip_id), "sk": _note_sk(on, note.id), "authorId": note.author_id, "text": note.text, "shared": note.shared}
+    return item if note.written_at is None else item | {"writtenAt": note.written_at}
+
+
+def _note_from(on: str, item: dict) -> PersonalNote:
+    return PersonalNote(
+        id=item["sk"].removeprefix(f"NOTE#{on}#"),
+        author_id=item["authorId"],
+        text=item["text"],
+        shared=item["shared"],
+        written_at=item.get("writtenAt"),
+    )
+
+
+def replace_note(trip_id: str, on: str, note: PersonalNote) -> None:
+    """Save an edited Personal Note under its own key, keeping when it was written, so it keeps its
+    place. Only while its author is still on the Trip and active (AuthorInactive otherwise), and only
+    if it's still there (NoSuchNote otherwise), so a note just deleted, or swept up with its Stop or
+    Plan, stays deleted."""
+    put = {"TableName": _table().name, "Item": _note_item(trip_id, on, note), "ConditionExpression": "attribute_exists(pk)"}
+    try:
+        _transact_as_author(trip_id, note.author_id, {"Put": put})
+    except ClientError as error:
+        reasons = error.response.get("CancellationReasons", [])
+        if reasons and reasons[0].get("Code") == "ConditionalCheckFailed":
+            raise NoSuchNote from None
+        raise
+
+
+def delete_note(trip_id: str, on: str, note: PersonalNote, *, by_author: bool) -> None:
+    """Delete a Personal Note, checked in the same write:
     by its author, only while they're still on the Trip and active (AuthorInactive otherwise);
     by anyone else, only if it's there and still Shared (NoSuchNote otherwise), so a note its
     author has just made Private is never deleted by someone else."""
-    key = {"pk": _trip_pk(trip_id), "sk": _note_sk(on, author_id)}
+    key = {"pk": _trip_pk(trip_id), "sk": _note_sk(on, note.id)}
     if by_author:
-        _transact_as_author(trip_id, author_id, {"Delete": {"TableName": _table().name, "Key": key}})
+        _transact_as_author(trip_id, note.author_id, {"Delete": {"TableName": _table().name, "Key": key}})
         return
     try:
         _table().delete_item(
@@ -1155,12 +1177,12 @@ def _transact_as_author(trip_id: str, author_id: str, write: dict, *target: dict
         raise
 
 
-def get_note(trip_id: str, on: str, author_id: str) -> PersonalNote | None:
-    """One Traveler's Personal Note on one target, or None."""
-    item = _table().get_item(Key={"pk": _trip_pk(trip_id), "sk": _note_sk(on, author_id)}, ConsistentRead=True)
+def get_note(trip_id: str, on: str, note_id: str) -> PersonalNote | None:
+    """One Personal Note on one target, by its ID, or None."""
+    item = _table().get_item(Key={"pk": _trip_pk(trip_id), "sk": _note_sk(on, note_id)}, ConsistentRead=True)
     if "Item" not in item:
         return None
-    return PersonalNote(author_id=author_id, text=item["Item"]["text"], shared=item["Item"]["shared"])
+    return _note_from(on, item["Item"])
 
 
 def notes(trip_id: str, on: str) -> list[PersonalNote]:
@@ -1169,10 +1191,7 @@ def notes(trip_id: str, on: str) -> list[PersonalNote]:
         KeyConditionExpression=Key("pk").eq(_trip_pk(trip_id)) & Key("sk").begins_with(f"NOTE#{on}#"),
         ConsistentRead=True,
     )
-    return [
-        PersonalNote(author_id=item["sk"].removeprefix(f"NOTE#{on}#"), text=item["text"], shared=item["shared"])
-        for item in items
-    ]
+    return [_note_from(on, item) for item in items]
 
 
 class NoSuchChecklistItem(Exception):
@@ -1374,8 +1393,8 @@ def _tick_sk(item_id: str, traveler_id: str) -> str:
     return f"TICK#{item_id}#{traveler_id}"
 
 
-def _note_sk(on: str, author_id: str) -> str:
-    return f"NOTE#{on}#{author_id}"
+def _note_sk(on: str, note_id: str) -> str:
+    return f"NOTE#{on}#{note_id}"
 
 
 def _trip_pk(trip_id: str) -> str:

@@ -60,7 +60,7 @@ function fakeApi({ isConductor }: { isConductor: boolean }) {
       if (url === "/api/trips/europe/expenses") return Response.json({ expenses: [], byCategory: [] });
       if (url === "/api/trips/europe/repayments") return Response.json({ repayments: [] });
       if (url === "/api/trips/europe/forwarding") return Response.json({ address: null });
-      if (url === "/api/trips/europe/notes") return Response.json({ you: { id: "me", canWrite: true }, mine: null, shared: [] });
+      if (url === "/api/trips/europe/notes") return Response.json({ you: { id: "me", canWrite: true }, notes: [] });
       if (url === "/api/trips/europe/checklist")
         return Response.json({ you: { id: "me", canWrite: true, canManageGroupItems: isConductor }, mine: [], shared: [], groupItems: [] });
       if (url === "/api/trips/europe/balance")
@@ -118,7 +118,7 @@ function stopNames(home: HTMLElement) {
   return within(stops).getAllByRole("listitem").map((li) => within(li).getByRole("button").firstChild?.textContent);
 }
 
-test("before the Trip, Home shows the party cats, then its dates, a countdown and the Stops, then your note and Checklist", async () => {
+test("before the Trip, Home shows the party cats, then its dates, a countdown and the Stops, then the notes and Checklist", async () => {
   today(2027, 5, 20);
   fakeApi({ isConductor: false });
   render(<App />);
@@ -133,7 +133,7 @@ test("before the Trip, Home shows the party cats, then its dates, a countdown an
   // The cats sit above everything; the Traveler's own note and Checklist come below.
   expect(home.firstElementChild?.tagName).toBe("IMG");
   const after = (element: HTMLElement) => overview.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING;
-  expect(after(await within(home).findByRole("region", { name: "Your note" }))).toBeTruthy();
+  expect(after(await within(home).findByRole("region", { name: "Notes" }))).toBeTruthy();
   expect(after(await within(home).findByRole("region", { name: "Your checklist" }))).toBeTruthy();
 });
 
@@ -195,7 +195,7 @@ test("after the Trip, Home shows its dates and Stops, with no countdown or Today
   expect(screen.queryByRole("region", { name: "Today" })).not.toBeInTheDocument();
 });
 
-test("the Conductor's Home is a Traveler's: the party cats, the same overview, their note and Checklist; the money is on Expenses", async () => {
+test("the Conductor's Home is a Traveler's: the party cats, the same overview, the notes and Checklist; the money is on Expenses", async () => {
   today(2027, 6, 3);
   fakeApi({ isConductor: true });
   render(<App />);
@@ -205,7 +205,7 @@ test("the Conductor's Home is a Traveler's: the party cats, the same overview, t
   const overview = await within(home).findByRole("region", { name: "Overview" });
   expect(await within(overview).findByRole("region", { name: "Today" })).toHaveTextContent("Lisbon");
   const after = (element: HTMLElement) => overview.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING;
-  expect(after(await within(home).findByRole("region", { name: "Your note" }))).toBeTruthy();
+  expect(after(await within(home).findByRole("region", { name: "Notes" }))).toBeTruthy();
   expect(after(await within(home).findByRole("region", { name: "Your checklist" }))).toBeTruthy();
   expect(within(home).queryByRole("list", { name: "Trip totals" })).not.toBeInTheDocument();
 
@@ -216,7 +216,7 @@ test("the Conductor's Home is a Traveler's: the party cats, the same overview, t
   await openTab("Trip");
   expect(await screen.findByRole("button", { name: "Edit Trip" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "Your checklist" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("region", { name: "Your note" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Notes" })).not.toBeInTheDocument();
   await openTab("Home");
 
   // Its Stops open their Stop pages too.

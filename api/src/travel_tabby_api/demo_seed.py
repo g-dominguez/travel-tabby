@@ -148,7 +148,7 @@ def reset(today: date) -> Reset:
     for repayment in seed.repayments:
         store.add_repayment(seed.trip.id, repayment)
     for seeded in seed.notes:
-        store.put_note(seed.trip.id, seeded.on, seeded.note)
+        store.add_note(seed.trip.id, seeded.on, seeded.note)
     for item in seed.checklist:
         store.add_checklist_item(seed.trip.id, item)
     for group_item in seed.group_items:
@@ -300,15 +300,17 @@ def _travelers_writing(
 ) -> tuple[list[SeededNote], list[store.ChecklistItem], list[store.GroupItem], list[tuple[str, str]]]:
     """The seed's Personal Notes, Checklist items, Group Items and ticks (ADR 0009), each checked
     the way the API checks what a Traveler sends. Items are a second apart, so each list keeps
-    the order written here."""
+    the order written here, and each Notes timeline too."""
     targets = {TRIP: store.TRIP_NOTES} | {s.name: store.stop_notes(s.id) for s in stops} | {p.title: store.plan_notes(p.id) for p in plans}
-    notes = []
-    for author, on, body in _note_bodies():
-        details = note_details.note(body)
-        notes.append(SeededNote(on=targets[on], note=store.PersonalNote(author_id=ids[author], text=details.text, shared=details.shared)))
 
     def added(n: int) -> str:
         return (now + timedelta(seconds=n)).isoformat()
+
+    notes = []
+    for n, (author, on, body) in enumerate(_note_bodies()):
+        details = note_details.note(body)
+        note = store.PersonalNote(id=_new_id(), author_id=ids[author], text=details.text, shared=details.shared, written_at=added(n))
+        notes.append(SeededNote(on=targets[on], note=note))
 
     checklist = []
     for n, (author, body) in enumerate(_checklist_bodies()):

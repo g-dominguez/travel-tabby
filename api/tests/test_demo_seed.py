@@ -325,6 +325,31 @@ def test_the_demo_traveler_reads_others_shared_notes(api: Api):
     assert authors - {demo_seed.CONDUCTOR}, "and so do other Travelers"
 
 
+def test_the_demo_traveler_sees_a_busy_notes_timeline_with_earlier_notes_folded_away(api: Api):
+    # ADR 0010: a timeline shows its 5 most recent notes, with "Show N earlier notes" above them.
+    demo_seed.reset(TODAY)
+
+    busiest = max((body for _, body in notes_on_everything(api, TRAVELER)), key=lambda body: len(body["notes"]))
+
+    assert len(busiest["notes"]) > 5, "one place holds more than 5 notes"
+    assert len({n["authorId"] for n in busiest["notes"]}) >= 3, "from several people"
+    assert {n["shared"] for n in mine(busiest)} == {True, False}, "Jamie's own Private and Shared notes"
+    assert others(busiest), "and others' Shared ones"
+
+
+def test_seeded_notes_were_written_over_several_past_days(api: Api):
+    # The timeline groups notes by day, and a note a visitor adds must land at the bottom.
+    from datetime import UTC, datetime
+
+    before = datetime.now(UTC)
+    demo_seed.reset(TODAY)
+
+    times = [datetime.fromisoformat(n["writtenAt"]) for _, body in notes_on_everything(api, TRAVELER) for n in body["notes"]]
+
+    assert all(t < before for t in times), "every seeded note is in the past"
+    assert len({t.date() for t in times}) >= 3, "spread over a few days"
+
+
 def test_others_private_notes_and_items_are_in_the_seed_but_nobody_else_sees_them(api: Api):
     seed = demo_seed.build(TODAY)
     ids = {t.name: t.id for t in seed.trip.travelers}

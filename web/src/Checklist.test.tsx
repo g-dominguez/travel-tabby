@@ -63,7 +63,7 @@ function fakeApi({
       if (url === "/api/me") return Response.json({ email: `${you}@example.com`, isConductor });
       if (url === "/api/trips") return Response.json({ trips: [trip] });
       if (url === `/api/trips/${TRIP_ID}`) return Response.json(trip);
-      if (url === `/api/trips/${TRIP_ID}/notes`) return Response.json({ you: { id: you, canWrite }, mine: null, shared: [] });
+      if (url === `/api/trips/${TRIP_ID}/notes`) return Response.json({ you: { id: you, canWrite }, notes: [] });
       if (url === CHECKLIST && method === "GET")
         return Response.json({ you: { id: you, canWrite, canManageGroupItems: canWrite && isConductor }, mine, shared, groupItems });
       if ((url.startsWith(CHECKLIST) || url.startsWith(GROUP_ITEMS)) && method !== "GET" && writeAnswer) return writeAnswer;

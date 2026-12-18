@@ -2,14 +2,14 @@ import { type Browser, expect, type Locator, type Page, test } from "@playwright
 import { openTab, TRAVELER, tryAs } from "./demo";
 
 /**
- * Release B end to end (ADR 0009): the demo Traveler writes a Private note on a Plan, ticks a Group
+ * Release B end to end (ADR 0009, ADR 0010): the demo Traveler adds a Private note on a Plan, ticks a Group
  * Item and adds a Shared Checklist item. Then the Conductor sees the Shared item and the tick, and
  * not the Private note: the API never sends it to anyone but its author.
  *
  * Safe to run again and again between the nightly resets, like the smoke tests: everything it writes
  * starts with "End-to-end", the Group Item it ticks is one it adds itself (so it doesn't need the
  * newest seed, and leaves the seed's ticks alone), and afterAll deletes it all, an earlier crashed
- * run's included. The seed gives Jamie no note on PLAN, so writing one there overwrites nothing.
+ * run's included. Adding a note never replaces another, so the seed's notes on PLAN stay as they are.
  */
 
 const PREFIX = "End-to-end";
@@ -36,12 +36,16 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async ({ browser }) => {
   // The Traveler takes back what they wrote. Counted only once each list has loaded (count() doesn't wait).
   await withPage(browser, async (page) => {
-    page.on("dialog", (dialog) => dialog.accept()); // the "Delete your note on this Plan?" confirmation
+    page.on("dialog", (dialog) => dialog.accept()); // the "Delete your note …?" confirmation
     await tryAs(page, "Traveler");
-    const note = await openPlanNotes(page);
-    if (await note.getByText(new RegExp(`^${PREFIX}`)).isVisible()) {
-      await note.getByRole("button", { name: "Delete your note" }).click();
-      await expect(note.getByRole("button", { name: "Add a note" })).toBeVisible();
+    const notes = await openPlanNotes(page);
+    const earlier = notes.getByRole("button", { name: /^Show \d+ earlier note/ });
+    if (await earlier.isVisible()) await earlier.click();
+    const ours = notes.getByRole("article").filter({ hasText: PREFIX });
+    while ((await ours.count()) > 0) {
+      const left = await ours.count();
+      await ours.first().getByRole("button", { name: "Delete", exact: true }).click();
+      await expect(ours).toHaveCount(left - 1);
     }
 
     await openTab(page, "Home");
@@ -71,16 +75,14 @@ test.afterAll(async ({ browser }) => {
   });
 });
 
-test("the Traveler writes a Private note on a Plan, ticks a Group Item and shares a Checklist item", async ({ page }) => {
+test("the Traveler adds a Private note on a Plan, ticks a Group Item and shares a Checklist item", async ({ page }) => {
   await tryAs(page, "Traveler");
 
-  const note = await openPlanNotes(page);
-  await note.getByRole("button", { name: "Add a note" }).click();
-  await note.getByRole("textbox", { name: "Note" }).fill(privateNote);
-  await expect(note.getByRole("checkbox", { name: "Share with everyone on the Trip" })).not.toBeChecked();
-  await note.getByRole("button", { name: "Save" }).click();
-  await expect(note.getByText(privateNote)).toBeVisible();
-  await expect(note.getByText("Private: only you can see this.")).toBeVisible();
+  const notes = await openPlanNotes(page);
+  await notes.getByRole("textbox", { name: "Add a note" }).fill(privateNote);
+  await expect(notes.getByRole("checkbox", { name: "Share it with the Trip" })).not.toBeChecked();
+  await notes.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(notes.getByRole("article").filter({ hasText: privateNote })).toContainText("Private, only you");
 
   await openTab(page, "Home");
   const list = checklist(page);
@@ -107,9 +109,10 @@ test("the Conductor sees the Traveler's Shared item and tick, but not their Priv
   await expect(ticked).toContainText(/ of \d+/);
   await expect(ticked).not.toContainText(TRAVELER);
 
-  const note = await openPlanNotes(page);
-  // The Conductor's own note has loaded, and with it every note they're sent: Jamie's isn't one of them.
-  await expect(note).toBeVisible();
+  // The timeline has loaded, and with it every note the Conductor is sent: Jamie's Private one isn't one of them.
+  const notes = await openPlanNotes(page);
+  const earlier = notes.getByRole("button", { name: /^Show \d+ earlier note/ });
+  if (await earlier.isVisible()) await earlier.click();
   await expect(planRow(page)).not.toContainText(privateNote);
 });
 
@@ -127,13 +130,13 @@ function planRow(page: Page): Locator {
     .last();
 }
 
-/** Opens PLAN on the Itinerary tab and returns its "Your note" card, once loaded. */
+/** Opens PLAN on the Itinerary tab and returns its Notes timeline, once loaded. */
 async function openPlanNotes(page: Page): Promise<Locator> {
   await openTab(page, "Itinerary");
   await planRow(page).getByRole("button", { name: PLAN, exact: true }).click();
-  const note = planRow(page).getByRole("region", { name: "Your note" });
-  await expect(note).toBeVisible();
-  return note;
+  const notes = planRow(page).getByRole("region", { name: "Notes", exact: true });
+  await expect(notes).toBeVisible();
+  return notes;
 }
 
 async function withPage<T>(browser: Browser, use: (page: Page) => Promise<T>): Promise<T> {

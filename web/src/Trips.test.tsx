@@ -89,7 +89,7 @@ function fakeApi({ trips = [] as Trip[], isConductor = true, refuseDelete = null
       }
       if (url.endsWith("/repayments") && method === "GET") return Response.json({ repayments: [] });
       if (url.endsWith("/forwarding") && method === "GET") return Response.json({ address: null, receivesEmail: true });
-      if (url.endsWith("/notes") && method === "GET") return Response.json({ you: { id: "t0", canWrite: true }, mine: null, shared: [] });
+      if (url.endsWith("/notes") && method === "GET") return Response.json({ you: { id: "t0", canWrite: true }, notes: [] });
       if (url.endsWith("/checklist") && method === "GET") return Response.json({ you: { id: "t0", canWrite: true, canManageGroupItems: false }, mine: [], shared: [], groupItems: [] });
       if (url.endsWith("/dashboard") && method === "GET") return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 }, travelers: [] });
       if (url.endsWith("/balance") && method === "GET") {

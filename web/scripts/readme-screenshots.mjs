@@ -50,12 +50,18 @@ const lisbon = traveler.getByRole("article", { name: "Lisbon" }); // the seed's 
 await shoot(traveler, "traveler-itinerary", lisbon);
 await lisbon.getByRole("button", { name: /^Lisbon/ }).click();
 await shoot(traveler, "traveler-stop", traveler.getByRole("term").filter({ hasText: "Wi-Fi password" }));
-// Home again, scrolled to the Traveler's own Personal Note and Checklist (Release B, ADR 0009).
+// The same Stop scrolled to its Notes timeline (ADR 0010): the seed's busiest, with earlier notes folded away.
+const stopNotes = traveler.getByRole("region", { name: "Notes", exact: true });
+const earlier = stopNotes.getByRole("button", { name: /^Show \d+ earlier note/ });
+await earlier.waitFor();
+await stopNotes.evaluate((notes) => notes.scrollIntoView({ block: "start" }));
+await shoot(traveler, "traveler-notes", earlier);
+// Home again, scrolled to the Traveler's Checklist (Release B, ADR 0009).
 await openTab(traveler, "Home");
-const yourNote = traveler.getByRole("region", { name: "Your note" });
-await traveler.getByRole("region", { name: "Your checklist" }).waitFor();
-await yourNote.evaluate((note) => note.scrollIntoView({ block: "start" }));
-await shoot(traveler, "traveler-notes", yourNote);
+const checklist = traveler.getByRole("region", { name: "Your checklist" });
+await checklist.getByRole("list", { name: "Group Items" }).waitFor();
+await checklist.evaluate((list) => list.scrollIntoView({ block: "start" }));
+await shoot(traveler, "traveler-checklist", checklist);
 await openTab(traveler, "Expenses");
 await traveler.evaluate(() => window.scrollTo(0, 0));
 await shoot(traveler, "traveler-expenses", traveler.getByText(/^\d+ Expenses$/));

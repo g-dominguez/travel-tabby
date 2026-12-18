@@ -299,17 +299,24 @@ def _travelers_writing(
     ids: dict[str, str], stops: list[store.Stop], plans: list[store.Plan], now: datetime
 ) -> tuple[list[SeededNote], list[store.ChecklistItem], list[store.GroupItem], list[tuple[str, str]]]:
     """The seed's Personal Notes, Checklist items, Group Items and ticks (ADR 0009), each checked
-    the way the API checks what a Traveler sends. Items are a second apart, so each list keeps
-    the order written here, and each Notes timeline too."""
+    the way the API checks what a Traveler sends. Checklist and Group Items are a second apart, so
+    each list keeps the order written here. Notes say when they were written, so each Notes
+    timeline spreads over a few days (ADR 0010)."""
     targets = {TRIP: store.TRIP_NOTES} | {s.name: store.stop_notes(s.id) for s in stops} | {p.title: store.plan_notes(p.id) for p in plans}
 
     def added(n: int) -> str:
         return (now + timedelta(seconds=n)).isoformat()
 
+    def written(days_ago: int, at: str) -> str:
+        hour, minute = map(int, at.split(":"))
+        return (now - timedelta(days=days_ago)).replace(hour=hour, minute=minute, second=0, microsecond=0).isoformat()
+
     notes = []
-    for n, (author, on, body) in enumerate(_note_bodies()):
+    for author, on, (days_ago, at), body in _note_bodies():
         details = note_details.note(body)
-        note = store.PersonalNote(id=_new_id(), author_id=ids[author], text=details.text, shared=details.shared, written_at=added(n))
+        note = store.PersonalNote(
+            id=_new_id(), author_id=ids[author], text=details.text, shared=details.shared, written_at=written(days_ago, at)
+        )
         notes.append(SeededNote(on=targets[on], note=note))
 
     checklist = []
@@ -333,22 +340,52 @@ TRIP = "the Trip"
 """Where a seeded note is, when it's on the Trip itself rather than a Stop (by name) or a Plan (by title)."""
 
 
-def _note_bodies() -> list[tuple[str, str, dict]]:
-    """The seed's Personal Notes: who wrote each, what it's on, and what they'd send.
-    Jamie, the demo Traveler, has Private and Shared ones on the Trip, a Stop and a Plan,
-    but none on "Port cellars in Gaia": the end-to-end test writes one there (web/e2e/)."""
+def _note_bodies() -> list[tuple[str, str, tuple[int, str], dict]]:
+    """The seed's Personal Notes: who wrote each, what it's on, when (days before the reset, and
+    the time in UTC), and what they'd send. Every one is at least a day old, so a note a visitor
+    adds lands at the bottom of its timeline.
+
+    Jamie, the demo Traveler, has Private and Shared ones on the Trip, a Stop and a Plan, but none
+    on "Port cellars in Gaia": the end-to-end test writes there (web/e2e/). Lisbon is the busy
+    place: Jamie sees 7 notes there, so its timeline shows "Show 2 earlier notes" (ADR 0010)."""
+    private, shared = False, True
+
+    def body(text: str, is_shared: bool) -> dict:
+        return {"text": text, "shared": is_shared}
+
     return [
-        (TRAVELER, TRIP, {"text": "Travel insurance policy DEMO-5512. The claims number is on the back of the card.", "shared": False}),
-        (TRAVELER, "Lisbon", {"text": "I'm bringing a travel adapter with three USB ports if anyone needs to charge.", "shared": True}),
-        (TRAVELER, "Day trip to Sintra", {"text": "Pack the rain jacket: Pena Palace is in the clouds half the time.", "shared": False}),
-        (CONDUCTOR, TRIP, {"text": "The group chat is the fastest way to reach me on the trip. I'll post each day's plan there by 8.", "shared": True}),
-        (CONDUCTOR, "Porto", {"text": "Ask the guesthouse about a late checkout on the last day.", "shared": False}),
-        (CONDUCTOR, "Douro Valley wine tour", {"text": "Bring some cash for tips: the guide doesn't take cards.", "shared": True}),
-        ("Priya", "Lisbon", {"text": "There's a bakery two streets down from the apartment that opens at 7. Pastéis de nata for everyone.", "shared": True}),
-        ("Priya", "Fly into Lisbon", {"text": "Seat 23C. Ask at the gate about moving up front.", "shared": False}),
-        ("Lena", TRIP, {"text": "Look for a cooking class in Porto for the day I skip the wine tour.", "shared": False}),
-        ("Omar", "Day trip to Sintra", {"text": "Trains run every 20 minutes. I'll buy tickets for everyone at the machine.", "shared": True}),
-        ("Theo", "Fly home", {"text": "Taking the metro to the airport at 10:30 if anyone wants to come along.", "shared": True}),
+        # The Trip
+        (TRAVELER, TRIP, (5, "20:14"), body("Travel insurance policy DEMO-5512. The claims number is on the back of the card.", private)),
+        (CONDUCTOR, TRIP, (4, "08:30"), body("The group chat is the fastest way to reach me on the trip. I'll post each day's plan there by 8.", shared)),
+        ("Lena", TRIP, (2, "13:05"), body("Look for a cooking class in Porto for the day I skip the wine tour.", private)),
+        # Lisbon: the busy one
+        (CONDUCTOR, "Lisbon", (5, "09:12"), body("Check-in is from 3pm\nThe owner meets us at the door with the keys. I'll text the group when we're in the taxi.", shared)),
+        ("Priya", "Lisbon", (5, "18:40"), body("There's a bakery two streets down from the apartment that opens at 7. Pastéis de nata for everyone.", shared)),
+        (TRAVELER, "Lisbon", (4, "07:55"), body("I'm bringing a travel adapter with three USB ports if anyone needs to charge.", shared)),
+        ("Omar", "Lisbon", (4, "21:30"), body("Tram 28 gets packed by 10. If we want to ride it, we go early.", shared)),
+        (TRAVELER, "Lisbon", (3, "12:15"), body("Apartment booking LX-30418\nIn case Morgan's phone dies. Owner's number is in the booking email.", private)),
+        (
+            "Lena",
+            "Lisbon",
+            (2, "19:02"),
+            body(
+                "Fado on the first night?\n"
+                "There's a small place in Alfama with no cover charge, just dinner. They only seat about twenty, "
+                "so I'd book ahead for all six of us. It starts around 9 and runs late, but we can leave whenever. "
+                "Reply here if you're in and I'll call them this week.",
+                shared,
+            ),
+        ),
+        ("Priya", "Lisbon", (1, "10:48"), body("Get cash for the flea market on Saturday.", private)),
+        ("Theo", "Lisbon", (1, "16:20"), body("In for fado. Not in for the tram at 8.", shared)),
+        # Porto
+        (CONDUCTOR, "Porto", (3, "17:45"), body("Ask the guesthouse about a late checkout on the last day.", private)),
+        # Plans
+        ("Priya", "Fly into Lisbon", (4, "11:20"), body("Seat 23C. Ask at the gate about moving up front.", private)),
+        (TRAVELER, "Day trip to Sintra", (3, "22:10"), body("Pack the rain jacket: Pena Palace is in the clouds half the time.", private)),
+        ("Omar", "Day trip to Sintra", (2, "09:40"), body("Trains run every 20 minutes. I'll buy tickets for everyone at the machine.", shared)),
+        (CONDUCTOR, "Douro Valley wine tour", (2, "15:00"), body("Bring some cash for tips: the guide doesn't take cards.", shared)),
+        ("Theo", "Fly home", (1, "08:25"), body("Taking the metro to the airport at 10:30 if anyone wants to come along.", shared)),
     ]
 
 

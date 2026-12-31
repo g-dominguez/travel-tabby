@@ -42,6 +42,10 @@ def demo(web_dist) -> Template:
     return synth(DEMO, web_dist)
 
 
+SCOUT_PARAMETERS = ("UserPoolIdParameter", "WebClientIdParameter")
+"""Prod's only resources the demo doesn't have: the sign-in IDs it publishes for Travel Scout."""
+
+
 def test_demo_has_prods_resources_plus_only_its_demo_sign_in_and_reset(prod: Template, demo: Template):
     def shape(template: Template) -> set[tuple[str, str]]:
         return {(logical_id, r["Type"]) for logical_id, r in template.to_json()["Resources"].items()}
@@ -57,7 +61,9 @@ def test_demo_has_prods_resources_plus_only_its_demo_sign_in_and_reset(prod: Tem
 
     resources = demo.to_json()["Resources"]
     extra = shape(demo) - shape(prod)
-    assert shape(prod) <= shape(demo)
+    prod_only = shape(prod) - shape(demo)
+    assert len(prod_only) == len(SCOUT_PARAMETERS), prod_only
+    assert all(id.startswith(SCOUT_PARAMETERS) and kind == "AWS::SSM::Parameter" for id, kind in prod_only), prod_only
     assert extra, "expected the demo sign-in resources"
     assert all(is_demo_only(logical_id) for logical_id, _ in extra), extra
 
@@ -75,11 +81,31 @@ def test_table_uses_pk_and_sk_keys(prod: Template):
     )
 
 
+def parameters(template: Template) -> dict[str, dict]:
+    """The stage's SSM parameters, by name."""
+    return {
+        p["Properties"]["Name"]: p["Properties"] for p in template.find_resources("AWS::SSM::Parameter").values()
+    }
+
+
 def test_each_stage_publishes_its_table_name_for_the_email_function(prod: Template, demo: Template):
     for template, stage in ((prod, "prod"), (demo, "demo")):
-        (parameter,) = template.find_resources("AWS::SSM::Parameter").values()
-        assert parameter["Properties"]["Name"] == f"/travel-tabby/{stage}/table-name"
-        assert parameter["Properties"]["Value"]["Ref"].startswith("Table")
+        parameter = parameters(template)[f"/travel-tabby/{stage}/table-name"]
+        assert parameter["Value"]["Ref"].startswith("Table")
+
+
+def test_prod_publishes_its_user_pool_and_web_client_ids_for_travel_scout(prod: Template):
+    published = parameters(prod)
+    pool_id = published["/travel-tabby/prod/user-pool-id"]["Value"]["Ref"]
+    client_id = published["/travel-tabby/prod/web-client-id"]["Value"]["Ref"]
+    (pool,) = prod.find_resources("AWS::Cognito::UserPool")
+    # The pool's one client is the web app's, the one config.json names, so that's the one Scout trusts.
+    (web_client,) = prod.find_resources("AWS::Cognito::UserPoolClient")
+    assert (pool_id, client_id) == (pool, web_client)
+
+
+def test_demo_publishes_no_sign_in_ids_so_scout_never_trusts_the_demo_pool(demo: Template):
+    assert set(parameters(demo)) == {"/travel-tabby/demo/table-name"}
 
 
 def test_the_email_functions_name_pattern_matches_prods_table_and_not_demos():

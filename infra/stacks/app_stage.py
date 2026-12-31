@@ -95,6 +95,9 @@ class StageConfig:
     try_as_buttons: bool = False
     """Deploy the demo users and the "Try as" sign-in that skips the email code (#13),
     and the seed data with its nightly reset (#14), which needs those users."""
+    trusted_by_scout: bool = False
+    """Publish the user pool and web client IDs in SSM, so Travel Scout's stack can trust this
+    stage's sign-in (ADR 0011). Only prod: Scout must never trust the demo pool."""
 
     @property
     def conductor_emails_parameter(self) -> str:
@@ -111,6 +114,16 @@ class StageConfig:
         needs the table: the email function (stacks/email_receiving.py), which is one per account."""
         return f"/travel-tabby/{self.name}/table-name"
 
+    @property
+    def user_pool_id_parameter(self) -> str:
+        """SSM parameter the stage writes its user pool's ID to, for Travel Scout (ADR 0011)."""
+        return f"/travel-tabby/{self.name}/user-pool-id"
+
+    @property
+    def web_client_id_parameter(self) -> str:
+        """SSM parameter the stage writes its web app client's ID to, for Travel Scout (ADR 0011)."""
+        return f"/travel-tabby/{self.name}/web-client-id"
+
     def table_name_pattern(self) -> str:
         """Matches this stage's table name and no other, for IAM: CloudFormation names it
         <stack name>-Table<hash>-<random>, and the stack name is <Stage>-TravelTabby."""
@@ -126,7 +139,7 @@ class StageConfig:
         return DemoUsers(conductor=f"conductor@{host}", traveler=f"traveler@{host}")
 
 
-PROD = StageConfig(name="prod", keep_data=True, subdomain=None)
+PROD = StageConfig(name="prod", keep_data=True, subdomain=None, trusted_by_scout=True)
 DEMO = StageConfig(name="demo", keep_data=False, subdomain="demo", try_as_buttons=True)
 
 
@@ -216,6 +229,24 @@ class AppStack(Stack):
             string_value=table.table_name,
             description=f"The Travel Tabby {config.name} table's name, for the email function",
         )
+
+        if config.trusted_by_scout:
+            # Travel Scout reads these to accept this pool's sign-ins. Replacing the pool or the
+            # client changes the IDs and breaks Scout's sign-in until it redeploys (ADR 0011).
+            ssm.StringParameter(
+                self,
+                "UserPoolIdParameter",
+                parameter_name=config.user_pool_id_parameter,
+                string_value=user_pool.user_pool_id,
+                description=f"The Travel Tabby {config.name} user pool's ID, for Travel Scout",
+            )
+            ssm.StringParameter(
+                self,
+                "WebClientIdParameter",
+                parameter_name=config.web_client_id_parameter,
+                string_value=web_client.user_pool_client_id,
+                description=f"The Travel Tabby {config.name} web app client's ID, for Travel Scout",
+            )
 
         conductor_emails = ssm.StringParameter.from_string_parameter_attributes(
             self,

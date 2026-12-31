@@ -23,6 +23,10 @@ _Avoid_: Joined, invited, active (active means not deactivated)
 The one Traveler who organizes a Trip, fronts every Expense, and receives every Repayment. A Trip has exactly one Conductor.
 _Avoid_: Admin, organizer, cardholder
 
+**Planner**:
+A Conductor who can open the Travel Scout tab to search for award flights. Planner is Travel Scout's word for the same person.
+_Avoid_: Scout user, searcher
+
 ### Itinerary
 
 **Stop**:

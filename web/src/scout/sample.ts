@@ -378,7 +378,7 @@ const rome = brief({
           { label: "To", value: "Rome (FCO)" },
           { label: "Leave", value: "May 20 to 27, 2027" },
           { label: "Cabins", value: "Business up to 75,000 points a seat\nPremium economy up to 45,000" },
-          { label: "Searches", value: "Twice a day, until you mark it booked or stop it" },
+          { label: "Searches", value: "Twice a day, until you mark it booked or pause it" },
         ],
       },
       version: 1,
@@ -407,8 +407,40 @@ const tokyo = brief({
   ],
 });
 
+// ---------- the paused award Brief (#145): off until resumed, its chat still open ----------
+
+const honolulu = brief({
+  thread_id: "sample-honolulu",
+  title: "Two of us, Seattle to Honolulu in October",
+  status: "paused",
+  approved_version: 1,
+  messages: [
+    message("planner", "Two of us, Seattle to Honolulu, any week in October. Economy with points.", "2027-01-01T17:00:00Z"),
+    message("brief card", "Here's the Brief. Approve it and I'll start searching twice a day.", "2027-01-01T17:00:20Z", {
+      card: {
+        version: 1,
+        rows: [
+          { label: "Travelers", value: "2, flying together" },
+          { label: "From", value: "Seattle (SEA)" },
+          { label: "To", value: "Honolulu (HNL)" },
+          { label: "Leave", value: "October 1 to 24, 2027" },
+          { label: "Cabins", value: "Economy up to 25,000 points a seat" },
+          { label: "Searches", value: "Twice a day, until you mark it booked or pause it" },
+        ],
+      },
+      version: 1,
+    }),
+    message("approved", "Approved version 1. Searching twice a day.", "2027-01-01T17:01:00Z", { version: 1 }),
+    message(
+      "paused",
+      "Paused. This Brief won't search, build Proposals or send alerts until you resume it. You can still change it here.",
+      "2027-01-02T08:30:00Z",
+    ),
+  ],
+});
+
 /** Newest first, as Scout lists them. */
-const SAMPLE_BRIEFS: Thread[] = [tokyo, rome, london, lisbon];
+const SAMPLE_BRIEFS: Thread[] = [tokyo, rome, london, lisbon, honolulu];
 
 function find(id: string): Thread {
   const found = SAMPLE_BRIEFS.find((t) => t.thread_id === id);
@@ -459,7 +491,8 @@ export function sampleScoutApi(): ScoutApi {
     say: readOnly,
     approve: readOnly,
     booked: readOnly,
-    stop: readOnly,
+    pause: readOnly,
+    resume: readOnly,
     answerStretch: readOnly,
     openProposal: async (id: string, proposalId: string) => opened(find(id), proposalId),
     threads: async () => ({

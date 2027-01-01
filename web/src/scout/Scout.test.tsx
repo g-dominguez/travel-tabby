@@ -38,8 +38,11 @@ function thread(overrides: Partial<Thread> = {}): Thread {
   };
 }
 
-/** Scout's chat API, holding one thread. Records what's sent to it. */
-function fakeScout(start: Thread, opened?: OpenedProposal) {
+/**
+ * Scout's chat API, holding one thread. Records what's sent to it. `after` gives the thread Scout answers
+ * with for a POST to one of the Brief's actions ("pause", "resume", "approve", ...).
+ */
+function fakeScout(start: Thread, opened?: OpenedProposal, after: Record<string, (t: Thread) => Thread> = {}) {
   let current = start;
   const sent: { method: string; url: string; body: any; authorization?: string }[] = [];
   vi.stubGlobal(
@@ -59,6 +62,11 @@ function fakeScout(start: Thread, opened?: OpenedProposal) {
           ...current,
           messages: [...current.messages, message("planner", body.text), message("question", "Which cabin?")],
         };
+        return Response.json(current);
+      }
+      const action = url.startsWith(`${SCOUT}/briefs/t1/`) ? url.slice(`${SCOUT}/briefs/t1/`.length) : "";
+      if (method === "POST" && after[action]) {
+        current = after[action](current);
         return Response.json(current);
       }
       if (opened && url === `${SCOUT}/briefs/t1/proposals/${opened.proposal.proposal_id}/open` && method === "POST") {
@@ -233,4 +241,137 @@ test("a Cash Brief's fares link to their search only when it's an https address"
   expect(within(safe).getByRole("link", { name: "Search on Google Flights" })).toHaveAttribute("href", "https://flights.example/search");
   expect(within(sneaky).queryByRole("link")).not.toBeInTheDocument();
   expect(within(sneaky).getByText("Search on Google Flights")).toBeInTheDocument();
+});
+
+// ---------- Pause and Resume (#145) ----------
+
+const card = (version: number) =>
+  message("brief card", `Here's version ${version} of the Brief.`, {
+    card: { version, rows: [{ label: "Route", value: "Nice to LA" }] },
+    version,
+  });
+const running = () => thread({ status: "running", approved_version: 1, messages: [card(1), message("approved", "Version 1 approved.")] });
+const paused = (overrides: Partial<Thread> = {}) =>
+  thread({
+    status: "paused",
+    approved_version: 1,
+    messages: [card(1), message("approved", "Version 1 approved."), message("paused", "Paused. This Brief won't search until you resume it.")],
+    ...overrides,
+  });
+const said = (kind: Message["kind"], text: string, changes: Partial<Thread> = {}) => (t: Thread): Thread => ({
+  ...t,
+  ...changes,
+  messages: [...t.messages, message(kind, text)],
+});
+
+function statusTag() {
+  return screen.getByRole("heading", { level: 2 }).nextElementSibling as HTMLElement;
+}
+
+test("Pause asks first, then pauses the Brief: it shows paused and a Resume button", async () => {
+  const { sent } = fakeScout(running(), undefined, {
+    pause: said("paused", "Paused. This Brief won't search until you resume it.", { status: "paused" }),
+  });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<Scout api={scoutApi(auth, SCOUT)} />);
+  await openBrief();
+
+  expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+
+  expect(confirm).toHaveBeenCalledWith("Pause this Brief? It stops searching until you resume it.");
+  expect(await screen.findByRole("button", { name: "Resume" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+  expect(within(statusTag()).getByText(/^paused, version 1$/)).toBeInTheDocument();
+  expect(within(screen.getByRole("list", { name: "Chat" })).getByText(/^Paused\./)).toBeInTheDocument();
+  expect(sent.at(-1)).toMatchObject({ method: "POST", url: `${SCOUT}/briefs/t1/pause` });
+});
+
+test("saying no to Pause's question sends nothing", async () => {
+  const { sent } = fakeScout(running());
+  vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<Scout api={scoutApi(auth, SCOUT)} />);
+  await openBrief();
+  const before = sent.length;
+
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+
+  expect(sent.length).toBe(before);
+  expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+});
+
+test("Resume turns a paused Brief back on", async () => {
+  const { sent } = fakeScout(paused(), undefined, {
+    resume: said("resumed", "Resumed. Searches start on the next run.", { status: "running" }),
+  });
+  render(<Scout api={scoutApi(auth, SCOUT)} />);
+  await openBrief();
+
+  expect(within(statusTag()).getByText(/^paused, version 1$/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+
+  expect(await screen.findByRole("button", { name: "Pause" })).toBeInTheDocument();
+  expect(within(statusTag()).getByText(/^running, version 1$/)).toBeInTheDocument();
+  expect(within(screen.getByRole("list", { name: "Chat" })).getByText("Resumed. Searches start on the next run.")).toBeInTheDocument();
+  expect(sent.at(-1)).toMatchObject({ method: "POST", url: `${SCOUT}/briefs/t1/resume` });
+});
+
+test("a refused Resume shows Scout's reasons in the chat, and the Brief stays paused", async () => {
+  fakeScout(paused(), undefined, {
+    resume: (t) => ({
+      ...t,
+      messages: [...t.messages, message("not resumed", "This Brief can't resume.", { reasons: ['"arrive by" has passed.'] })],
+    }),
+  });
+  render(<Scout api={scoutApi(auth, SCOUT)} />);
+  await openBrief();
+
+  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+
+  const chat = screen.getByRole("list", { name: "Chat" });
+  expect(await within(chat).findByText("This Brief can't resume.")).toBeInTheDocument();
+  expect(within(chat).getByText('"arrive by" has passed.')).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
+});
+
+test("a paused Brief keeps its chat open: messages, Approve and stretch answers all work", async () => {
+  const stretch = {
+    number: 1, cabin: "business", points_per_seat: 80000, limit_points: 75000, limit_stretch: 10000,
+    flight: "ZZ 1 NCE to LAX", asked_at: "2027-01-02T10:00:00Z", answer: null, answered_at: null,
+  };
+  const { sent } = fakeScout(
+    paused({ pending_version: 2, messages: [...paused().messages, message("stretch question", "May I go up to 80,000?", { stretch }), card(2)] }),
+    undefined,
+    { approve: said("approved", "Version 2 approved and resumed.", { status: "running", approved_version: 2, pending_version: null }) },
+  );
+  render(<Scout api={scoutApi(auth, SCOUT)} />);
+  await openBrief();
+
+  expect(screen.getByLabelText("Message to Travel Scout")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Yes, up to 80,000" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Approve version 2" }));
+
+  expect(await screen.findByText("Version 2 approved and resumed.")).toBeInTheDocument();
+  expect(within(statusTag()).getByText(/^running, version 2$/)).toBeInTheDocument();
+  expect(sent.at(-1)).toMatchObject({ method: "POST", url: `${SCOUT}/briefs/t1/approve`, body: { version: 2 } });
+});
+
+test("a Brief not approved yet has no Pause button, only Booked", async () => {
+  fakeScout(thread({ status: "waiting for approval", pending_version: 1, messages: [card(1)] }));
+  render(<Scout api={scoutApi(auth, SCOUT)} />);
+  await openBrief();
+
+  expect(screen.getByRole("button", { name: "Booked" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
+});
+
+test("an ended Brief locks the chat and has no Pause, Resume or Booked", async () => {
+  fakeScout(thread({ status: "ended", ended_because: "booked", approved_version: 1, messages: [card(1), message("ended", "Booked.")] }));
+  render(<Scout api={scoutApi(auth, SCOUT)} />);
+  await openBrief();
+
+  expect(within(statusTag()).getByText(/ended: booked/)).toBeInTheDocument();
+  expect(screen.queryByLabelText("Message to Travel Scout")).not.toBeInTheDocument();
+  for (const name of ["Pause", "Resume", "Booked"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
 });

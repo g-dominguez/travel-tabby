@@ -71,6 +71,7 @@ test("the sample Scout says it's sample data, turns off New Brief, and lists its
   expect(screen.getByRole("button", { name: /Porto to London, one way, June 14.*running/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Two of us, Boston to Rome.*version 1 to approve/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Chicago to Tokyo.*drafting/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Seattle to Honolulu.*paused/ })).toBeInTheDocument();
 
   await settle();
   expect(leftTheApp).toEqual([]);
@@ -97,6 +98,22 @@ test("the Brief waiting for approval shows its Brief card, and approving it only
 
   expect(await screen.findByText(/sample Brief, so it can't be changed/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Approve version 1" })).toBeInTheDocument();
+  await settle();
+  expect(leftTheApp).toEqual([]);
+});
+
+test("the paused Brief shows paused and a Resume button, and resuming it only says the sample can't change", async () => {
+  const { leftTheApp } = demoBackend();
+  await openScout();
+  await openBrief(/Seattle to Honolulu/);
+
+  expect(screen.getByText(/^paused, version 1$/)).toBeInTheDocument();
+  expect(screen.getByText(/^Paused\./)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+
+  expect(await screen.findByText(/sample Brief, so it can't be changed/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Resume" })).toBeInTheDocument();
   await settle();
   expect(leftTheApp).toEqual([]);
 });

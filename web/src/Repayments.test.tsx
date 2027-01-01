@@ -74,8 +74,7 @@ function fakeApi({ travelers = [OLIVIA, MAX, THEO] as Traveler[], repayments = [
           .map((t) => {
             const repaid = repayments.filter((r) => r.travelerId === t.id).reduce((sum, r) => sum + r.amount, 0);
             const balance = 100_00 - repaid;
-            const status = repaid === 0 ? "Unpaid" : balance > 0 ? "Partially paid" : balance === 0 ? "Paid" : "Credit";
-            return { travelerId: t.id, name: t.name, active: t.active, signIn: "signedIn", shares: 100_00, repaid, balance, status };
+            return { travelerId: t.id, name: t.name, active: t.active, signIn: "signedIn", shares: 100_00, repaid, balance };
           });
         return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received, outstanding: 0 }, travelers: rows });
       }
@@ -302,7 +301,6 @@ test("a Traveler's chip shows their figures, then only their Repayments, newest 
   chip("Theo");
 
   const summary = screen.getByRole("region", { name: "Theo's Balance" });
-  expect(summary).toHaveTextContent("Partially paid");
   expect(summary).toHaveTextContent("Shares100.00");
   expect(summary).toHaveTextContent("Repaid50.00");
   expect(summary).toHaveTextContent("Balance50.00");
@@ -318,7 +316,7 @@ test("a Traveler with no Repayments still has a chip, with their figures and not
   await screen.findByRole("group", { name: "Traveler" });
   chip("Max");
 
-  expect(screen.getByRole("region", { name: "Max's Balance" })).toHaveTextContent("Unpaid");
+  expect(screen.getByRole("region", { name: "Max's Balance" })).toHaveTextContent("Balance100.00");
   expect(screen.getByText("No Repayments yet.")).toBeInTheDocument();
   expect(listed()).toEqual([]);
 });
@@ -339,7 +337,7 @@ test("recording a Repayment from a Traveler's chip updates their figures and kee
   fireEvent.submit(screen.getByRole("button", { name: "Save Repayment" }));
 
   await waitFor(() => expect(screen.getByRole("region", { name: "Theo's Balance" })).toHaveTextContent("Repaid100.00"));
-  expect(screen.getByRole("region", { name: "Theo's Balance" })).toHaveTextContent("Paid");
+  expect(screen.getByRole("region", { name: "Theo's Balance" })).toHaveTextContent("BalanceSettled up");
   expect(chips().on).toBe("Theo");
   expect(listed()).toHaveLength(2);
 });

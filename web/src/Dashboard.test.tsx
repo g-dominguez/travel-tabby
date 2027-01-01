@@ -8,9 +8,9 @@ const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClie
 const DASHBOARD = {
   totals: { totalCharged: 340_00, conductorShares: 140_00, owedByOthers: 200_00, received: 190_00, outstanding: 40_00 },
   travelers: [
-    { travelerId: "max", name: "Max", active: false, signIn: "signedIn", shares: 100_00, repaid: 130_00, balance: -30_00, status: "Credit" },
-    { travelerId: "theo", name: "Theo", active: true, signIn: "notSignedIn", shares: 100_00, repaid: 60_00, balance: 40_00, status: "Partially paid" },
-    { travelerId: "uma", name: "Uma", active: true, signIn: "noEmail", shares: 0, repaid: 0, balance: 0, status: null },
+    { travelerId: "max", name: "Max", active: false, signIn: "signedIn", shares: 100_00, repaid: 130_00, balance: -30_00 },
+    { travelerId: "theo", name: "Theo", active: true, signIn: "notSignedIn", shares: 100_00, repaid: 60_00, balance: 40_00 },
+    { travelerId: "uma", name: "Uma", active: true, signIn: "noEmail", shares: 0, repaid: 0, balance: 0 },
   ],
 };
 
@@ -48,7 +48,7 @@ function fakeApi({ isConductor }: { isConductor: boolean }) {
       if (url === "/api/trips/europe/expenses") return Response.json({ expenses: [], byCategory: [] });
       if (url === "/api/trips/europe/repayments") return Response.json({ repayments: [] });
       if (url === "/api/trips/europe/balance")
-        return Response.json({ totalShares: 0, totalRepaid: 0, balance: 0, status: null, howToPay: "", repayments: [] });
+        return Response.json({ totalShares: 0, totalRepaid: 0, balance: 0, howToPay: "", repayments: [] });
       if (url === "/api/trips/europe/dashboard") {
         if (!isConductor) return Response.json({ error: "only the Conductor can do that" }, { status: 403 });
         return Response.json(DASHBOARD);
@@ -78,7 +78,7 @@ test("the Conductor sees the Trip's totals", async () => {
   ]);
 });
 
-test("the Conductor sees a row per other Traveler, with whether they've signed in and deactivated ones marked, Credits not shown as negative", async () => {
+test("the Conductor sees a row per other Traveler, with whether they've signed in and deactivated ones marked, and who owes whom", async () => {
   fakeApi({ isConductor: true });
   render(<App />);
   await openTab("Expenses");
@@ -89,9 +89,10 @@ test("the Conductor sees a row per other Traveler, with whether they've signed i
     .slice(1) // the header
     .map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent));
   expect(rows).toEqual([
-    ["Max (deactivated) Signed in", "100.00", "130.00", "30.00 Credit", "Credit"],
-    ["Theo Not signed in yet", "100.00", "60.00", "40.00", "Partially paid"],
-    ["Uma No email yet", "0.00", "0.00", "0.00", "—"],
+    // Max overpaid, so the Conductor owes Max: never a negative amount, never a Credit.
+    ["Max (deactivated) Signed in", "100.00", "130.00", "30.00 You owe them"],
+    ["Theo Not signed in yet", "100.00", "60.00", "40.00"],
+    ["Uma No email yet", "0.00", "0.00", "Settled up"],
   ]);
   expect(table).not.toHaveTextContent("Olivia");
 });

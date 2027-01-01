@@ -64,7 +64,7 @@ function fakeApi({ isConductor }: { isConductor: boolean }) {
       if (url === "/api/trips/europe/checklist")
         return Response.json({ you: { id: "me", canWrite: true, canManageGroupItems: isConductor }, mine: [], shared: [], groupItems: [] });
       if (url === "/api/trips/europe/balance")
-        return Response.json({ totalShares: 100_00, totalRepaid: 0, balance: 100_00, status: "Unpaid", howToPay: "", repayments: [] });
+        return Response.json({ totalShares: 100_00, totalRepaid: 0, balance: 100_00, howToPay: "", repayments: [] });
       if (url === "/api/trips/europe/dashboard")
         return Response.json({
           totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 },

@@ -46,19 +46,19 @@ def test_after_a_reset_the_demo_conductor_sees_a_populated_dashboard(api: Api):
     assert len(response.body["travelers"]) >= 4
 
 
-def test_the_seed_shows_every_repayment_status(api: Api):
+def test_the_seed_shows_lines_that_owe_are_owed_and_are_settled(api: Api):
     demo_seed.reset(TODAY)
 
     trip_id = demo_trip(api, CONDUCTOR)
     rows = api("GET", f"/api/trips/{trip_id}/dashboard", claims=CONDUCTOR).body["travelers"]
 
-    # Worked out by hand from the seed's Expenses and Repayments.
-    assert {row["name"]: (row["balance"], row["status"]) for row in rows} == {
-        "Jamie": (410_61, "Partially paid"),
-        "Lena": (629_21, "Unpaid"),
-        "Omar": (404_71, "Partially paid"),
-        "Priya": (0, "Paid"),
-        "Theo": (-30_29, "Credit"),
+    # Worked out by hand from the seed's Expenses and Repayments. Theo overpaid: the Conductor owes him.
+    assert {row["name"]: row["balance"] for row in rows} == {
+        "Jamie": 410_61,
+        "Lena": 629_21,
+        "Omar": 404_71,
+        "Priya": 0,
+        "Theo": -30_29,
     }
 
 
@@ -78,12 +78,7 @@ def test_the_demo_traveler_sees_their_own_expenses_and_balance(api: Api):
         "Lisbon to Porto train",
         "Sintra palace tickets",
     ]
-    assert (balance["totalShares"], balance["totalRepaid"], balance["balance"], balance["status"]) == (
-        810_61,
-        400_00,
-        410_61,
-        "Partially paid",
-    )
+    assert (balance["totalShares"], balance["totalRepaid"], balance["balance"]) == (810_61, 400_00, 410_61)
     assert [r["amount"] for r in balance["repayments"]] == [400_00]
 
 

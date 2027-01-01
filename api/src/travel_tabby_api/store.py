@@ -287,6 +287,9 @@ class Expense:
     """The Stop this Expense is linked to, or "" if none."""
     plan_id: str = ""
     """The Plan this Expense is linked to, or "" if none."""
+    payer_id: str | None = None
+    """The Traveler who paid it. None only for an Expense saved before Payers existed: the
+    Conductor paid those (ADR 0012), and the money code reads None that way. New ones always have one."""
 
 
 def add_expense(trip_id: str, expense: Expense) -> None:
@@ -417,7 +420,7 @@ def _expense_item(trip_id: str, expense: Expense) -> dict:
         "shares": [{"traveler": s.traveler_id, "amount": s.amount} for s in expense.shares],
         "stopId": expense.stop_id,
         "planId": expense.plan_id,
-    }
+    } | ({"payer": expense.payer_id} if expense.payer_id is not None else {})
 
 
 def expenses(trip_id: str) -> list[Expense]:
@@ -444,6 +447,7 @@ def _expense_from(item: dict) -> Expense:
         # Expenses saved before links existed have neither field.
         stop_id=item.get("stopId", ""),
         plan_id=item.get("planId", ""),
+        payer_id=item.get("payer"),  # Not there on Expenses saved before ADR 0012.
     )
 
 
@@ -451,11 +455,15 @@ def _expense_from(item: dict) -> Expense:
 class Repayment:
     id: str
     traveler_id: str
+    """Who sent it."""
     amount: int
     date: str
     method: str
     note: str
     last_updated: str
+    recipient_id: str | None = None
+    """Who received it. None only for a Repayment saved before ADR 0012: those all went to the
+    Conductor, and the money code reads None that way. New ones always have one."""
 
 
 def add_repayment(trip_id: str, repayment: Repayment) -> None:
@@ -509,7 +517,7 @@ def _repayment_item(trip_id: str, repayment: Repayment) -> dict:
         "method": repayment.method,
         "note": repayment.note,
         "lastUpdated": repayment.last_updated,
-    }
+    } | ({"recipient": repayment.recipient_id} if repayment.recipient_id is not None else {})
 
 
 def _repayment_from(item: dict) -> Repayment:
@@ -521,6 +529,7 @@ def _repayment_from(item: dict) -> Repayment:
         method=item["method"],
         note=item["note"],
         last_updated=item["lastUpdated"],
+        recipient_id=item.get("recipient"),  # Not there on Repayments saved before ADR 0012.
     )
 
 

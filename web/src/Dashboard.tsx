@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { apiGet, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { formatAmount } from "./expenses";
-import type { RepaymentStatus } from "./repayments";
 import { StubItem, Ticket } from "./Ticket";
 import { SIGN_IN_LABELS, type SignIn, type Trip } from "./trips";
 import { Loading, Problem } from "./ui";
@@ -16,7 +15,7 @@ export type DashboardData = {
     conductorShares: number;
     owedByOthers: number;
     received: number;
-    /** What Travelers still owe. One Traveler's Credit doesn't reduce it. */
+    /** What Travelers still owe the Conductor. What the Conductor owes one Traveler doesn't reduce it. */
     outstanding: number;
   };
   /** Every Traveler but the Conductor, deactivated ones included. */
@@ -27,9 +26,8 @@ export type DashboardData = {
     signIn: SignIn;
     shares: number;
     repaid: number;
-    /** Shares minus Repayments. Negative is a Credit. */
+    /** Their line with the Conductor. Positive: they owe the Conductor. Negative: the Conductor owes them. */
     balance: number;
-    status: RepaymentStatus | null;
   }[];
 };
 
@@ -96,33 +94,17 @@ function TotalsTicket({ totals, currency }: { totals: DashboardData["totals"]; c
   );
 }
 
-/** A Balance. A Credit is shown as a positive amount the Conductor owes back, never as a negative debt. */
+/** A Traveler's line with the Conductor. What the Conductor owes them is shown as a positive amount, never as a negative debt. */
 export function BalanceAmount({ balance }: { balance: number }) {
-  if (balance >= 0) return <>{formatAmount(balance)}</>;
+  if (balance === 0) return <span className="font-sans font-normal text-muted">Settled up</span>;
+  if (balance > 0) return <>{formatAmount(balance)}</>;
   return (
     <>
       {formatAmount(-balance)}
-      <span className="block font-sans font-normal text-muted"> Credit</span>
+      <span className="block font-sans font-normal text-muted"> You owe them</span>
     </>
   );
 }
-
-/** A Repayment Status as a small pill, or a dash before there is one. */
-export function StatusBadge({ status }: { status: RepaymentStatus | null }) {
-  if (!status) return <>—</>;
-  return (
-    <span
-      className={`inline-block rounded-full px-1 py-0.5 text-[10px] font-bold leading-tight ${
-        NEEDS_PAYING.includes(status) ? "bg-accent-text text-white" : "bg-bg text-brand"
-      }`}
-    >
-      {status}
-    </span>
-  );
-}
-
-/** Repayment Statuses that still need something from the Traveler stand out in pink. */
-const NEEDS_PAYING: (RepaymentStatus | null)[] = ["Unpaid", "Partially paid"];
 
 /** A row per Traveler: a table, so the amounts line up in columns. */
 function TravelerBalances({
@@ -147,9 +129,6 @@ function TravelerBalances({
                 <th className="py-2 pl-1 text-right font-bold">Shares</th>
                 <th className="py-2 pl-1 text-right font-bold">Repaid</th>
                 <th className="py-2 pl-1 text-right font-bold">Balance</th>
-                <th className="py-2 pl-1 font-bold">
-                  <span className="sr-only">Status</span>
-                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line border-t border-line">
@@ -168,9 +147,6 @@ function TravelerBalances({
                   <td className={figure}>{formatAmount(row.repaid)}</td>
                   <td className={`${figure} font-bold`}>
                     <BalanceAmount balance={row.balance} />
-                  </td>
-                  <td className="py-3 pl-1 text-right">
-                    <StatusBadge status={row.status} />
                   </td>
                 </tr>
               ))}

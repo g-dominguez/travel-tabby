@@ -6,9 +6,7 @@ Travelers are identified by plain string IDs, so this module knows nothing
 about the store or the API.
 """
 
-from collections import defaultdict
 from dataclasses import dataclass
-from enum import StrEnum
 
 
 @dataclass(frozen=True)
@@ -21,17 +19,19 @@ class Share:
 
 @dataclass(frozen=True)
 class Expense:
-    """Just the money side of an Expense: its total and how it's split."""
+    """Just the money side of an Expense: its total, how it's split, and who paid it."""
 
     total: int
     shares: list[Share]
+    payer: str
 
 
 @dataclass(frozen=True)
 class Repayment:
-    """Money one Traveler sent the Conductor outside the app."""
+    """Money one Traveler sent another outside the app."""
 
-    traveler: str
+    sender: str
+    recipient: str
     amount: int
 
 
@@ -42,18 +42,18 @@ class InvalidShares(ValueError):
 NO_SHARES = "An Expense needs at least one Share"
 
 
-def even_split(total: int, included: list[str], conductor: str) -> list[Share]:
+def even_split(total: int, included: list[str], payer: str) -> list[Share]:
     """Split a total evenly; Shares always sum exactly to the total.
 
-    Everyone gets the rounded-down amount. The Conductor's Share absorbs the
-    leftover cents; if the Conductor isn't included, the leftover goes one cent
+    Everyone gets the rounded-down amount. The Payer's Share absorbs the
+    leftover cents; if the Payer isn't included, the leftover goes one cent
     at a time to the included Travelers in the order given.
     """
     if not included:
         raise InvalidShares(NO_SHARES)
     each, leftover = divmod(total, len(included))
-    if conductor in included:
-        return [Share(t, each + leftover if t == conductor else each) for t in included]
+    if payer in included:
+        return [Share(t, each + leftover if t == payer else each) for t in included]
     return [Share(t, each + 1 if i < leftover else each) for i, t in enumerate(included)]
 
 
@@ -76,86 +76,43 @@ def validate_shares(total: int, shares: list[Share]) -> None:
         raise InvalidShares(f"Shares add up to {added} cents, but the total is {total} cents")
 
 
-def balance(shares: list[int], repayments: list[int]) -> int:
-    """What one Traveler still owes the Conductor: their Shares minus their Repayments.
-
-    Repayments count against the whole Balance, never a particular Expense.
-    A negative Balance is a Credit.
-    """
-    return sum(shares) - sum(repayments)
+def shares_paid_by(traveler: str, payer: str, expenses: list[Expense]) -> int:
+    """The traveler's Shares in Expenses the payer paid: what they owe the payer before any netting."""
+    return sum(s.amount for e in expenses if e.payer == payer for s in e.shares if s.traveler == traveler)
 
 
-class RepaymentStatus(StrEnum):
-    """Derived from a Traveler's Balance and Repayments, never set by hand."""
-
-    UNPAID = "Unpaid"
-    PARTIALLY_PAID = "Partially paid"
-    PAID = "Paid"
-    CREDIT = "Credit"
+def sent(sender: str, recipient: str, repayments: list[Repayment]) -> int:
+    """Everything the sender has repaid the recipient."""
+    return sum(r.amount for r in repayments if r.sender == sender and r.recipient == recipient)
 
 
-def repayment_status(shares: list[int], repayments: list[int]) -> RepaymentStatus | None:
-    """One Traveler's status. None when they have no Shares and no Repayments yet."""
-    owed = balance(shares, repayments)
-    if owed < 0:
-        return RepaymentStatus.CREDIT
-    if owed > 0:
-        return RepaymentStatus.PARTIALLY_PAID if repayments else RepaymentStatus.UNPAID
-    return RepaymentStatus.PAID if shares else None
-
-
-@dataclass(frozen=True)
-class TravelerBalance:
-    total_shares: int
-    total_repaid: int
-    balance: int  # negative is a Credit
-    status: RepaymentStatus | None  # None until they have a Share or a Repayment
-
-
-def balance_for(
-    traveler: str, expenses: list[Expense], repayments: list[Repayment], conductor: str
-) -> TravelerBalance | None:
-    """One Traveler's position, worked out from the Trip's whole Expenses and Repayments.
-
-    None for the Conductor: everything is owed to them (ADR 0002), so they have no Balance.
-    """
-    if traveler == conductor:
-        return None
-    shares = [s.amount for e in expenses for s in e.shares if s.traveler == traveler]
-    repaid = [r.amount for r in repayments if r.traveler == traveler]
-    return TravelerBalance(
-        total_shares=sum(shares),
-        total_repaid=sum(repaid),
-        balance=balance(shares, repaid),
-        status=repayment_status(shares, repaid),
-    )
+def pair_balance(a: str, b: str, expenses: list[Expense], repayments: list[Repayment]) -> int:
+    """What A owes B, netted into one figure (ADR 0012): positive means A owes B, negative means
+    B owes A, zero means they're settled up. Nothing is rerouted through anyone else."""
+    owed = shares_paid_by(a, b, expenses) - shares_paid_by(b, a, expenses)
+    return owed - sent(a, b, repayments) + sent(b, a, repayments)
 
 
 @dataclass(frozen=True)
 class DashboardTotals:
-    total_charged: int  # every Expense total
-    conductor_shares: int  # the Conductor's own trip cost
-    owed_by_others: int  # every other Traveler's Shares
-    received: int  # every Repayment
-    outstanding: int  # what Travelers still owe; a Credit doesn't offset someone else's debt
+    """The Conductor's own side of every pair they're in (ADR 0012)."""
+
+    total_charged: int  # every Expense the Conductor paid
+    conductor_shares: int  # the Conductor's own trip cost: their Shares in any Expense
+    owed_by_others: int  # everyone else's Shares in Expenses the Conductor paid
+    received: int  # every Repayment sent to the Conductor
+    outstanding: int  # what others still owe the Conductor; one person's overpayment doesn't offset another's debt
 
 
 def dashboard_totals(expenses: list[Expense], repayments: list[Repayment], conductor: str) -> DashboardTotals:
-    shares_by_traveler: dict[str, list[int]] = defaultdict(list)
-    for expense in expenses:
-        for share in expense.shares:
-            shares_by_traveler[share.traveler].append(share.amount)
-    repaid_by_traveler: dict[str, list[int]] = defaultdict(list)
-    for repayment in repayments:
-        repaid_by_traveler[repayment.traveler].append(repayment.amount)
-
-    # The Conductor has Shares but no Balance.
-    others = (set(shares_by_traveler) | set(repaid_by_traveler)) - {conductor}
-    balances = [balance(shares_by_traveler[t], repaid_by_traveler[t]) for t in others]
+    others = {s.traveler for e in expenses for s in e.shares} | {e.payer for e in expenses}
+    others |= {r.sender for r in repayments} | {r.recipient for r in repayments}
+    others.discard(conductor)
+    lines = [pair_balance(other, conductor, expenses, repayments) for other in others]
     return DashboardTotals(
-        total_charged=sum(expense.total for expense in expenses),
-        conductor_shares=sum(shares_by_traveler[conductor]),
-        owed_by_others=sum(sum(shares_by_traveler[t]) for t in others),
-        received=sum(repayment.amount for repayment in repayments),
-        outstanding=sum(b for b in balances if b > 0),
+        total_charged=sum(e.total for e in expenses if e.payer == conductor),
+        conductor_shares=sum(s.amount for e in expenses for s in e.shares if s.traveler == conductor),
+        owed_by_others=sum(s.amount for e in expenses if e.payer == conductor for s in e.shares if s.traveler != conductor),
+        received=sum(r.amount for r in repayments if r.recipient == conductor),
+        outstanding=sum(line for line in lines if line > 0),
     )

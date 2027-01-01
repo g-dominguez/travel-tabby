@@ -18,16 +18,15 @@ export type ConductorRepayment = Repayment & { travelerId: string; name: string 
 /** What the app sends to record or edit a Repayment. */
 export type RepaymentRequest = Omit<Repayment, "id" | "lastUpdated"> & { travelerId: string };
 
-export type RepaymentStatus = "Unpaid" | "Partially paid" | "Paid" | "Credit";
-
-/** What a Traveler gets from GET .../balance. Worked out by the API on every read, never stored. */
+/** What a Traveler gets from GET .../balance: their line with the Conductor (ADR 0012).
+ * Worked out by the API on every read, never stored. */
 export type MyBalance = {
+  /** Their Shares in Expenses the Conductor paid. */
   totalShares: number;
+  /** What they've repaid the Conductor. */
   totalRepaid: number;
-  /** Shares minus Repayments. Negative is a Credit. */
+  /** Positive: they owe the Conductor. Negative: the Conductor owes them. Zero: settled up. */
   balance: number;
-  /** null until they have a Share or a Repayment. */
-  status: RepaymentStatus | null;
   howToPay: string;
   /** Newest first. */
   repayments: Repayment[];

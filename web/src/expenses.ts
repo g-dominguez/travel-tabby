@@ -1,6 +1,6 @@
 /** The API's Expense shapes (see api/src/travel_tabby_api/handler.py; ADR 0003 explains the copy). */
 
-export const CATEGORIES = ["Lodging", "Flights", "Trains", "Activities", "Other"] as const;
+export const CATEGORIES = ["Lodging", "Flights", "Trains", "Activities", "Food", "Other"] as const;
 
 export type Share = { travelerId: string; name: string; amount: number };
 

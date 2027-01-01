@@ -14,7 +14,7 @@ from travel_tabby_api.roster import roster_order
 from travel_tabby_api.store import Expense, Plan, Stop, Traveler
 from travel_tabby_api.trip_details import BadRequest, checked_date, expect_fields, required
 
-CATEGORIES = ("Lodging", "Flights", "Trains", "Activities", "Other")
+CATEGORIES = ("Lodging", "Flights", "Trains", "Activities", "Food", "Other")
 DESCRIPTION_MAX = 200
 BOOKING_REF_MAX = 1000
 PRIVATE_NOTE_MAX = 2000
@@ -39,8 +39,10 @@ class Details:
 FIELDS = {"description", "dateCharged", "total", "category", "bookingRef", "privateNote", "evenAmong", "shares", "stopId", "planId"}
 
 
-def expense(body: Any, travelers: list[Traveler], had_shares: frozenset[str] = frozenset()) -> Details:
+def expense(body: Any, travelers: list[Traveler], payer: str, had_shares: frozenset[str] = frozenset()) -> Details:
     """An Expense from an add or edit request. The whole Expense is sent every time, Shares included.
+
+    payer: who paid it, whose Share absorbs the leftover cents of an even split.
 
     had_shares: on an edit, the Travelers who already have a Share in this
     Expense. One of them who has since been deactivated may keep it.
@@ -59,7 +61,7 @@ def expense(body: Any, travelers: list[Traveler], had_shares: frozenset[str] = f
         category=category,
         booking_ref=_text(body.get("bookingRef", ""), "bookingRef", BOOKING_REF_MAX),
         private_note=_text(body.get("privateNote", ""), "privateNote", PRIVATE_NOTE_MAX),
-        shares=_shares(body, total, travelers, had_shares),
+        shares=_shares(body, total, travelers, payer, had_shares),
         stop_id=_link_id(body, "stopId"),
         plan_id=_link_id(body, "planId"),
     )
@@ -93,7 +95,7 @@ def _link_id(body: dict, field: str) -> str:
     return value
 
 
-def split(body: Any, travelers: list[Traveler], had_shares: frozenset[str] = frozenset()) -> list[money.Share]:
+def split(body: Any, travelers: list[Traveler], payer: str, had_shares: frozenset[str] = frozenset()) -> list[money.Share]:
     """Just the Shares an add or edit with this body would save, checked the same way.
 
     Only total and evenAmong or shares are read, so this works while the rest
@@ -101,7 +103,7 @@ def split(body: Any, travelers: list[Traveler], had_shares: frozenset[str] = fro
     """
     if not isinstance(body, dict):
         raise BadRequest("the request body must be a JSON object")
-    return _shares(body, _total(body), travelers, had_shares)
+    return _shares(body, _total(body), travelers, payer, had_shares)
 
 
 def _total(body: dict) -> int:
@@ -112,7 +114,7 @@ def _total(body: dict) -> int:
     return total
 
 
-def _shares(body: dict, total: int, travelers: list[Traveler], had_shares: frozenset[str]) -> list[money.Share]:
+def _shares(body: dict, total: int, travelers: list[Traveler], payer: str, had_shares: frozenset[str]) -> list[money.Share]:
     """The Shares asked for: an even split among some Travelers, or explicit amounts."""
     if ("evenAmong" in body) == ("shares" in body):
         raise BadRequest("send evenAmong or shares, not both" if "shares" in body else "send evenAmong or shares")
@@ -125,11 +127,10 @@ def _shares(body: dict, total: int, travelers: list[Traveler], had_shares: froze
         included = [_sharer(i, on_trip, had_shares) for i in dict.fromkeys(ids)]  # dict.fromkeys drops repeats, keeps order
         if not included:
             raise BadRequest(money.NO_SHARES)
-        # Roster order, so when the Conductor isn't included, who gets a
+        # Roster order, so when the Payer isn't included, who gets a
         # leftover cent never depends on the order the client happened to send.
         included.sort(key=roster_order)
-        conductor = next(t.id for t in travelers if t.is_conductor)
-        return money.even_split(total, [t.id for t in included], conductor)
+        return money.even_split(total, [t.id for t in included], payer=payer)
 
     sent = body["shares"]
     if not isinstance(sent, list) or not all(isinstance(s, dict) for s in sent):

@@ -86,7 +86,7 @@ test("the Traveler sees their updated Balance and only the Expenses they have a 
   const after = await readBalance(page);
   expect(after.shares).toBe(before.shares + SHARE);
   expect(after.repaid).toBe(before.repaid + REPAID);
-  // Owed is what's left of the Shares after Repayments; a Credit shows as a negative here.
+  // Owed is what's left of the Shares after Repayments; what the Conductor owes back shows as a negative here.
   expect(after.owed).toBe(after.shares - after.repaid);
 
   await openTab(page, "Expenses");
@@ -128,7 +128,7 @@ async function readBalance(page: Page): Promise<BalanceFigures> {
     return cents(text);
   };
   const headline = (await ticket.getByRole("listitem").first().textContent())!;
-  const owed = cents(headline) * (headline.startsWith("Your Credit") ? -1 : 1);
+  const owed = cents(headline) * (headline.startsWith("You're owed") ? -1 : 1);
   return { owed, shares: await figure(/^Shares/), repaid: await figure(/^Repaid/) };
 }
 

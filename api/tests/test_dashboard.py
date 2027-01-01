@@ -39,7 +39,7 @@ def test_the_conductor_sees_the_trips_totals(api: Api, trip_id: str, who):
     add_expense(api, trip_id, [(who["Olivia"], 100_00), (who["Theo"], 100_00), (who["Max"], 100_00)], "Hotel")
     add_expense(api, trip_id, [(who["Olivia"], 40_00)], "Olivia's train")
     repay(api, trip_id, who["Theo"], 60_00)
-    repay(api, trip_id, who["Max"], 130_00)  # 30.00 more than Max owes: a Credit
+    repay(api, trip_id, who["Max"], 130_00)  # 30.00 more than Max owes: the Conductor owes Max 30.00
 
     totals = dashboard(api, trip_id)["totals"]
 
@@ -48,7 +48,7 @@ def test_the_conductor_sees_the_trips_totals(api: Api, trip_id: str, who):
         "conductorShares": 140_00,
         "owedByOthers": 200_00,
         "received": 190_00,
-        # Only Theo still owes. Max's Credit is Max's, so it doesn't reduce what Theo owes.
+        # Only Theo still owes. What the Conductor owes Max doesn't reduce what Theo owes.
         "outstanding": 40_00,
     }
 
@@ -63,10 +63,10 @@ def test_one_row_per_traveler_other_than_the_conductor_deactivated_ones_included
     rows = dashboard(api, trip_id)["travelers"]
 
     assert rows == [
-        {"travelerId": who["Max"], "name": "Max", "active": False, "signIn": "notSignedIn", "shares": 100_00, "repaid": 130_00, "balance": -30_00, "status": "Credit"},
-        {"travelerId": who["Theo"], "name": "Theo", "active": True, "signIn": "notSignedIn", "shares": 100_00, "repaid": 60_00, "balance": 40_00, "status": "Partially paid"},
+        {"travelerId": who["Max"], "name": "Max", "active": False, "signIn": "notSignedIn", "shares": 100_00, "repaid": 130_00, "balance": -30_00},
+        {"travelerId": who["Theo"], "name": "Theo", "active": True, "signIn": "notSignedIn", "shares": 100_00, "repaid": 60_00, "balance": 40_00},
         # No Shares and no Repayments yet: no status.
-        {"travelerId": who["Uma"], "name": "Uma", "active": True, "signIn": "notSignedIn", "shares": 0, "repaid": 0, "balance": 0, "status": None},
+        {"travelerId": who["Uma"], "name": "Uma", "active": True, "signIn": "notSignedIn", "shares": 0, "repaid": 0, "balance": 0},
     ]
     assert who["Olivia"] not in {row["travelerId"] for row in rows}
 
@@ -106,14 +106,10 @@ def test_totals_follow_edits_and_deletes(api: Api, trip_id: str, who):
         "conductorShares": 60_00,
         "owedByOthers": 180_00,
         "received": 180_00,
-        # Only Uma owes. Theo's 40.00 Credit and Max's 20.00 Credit don't offset it.
+        # Only Uma owes. What the Conductor owes Theo (40.00) and Max (20.00) doesn't offset it.
         "outstanding": 60_00,
     }
-    assert {row["name"]: (row["balance"], row["status"]) for row in body["travelers"]} == {
-        "Max": (-20_00, "Credit"),
-        "Theo": (-40_00, "Credit"),
-        "Uma": (60_00, "Unpaid"),
-    }
+    assert {row["name"]: row["balance"] for row in body["travelers"]} == {"Max": -20_00, "Theo": -40_00, "Uma": 60_00}
 
 
 def test_a_traveler_requesting_the_dashboard_gets_an_error_and_no_data(api: Api, trip_id: str, who):

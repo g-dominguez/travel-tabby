@@ -142,7 +142,7 @@ function fakeApi({
       if (url === "/api/trips/europe/expenses") return Response.json({ expenses: [], byCategory: [] });
       if (url === "/api/trips/europe/repayments") return Response.json({ repayments: [] });
       if (url === "/api/trips/europe/dashboard") return Response.json({ totals: {}, travelers: [] });
-      if (url === "/api/trips/europe/balance") return Response.json({ totalShares: 0, totalRepaid: 0, balance: 0, status: null, howToPay: "", repayments: [] });
+      if (url === "/api/trips/europe/balance") return Response.json({ totalShares: 0, totalRepaid: 0, balance: 0, howToPay: "", repayments: [] });
       return Response.json({ error: "not found" }, { status: 404 });
     }),
   );

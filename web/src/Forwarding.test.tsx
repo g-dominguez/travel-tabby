@@ -60,7 +60,7 @@ function fakeApi({ isConductor = true, receivesEmail = true, address = null as s
         return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 }, travelers: [] });
       }
       if (url.endsWith("/balance")) {
-        return Response.json({ totalShares: 0, totalRepaid: 0, balance: 0, status: null, howToPay: "", repayments: [] });
+        return Response.json({ totalShares: 0, totalRepaid: 0, balance: 0, howToPay: "", repayments: [] });
       }
       return Response.json({ error: "not found" }, { status: 404 });
     }),

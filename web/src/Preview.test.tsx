@@ -24,7 +24,7 @@ const CONDUCTORS_TRIP = {
   ],
 };
 const THEOS_TRIP = { ...TRIP, viewer: { isConductor: false } };
-const THEOS_BALANCE = { totalShares: 100_00, totalRepaid: 60_00, balance: 40_00, status: "Partially paid", howToPay: "Venmo @olivia", repayments: [] };
+const THEOS_BALANCE = { totalShares: 100_00, totalRepaid: 60_00, balance: 40_00, howToPay: "Venmo @olivia", repayments: [] };
 const DASHBOARD = {
   totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 },
   travelers: [],

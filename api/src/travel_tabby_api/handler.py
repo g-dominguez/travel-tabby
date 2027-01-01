@@ -135,7 +135,7 @@ def create_trip(event: Event, caller: Caller) -> Response:
         ],
     )
     store.create_trip(trip)
-    return _json(201, _trip_view(trip, trip.travelers[0]))
+    return _json(201, _trip_view(Viewer(trip=trip, traveler=trip.travelers[0])))
 
 
 @on_trip
@@ -145,8 +145,8 @@ def get_trip(event: Event, viewer: Viewer) -> Response:
     as them doesn't count."""
     if viewer.traveler.first_seen_at is None and _preview_as(event) is None:
         store.record_first_seen(viewer.trip.id, viewer.traveler.id, datetime.now(UTC).isoformat())
-        return _json(200, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
-    return _json(200, _trip_view(viewer.trip, viewer.traveler))
+        return _json(200, _trip_view(replace(viewer, trip=store.get_trip(viewer.trip.id))))
+    return _json(200, _trip_view(viewer))
 
 
 @on_trip
@@ -164,7 +164,7 @@ def edit_trip(event: Event, viewer: Viewer) -> Response:
         end_date=details.end_date,
         how_to_pay=details.how_to_pay,
     )
-    return _json(200, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
+    return _json(200, _trip_view(replace(viewer, trip=store.get_trip(viewer.trip.id))))
 
 
 @on_trip
@@ -188,7 +188,7 @@ def add_traveler(event: Event, viewer: Viewer) -> Response:
         store.add_traveler(viewer.trip.id, traveler)
     except store.EmailTaken:
         raise BadRequest(EMAIL_TAKEN) from None
-    return _json(201, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
+    return _json(201, _trip_view(replace(viewer, trip=store.get_trip(viewer.trip.id))))
 
 
 @on_trip
@@ -216,7 +216,7 @@ def change_traveler(event: Event, viewer: Viewer, traveler_id: str) -> Response:
         )
     except store.EmailTaken:
         raise BadRequest(EMAIL_TAKEN) from None
-    return _json(200, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
+    return _json(200, _trip_view(replace(viewer, trip=store.get_trip(viewer.trip.id))))
 
 
 @on_trip
@@ -231,7 +231,7 @@ def delete_traveler(event: Event, viewer: Viewer, traveler_id: str) -> Response:
         return NOT_FOUND
     roster.check_deletable(traveler, store.expenses(viewer.trip.id), store.repayments(viewer.trip.id), viewer.trip.currency)
     store.delete_traveler(viewer.trip.id, traveler)
-    return _json(200, _trip_view(store.get_trip(viewer.trip.id), viewer.traveler))
+    return _json(200, _trip_view(replace(viewer, trip=store.get_trip(viewer.trip.id))))
 
 
 @on_trip
@@ -369,16 +369,17 @@ def list_expenses(event: Event, viewer: Viewer) -> Response:
     Anyone else gets only the Expenses they have a Share in, showing only their own Share."""
     # Newest charge first; among Expenses charged the same day, the most recently updated first.
     expenses = sorted(store.expenses(viewer.trip.id), key=lambda e: (e.date_charged, e.last_updated), reverse=True)
-    if viewer.is_conductor:
-        return _json(200, {"expenses": [_expense_view(e, viewer.trip) for e in expenses]})
-    mine = [e for e in expenses if _share_of(e, viewer.traveler) is not None]
+    seen = access.expenses_for(viewer, expenses)
+    if viewer.is_conductor:  # Only the response's layout: what's in it, access.expenses_for decided.
+        return _json(200, {"expenses": [_expense_view(e, viewer.trip) for e in seen]})
+    mine = seen
     by_category = {c: 0 for c in expense_details.CATEGORIES}
     for expense in mine:
-        by_category[expense.category] += _share_of(expense, viewer.traveler).amount
+        by_category[expense.category] += expense.my_share
     return _json(
         200,
         {
-            "expenses": [_traveler_expense_view(e, viewer.traveler) for e in mine],
+            "expenses": [_traveler_expense_view(e) for e in mine],
             # The Traveler's own Shares per Category, in the fixed Category order; Categories they have none in are left out.
             "byCategory": [{"category": c, "amount": a} for c, a in by_category.items() if a],
         },
@@ -390,31 +391,23 @@ def get_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
     """One Expense: in full for the Conductor. A Traveler gets it only if they have a Share
     in it; otherwise not-found, exactly as if it didn't exist."""
     expense = store.get_expense(viewer.trip.id, expense_id)
-    if expense is None:
+    seen = access.expense_for(viewer, expense) if expense is not None else None
+    if seen is None:
         return NOT_FOUND
-    if viewer.is_conductor:
-        return _json(200, _expense_view(expense, viewer.trip))
-    if _share_of(expense, viewer.traveler) is None:
-        return NOT_FOUND
-    return _json(200, _traveler_expense_view(expense, viewer.traveler))
+    if isinstance(seen, access.ExpenseForTraveler):
+        return _json(200, _traveler_expense_view(seen))
+    return _json(200, _expense_view(seen, viewer.trip))
 
 
-def _share_of(expense: store.Expense, traveler: store.Traveler) -> store.Share | None:
-    return next((s for s in expense.shares if s.traveler_id == traveler.id), None)
-
-
-def _traveler_expense_view(expense: store.Expense, traveler: store.Traveler) -> dict:
-    """An Expense as a Traveler with a Share in it sees it. Every field is listed by hand:
-    there is deliberately no field for other Travelers' Shares or the private note."""
-    share = _share_of(expense, traveler)
-    assert share is not None, "only for an Expense the Traveler has a Share in"
+def _traveler_expense_view(expense: access.ExpenseForTraveler) -> dict:
+    """An Expense as a Traveler with a Share in it sees it (access.ExpenseForTraveler)."""
     return {
         "id": expense.id,
         "description": expense.description,
         "dateCharged": expense.date_charged,
         "category": expense.category,
         "total": expense.total,
-        "myShare": share.amount,
+        "myShare": expense.my_share,
         "bookingRef": expense.booking_ref,
         "lastUpdated": expense.last_updated,
     }
@@ -457,7 +450,7 @@ def add_repayment(event: Event, viewer: Viewer) -> Response:
     """The Conductor records money a Traveler sent them outside the app."""
     repayment = _repayment(_new_id(), repayment_details.repayment(_body(event), viewer.trip.travelers))
     store.add_repayment(viewer.trip.id, repayment)
-    return _json(201, _conductor_repayment_view(repayment, _names(viewer.trip)))
+    return _json(201, _any_repayment_view(access.repayment_for(viewer, repayment)))
 
 
 @on_trip
@@ -473,7 +466,7 @@ def edit_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
         store.replace_repayment(viewer.trip.id, repayment)
     except store.NoSuchRepayment:
         return NOT_FOUND
-    return _json(200, _conductor_repayment_view(repayment, _names(viewer.trip)))
+    return _json(200, _any_repayment_view(access.repayment_for(viewer, repayment)))
 
 
 @on_trip
@@ -970,20 +963,14 @@ def _plan_price(plan_id: str, viewer: Viewer) -> dict:
 
 
 def _linked_price(expense: store.Expense | None, viewer: Viewer) -> dict:
-    """What a Stop or Plan shows of its linked Expense: the total and the viewer's own Share.
-
-    A Traveler with no Share in it gets nothing at all, not even that there is an
-    Expense: they never see an Expense they have no Share in. The Conductor sees
-    every linked Expense, with myShare only if they have a Share in it."""
-    if expense is None:
+    """What a Stop or Plan shows of its linked Expense (access.linked_price): nothing if there is none to see."""
+    price = access.linked_price(viewer, expense) if expense is not None else None
+    if price is None:
         return {}
-    share = _share_of(expense, viewer.traveler)
-    if share is None and not viewer.is_conductor:
-        return {}
-    price = {"id": expense.id, "description": expense.description, "total": expense.total}
-    if share is not None:
-        price["myShare"] = share.amount
-    return {"expense": price}
+    view = {"id": price.id, "description": price.description, "total": price.total}
+    if price.my_share is not None:
+        view["myShare"] = price.my_share
+    return {"expense": view}
 
 
 def _stop_view(stop: store.Stop) -> dict:
@@ -1024,11 +1011,8 @@ def _repayment_view(repayment: store.Repayment) -> dict:
 @on_trip
 def list_repayments(event: Event, viewer: Viewer) -> Response:
     """The Conductor gets every Repayment, each with who it was from. Anyone else gets only their own."""
-    if viewer.is_conductor:
-        names = _names(viewer.trip)
-        repayments = _newest_first(store.repayments(viewer.trip.id))
-        return _json(200, {"repayments": [_conductor_repayment_view(r, names) for r in repayments]})
-    return _json(200, {"repayments": [_repayment_view(r) for r in _own_repayments(viewer)]})
+    seen = access.repayments_for(viewer, _newest_first(store.repayments(viewer.trip.id)))
+    return _json(200, {"repayments": [_any_repayment_view(r) for r in seen]})
 
 
 @on_trip
@@ -1036,13 +1020,17 @@ def get_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
     """One Repayment: any of them for the Conductor. A Traveler gets only their own;
     for anyone else's, not-found, exactly as if it didn't exist."""
     repayment = store.get_repayment(viewer.trip.id, repayment_id)
-    if repayment is None:
+    seen = access.repayment_for(viewer, repayment) if repayment is not None else None
+    if seen is None:
         return NOT_FOUND
-    if viewer.is_conductor:
-        return _json(200, _conductor_repayment_view(repayment, _names(viewer.trip)))
-    if repayment.traveler_id != viewer.traveler.id:
-        return NOT_FOUND
-    return _json(200, _repayment_view(repayment))
+    return _json(200, _any_repayment_view(seen))
+
+
+def _any_repayment_view(seen: access.RepaymentFrom | store.Repayment) -> dict:
+    """A Repayment as access.py let the viewer see it: with who it was from only if it says so."""
+    if isinstance(seen, access.RepaymentFrom):
+        return _repayment_view(seen.repayment) | {"travelerId": seen.repayment.traveler_id, "name": seen.name}
+    return _repayment_view(seen)
 
 
 @on_trip
@@ -1061,7 +1049,7 @@ def my_balance(event: Event, viewer: Viewer) -> Response:
             "balance": mine.balance,
             "status": mine.status and mine.status.value,  # None (null) until they have a Share or a Repayment
             "howToPay": viewer.trip.how_to_pay,
-            "repayments": [_repayment_view(r) for r in _own_repayments(viewer)],
+            "repayments": [_any_repayment_view(r) for r in access.repayments_for(viewer, _newest_first(store.repayments(viewer.trip.id)))],
         },
     )
 
@@ -1193,10 +1181,6 @@ def _conductor_id(trip: store.Trip) -> str:
     return next(t.id for t in trip.travelers if t.is_conductor)
 
 
-def _own_repayments(viewer: Viewer) -> list[store.Repayment]:
-    return _newest_first(r for r in store.repayments(viewer.trip.id) if r.traveler_id == viewer.traveler.id)
-
-
 def _newest_first(repayments: Iterable[store.Repayment]) -> list[store.Repayment]:
     """Newest first; among Repayments on the same day, the most recently updated first."""
     return sorted(repayments, key=lambda r: (r.date, r.last_updated), reverse=True)
@@ -1206,18 +1190,13 @@ def _names(trip: store.Trip) -> dict[str, str]:
     return {t.id: t.name for t in trip.travelers}
 
 
-def _conductor_repayment_view(repayment: store.Repayment, names: dict[str, str]) -> dict:
-    """A Repayment as the Conductor sees it: also who it was from."""
-    return _repayment_view(repayment) | {"travelerId": repayment.traveler_id, "name": names[repayment.traveler_id]}
-
-
 EMAIL_TAKEN = "someone with that email is already on this Trip"
 
 
-def _trip_view(trip: store.Trip, traveler: store.Traveler) -> dict:
+def _trip_view(viewer: Viewer) -> dict:
     """What a Traveler sees of a Trip. The roster is the names of active Travelers only.
     The Conductor also gets every Traveler's details, deactivated ones too, to manage them."""
-    travelers = sorted(trip.travelers, key=roster.roster_order)
+    trip = viewer.trip
     view = {
         "id": trip.id,
         "name": trip.name,
@@ -1225,10 +1204,11 @@ def _trip_view(trip: store.Trip, traveler: store.Traveler) -> dict:
         "endDate": trip.end_date,
         "currency": trip.currency,
         "howToPay": trip.how_to_pay,
-        "roster": [{"name": t.name} for t in travelers if t.active],
-        "viewer": {"isConductor": traveler.is_conductor},
+        "roster": [{"name": t.name} for t in sorted(trip.travelers, key=roster.roster_order) if t.active],
+        "viewer": {"isConductor": viewer.is_conductor},
     }
-    if traveler.is_conductor:
+    details = access.roster_detail_for(viewer)
+    if details is not None:
         view["travelers"] = [
             {
                 "id": t.id,
@@ -1238,7 +1218,7 @@ def _trip_view(trip: store.Trip, traveler: store.Traveler) -> dict:
                 "active": t.active,
                 "signIn": roster.sign_in(t),
             }
-            for t in travelers
+            for t in sorted(details, key=roster.roster_order)
         ]
     return view
 

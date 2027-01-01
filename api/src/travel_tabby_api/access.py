@@ -4,6 +4,10 @@ Every request about a Trip goes through viewer_for: it turns the signed-in
 Caller into their Traveler on that Trip. A Caller who isn't on the Trip gets
 None, and handlers answer that exactly like a Trip that doesn't exist, so the
 API never reveals whether a Trip exists to someone who isn't on it.
+
+This module is also the one place that decides what a Viewer sees of the Trip's
+money and roster (issue #148). It returns the data itself, narrowed to what the
+Viewer may see, so a route only fetches from the store and serialises the answer.
 """
 
 from dataclasses import dataclass
@@ -110,3 +114,103 @@ def sees_everyones_ticks(viewer: Viewer) -> bool:
     """Whether the viewer sees who has ticked each Group Item: only the Conductor, to follow up,
     and not in a preview, which shows only the previewed Traveler's own ticks (ADR 0009)."""
     return viewer.is_conductor and not viewer.is_preview
+
+
+@dataclass(frozen=True)
+class ExpenseForTraveler:
+    """An Expense as a Traveler with a Share in it sees it. There is deliberately no field
+    for other Travelers' Shares or the private note: what isn't here can't be shown."""
+
+    id: str
+    description: str
+    date_charged: str
+    category: str
+    total: int
+    my_share: int
+    booking_ref: str
+    last_updated: str
+
+
+def expenses_for(viewer: Viewer, expenses: list[store.Expense]) -> list[store.Expense] | list[ExpenseForTraveler]:
+    """The Expenses the viewer may see, in the order given: every one in full for the Conductor,
+    and for anyone else only those they have a Share in, showing only their own Share."""
+    return [seen for seen in (expense_for(viewer, e) for e in expenses) if seen is not None]
+
+
+def expense_for(viewer: Viewer, expense: store.Expense) -> store.Expense | ExpenseForTraveler | None:
+    """One Expense as the viewer may see it, or None if they may not see it at all."""
+    if viewer.is_conductor:
+        return expense
+    share = _share_of(expense, viewer.traveler)
+    if share is None:
+        return None
+    return ExpenseForTraveler(
+        id=expense.id,
+        description=expense.description,
+        date_charged=expense.date_charged,
+        category=expense.category,
+        total=expense.total,
+        my_share=share.amount,
+        booking_ref=expense.booking_ref,
+        last_updated=expense.last_updated,
+    )
+
+
+@dataclass(frozen=True)
+class LinkedPrice:
+    """What a Stop or Plan shows of the Expense linked to it."""
+
+    id: str
+    description: str
+    total: int
+    my_share: int | None
+    """The viewer's own Share, or None if they have none (only ever so for the Conductor)."""
+
+
+def linked_price(viewer: Viewer, expense: store.Expense) -> LinkedPrice | None:
+    """What the viewer sees of a Stop's or Plan's linked Expense. A Traveler with no Share
+    in it sees nothing at all, not even that there is one; the Conductor sees every one."""
+    share = _share_of(expense, viewer.traveler)
+    if share is None and not viewer.is_conductor:
+        return None
+    return LinkedPrice(
+        id=expense.id,
+        description=expense.description,
+        total=expense.total,
+        my_share=share.amount if share is not None else None,
+    )
+
+
+@dataclass(frozen=True)
+class RepaymentFrom:
+    """A Repayment as the Conductor sees it: also who it was from."""
+
+    repayment: store.Repayment
+    name: str
+
+
+def repayments_for(viewer: Viewer, repayments: list[store.Repayment]) -> list[RepaymentFrom] | list[store.Repayment]:
+    """The Repayments the viewer may see, in the order given: every one, with who it was from,
+    for the Conductor, and for anyone else only their own."""
+    return [seen for seen in (repayment_for(viewer, r) for r in repayments) if seen is not None]
+
+
+def repayment_for(viewer: Viewer, repayment: store.Repayment) -> RepaymentFrom | store.Repayment | None:
+    """One Repayment as the viewer may see it, or None if they may not see it at all."""
+    if viewer.is_conductor:
+        return RepaymentFrom(repayment, name=next(t.name for t in viewer.trip.travelers if t.id == repayment.traveler_id))
+    if repayment.traveler_id != viewer.traveler.id:
+        return None
+    return repayment
+
+
+def roster_detail_for(viewer: Viewer) -> list[store.Traveler] | None:
+    """Every Traveler on the Trip, deactivated ones too, with their email, active flag and
+    Sign-in Status: only for the Conductor, to manage them. None for anyone else."""
+    if not viewer.is_conductor:
+        return None
+    return list(viewer.trip.travelers)
+
+
+def _share_of(expense: store.Expense, traveler: store.Traveler) -> store.Share | None:
+    return next((s for s in expense.shares if s.traveler_id == traveler.id), None)

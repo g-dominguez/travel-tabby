@@ -59,7 +59,7 @@ function Cheapest(props: { days: CashDay[]; pick: CheapestPick | null }) {
     : undefined;
   if (!pick || !fare) return null;
   return (
-    <section aria-label="Cheapest" className={card}>
+    <section aria-label="Cheapest" className={`mt-4 ${card}`}>
       <div className={label}>Cheapest</div>
       <div className="mt-1 text-sm">
         <strong>{route(fare)}</strong> · {dayLabel(fare.on)}

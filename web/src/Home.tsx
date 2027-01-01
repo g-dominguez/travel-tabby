@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiGet, apiSend, SignedOut } from "./api";
-import { canUseScout } from "./scout/access";
+import { scoutBriefIds } from "./scout/access";
 import { scoutApi } from "./scout/api";
+import { readScoutLink, type ScoutLink } from "./scout/link";
 import { sampleScoutApi } from "./scout/sample";
 import { Scout } from "./scout/Scout";
 import { type Mode, ModeSwitch } from "./scout/ModeSwitch";
@@ -42,6 +43,10 @@ export function Home({
   const [mode, setMode] = useState<Mode>("Trips");
   // Scout loads the first time it's opened, then stays mounted (hidden on Trips) so switching back keeps its place.
   const [scoutOpened, setScoutOpened] = useState(false);
+  // A link from one of Scout's emails (#138), read once when the signed-in home opens.
+  const [link] = useState(() => readScoutLink(window.location));
+  // The link Scout opens on: set only once it's known to be one of the Planner's own Briefs.
+  const [openLink, setOpenLink] = useState<ScoutLink>();
   const switchTo = (next: Mode) => {
     setMode(next);
     if (next === "Scout") setScoutOpened(true);
@@ -64,16 +69,33 @@ export function Home({
 
   // Only a Conductor, and only where the config names Scout's API, asks Scout whether they're on its list.
   // In the demo every Conductor gets the sample, and nothing asks Scout.
-  const isConductor = state.kind === "ok" && state.me.isConductor;
+  // A link from Scout's emails (#138) opens Scout only on one of the Planner's own Briefs; anyone else gets
+  // home as usual. Either way, once that's decided the address drops the link, so a reload doesn't reopen it.
+  const loaded = state.kind === "ok";
+  const isConductor = loaded && state.me.isConductor;
   useEffect(() => {
+    if (!loaded) return;
+    const forgetLink = () => link && window.history.replaceState(window.history.state, "", window.location.pathname);
     if (isConductor && scoutDemo) setScout(true);
-    if (!isConductor || !scoutApiUrl || scoutDemo) return;
+    if (!isConductor || !scoutApiUrl || scoutDemo) {
+      forgetLink();
+      return;
+    }
     let current = true;
-    canUseScout(auth, scoutApiUrl).then((can) => current && setScout(can));
+    scoutBriefIds(auth, scoutApiUrl).then((briefs) => {
+      if (!current) return;
+      setScout(briefs !== null);
+      if (link && briefs?.includes(link.briefId)) {
+        setOpenLink(link);
+        setMode("Scout");
+        setScoutOpened(true);
+      }
+      forgetLink();
+    });
     return () => {
       current = false;
     };
-  }, [auth, scoutApiUrl, scoutDemo, isConductor]);
+  }, [auth, scoutApiUrl, scoutDemo, loaded, isConductor, link]);
 
   // The header shows the Trip's name and dates from this list, so an edit updates them here too.
   const onTripChanged = useCallback(
@@ -181,7 +203,7 @@ export function Home({
     >
       {scout && api ? (
         <>
-          <div hidden={!inScout}>{scoutOpened && <Scout api={api} sample={scoutDemo} />}</div>
+          <div hidden={!inScout}>{scoutOpened && <Scout api={api} sample={scoutDemo} link={openLink} />}</div>
           <div hidden={inScout}>{trips}</div>
         </>
       ) : (

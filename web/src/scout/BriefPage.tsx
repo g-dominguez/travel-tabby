@@ -1,18 +1,30 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Content, Tabs } from "../Shell";
 import { hint, Loading, primaryButton, Problem, secondaryButton, smallButton } from "../ui";
 import type { Message, ScoutApi, Thread } from "./api";
 import { CashProposals } from "./CashProposals";
 import { Composer } from "./Composer";
+import type { ScoutLink } from "./link";
 import { Proposals } from "./Proposals";
 import { StatusTag } from "./StatusTag";
 
 /** One Brief, with "← All Briefs" back to the list, and its Chat and Proposals as bottom tabs. */
-export function BriefPage({ api, threadId, back }: { api: ScoutApi; threadId: string; back: () => void }) {
+export function BriefPage({
+  api,
+  threadId,
+  back,
+  start,
+}: {
+  api: ScoutApi;
+  threadId: string;
+  back: () => void;
+  /** Where a link from Scout's emails points on this page (#138): a day and hub of Proposals, or a stretch question. */
+  start?: ScoutLink;
+}) {
   const [thread, setThread] = useState<Thread>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState("Chat");
+  const [tab, setTab] = useState(start?.day || start?.hub ? "Proposals" : "Chat");
 
   useEffect(() => {
     api
@@ -21,10 +33,16 @@ export function BriefPage({ api, threadId, back }: { api: ScoutApi; threadId: st
       .catch((e: Error) => setError(e.message));
   }, [api, threadId]);
 
-  // On the chat, show the latest message when one arrives.
+  // On the chat, show the latest message when one arrives. A link to a stretch question (#138) shows
+  // that question instead, once, when the Brief first loads.
   const count = thread?.messages.length;
+  const stretch = useRef(start?.stretch);
   useEffect(() => {
-    if (count && tab === "Chat") window.scrollTo(0, document.body.scrollHeight);
+    if (!count || tab !== "Chat") return;
+    const question = stretch.current && document.getElementById(`stretch-${stretch.current}`);
+    stretch.current = undefined;
+    if (question) question.scrollIntoView({ block: "center" });
+    else window.scrollTo(0, document.body.scrollHeight);
   }, [count, tab]);
 
   const backLink = (
@@ -123,7 +141,7 @@ export function BriefPage({ api, threadId, back }: { api: ScoutApi; threadId: st
             name: "Proposals",
             content:
               thread.cash_days.length > 0 ? (
-                <CashProposals days={thread.cash_days} pick={thread.cash_pick} />
+                <CashProposals days={thread.cash_days} pick={thread.cash_pick} startDay={start?.day} />
               ) : (
                 <Proposals
                   api={api}
@@ -131,6 +149,8 @@ export function BriefPage({ api, threadId, back }: { api: ScoutApi; threadId: st
                   days={thread.days}
                   picks={thread.picks}
                   lastBuildShort={thread.last_build_short}
+                  startDay={start?.day}
+                  startHub={start?.hub}
                   onCallsUsed={(used) => setThread({ ...thread, calls_used_today: used })}
                 />
               ),
@@ -155,6 +175,7 @@ function MessageView(props: {
   const stretch = m.stretch;
   return (
     <li
+      id={stretch ? `stretch-${stretch.number}` : undefined}
       className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm ${mine ? "ml-auto bg-brand text-white" : "bg-white"}`}
     >
       <p className="whitespace-pre-wrap">{m.text}</p>

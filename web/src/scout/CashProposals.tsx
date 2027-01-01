@@ -11,9 +11,14 @@ import { dayLabel, money, shortDate } from "./format";
 import { DayChips } from "./Proposals";
 import { SafeLink } from "./SafeLink";
 
-export function CashProposals(props: { days: CashDay[]; pick: CheapestPick | null }) {
+export function CashProposals(props: {
+  days: CashDay[];
+  pick: CheapestPick | null;
+  /** From a link in Scout's emails (#138): the day to choose, if the Brief has fares that day. */
+  startDay?: string;
+}) {
   const { days } = props;
-  const [day, setDay] = useState(days[0]?.day);
+  const [day, setDay] = useState((days.find((d) => d.day === props.startDay) ?? days[0])?.day);
 
   if (days.length === 0) {
     return (

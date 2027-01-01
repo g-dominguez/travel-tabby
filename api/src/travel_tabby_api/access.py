@@ -11,6 +11,7 @@ Viewer may see, so a route only fetches from the store and serialises the answer
 """
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Protocol
 
 from travel_tabby_api import store
@@ -108,6 +109,43 @@ def can_write(viewer: Viewer) -> bool:
     """Whether the viewer can write anything of their own: not in a preview, which is
     read-only, and not once deactivated, though they can still read everything they could."""
     return viewer.traveler.active and not viewer.is_preview
+
+
+class Action(Enum):
+    """A write to something of a Traveler's own: one of their Authored items, or their tick on a Group Item."""
+
+    EDIT = "edit"
+    DELETE = "delete"
+    TICK = "tick"
+
+
+class WriteOutcome(Enum):
+    """What becomes of a write. A route turns each into its response."""
+
+    ALLOWED = "allowed"
+    NOT_FOUND = "not found"
+    NOT_AUTHOR = "not author"
+    DEACTIVATED = "deactivated"
+
+
+def write_decision(viewer: Viewer, action: Action, item: Authored | None = None) -> WriteOutcome:
+    """The one decision for every write to a Traveler's own things (issue #149), checked in
+    this order because the order matters: an item the viewer can't see is NOT_FOUND before
+    anything else, so a "not the author" answer never gives away that someone's Private item
+    exists. Then only its author edits it, and its author or, if it's Shared, the Conductor
+    deletes it. Last, the viewer must be able to write at all: not deactivated, not in a preview.
+    A tick is on the viewer's own copy of a Group Item, so it needs no item, only that last rule."""
+    if action is not Action.TICK:
+        if item is None:
+            raise ValueError(f"{action.value} needs the item it's on: look it up, and answer a missing one as not found")
+        if not can_see(viewer, item):
+            return WriteOutcome.NOT_FOUND
+        allowed = is_own(viewer, item.author_id) if action is Action.EDIT else can_delete(viewer, item)
+        if not allowed:
+            return WriteOutcome.NOT_AUTHOR
+    if not can_write(viewer):
+        return WriteOutcome.DEACTIVATED
+    return WriteOutcome.ALLOWED
 
 
 def sees_everyones_ticks(viewer: Viewer) -> bool:

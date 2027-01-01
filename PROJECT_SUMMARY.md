@@ -1,6 +1,6 @@
 # Travel Tabby: Project Summary
 
-> Agreed design for v1, plus the itinerary added in Release A ([ADR 0008](docs/adr/0008-a-simple-travel-app-with-the-conductor-as-planner.md)) and Travelers' own Personal Notes and Checklists in Release B ([ADR 0009](docs/adr/0009-travelers-write-personal-notes-and-checklists.md)), with the notes shown as a Notes timeline ([ADR 0010](docs/adr/0010-personal-notes-become-a-timeline.md)). Vocabulary lives in [GLOSSARY.md](GLOSSARY.md); significant decisions are recorded in [docs/adr/](docs/adr/).
+> Agreed design for v1, plus the itinerary added in Release A ([ADR 0008](docs/adr/0008-a-simple-travel-app-with-the-conductor-as-planner.md)) and Travelers' own Personal Notes and Checklists in Release B ([ADR 0009](docs/adr/0009-travelers-write-personal-notes-and-checklists.md)), with the notes shown as a Notes timeline ([ADR 0010](docs/adr/0010-personal-notes-become-a-timeline.md)), and Travelers logging what they pay during the Trip ([ADR 0012](docs/adr/0012-travelers-log-what-they-pay-during-the-trip.md)). Vocabulary lives in [GLOSSARY.md](GLOSSARY.md); significant decisions are recorded in [docs/adr/](docs/adr/).
 
 ## What it is
 
@@ -17,11 +17,13 @@ The app **does not** move money. Repayments happen outside the app (Venmo, Zelle
 
 ## Scope
 
-v1 covers **pre-trip expenses only** (lodging, flights, trains booked ahead of time). The Conductor fronts every Expense, and every debt is owed to the Conductor. See [ADR 0002](docs/adr/0002-pre-trip-scope-conductor-fronts-everything.md).
+v1 covers **pre-trip expenses only** (lodging, flights, trains booked ahead of time). The Conductor fronts every Expense, and every debt is owed to the Conductor. See [ADR 0002](docs/adr/0002-pre-trip-scope-conductor-fronts-everything.md). _Replaced by ADR 0012, below._
 
 Release A adds the **itinerary**: Stops, their Group Details, and Plans, all written by the Conductor. The money rules don't change. See [ADR 0008](docs/adr/0008-a-simple-travel-app-with-the-conductor-as-planner.md).
 
 Release B lets **Travelers write their own things**: Personal Notes on the Trip, each Stop and each Plan, and a Checklist, each item Private or Shared. It's the first time a Traveler writes data, and the first time a Trip holds something the Conductor can't see. The money rules still don't change: Travelers never add Expenses or Repayments. See [ADR 0009](docs/adr/0009-travelers-write-personal-notes-and-checklists.md).
+
+**Travelers log what they pay** (planned, spike #144): any Traveler logs an Expense they paid, before or during the Trip, and picks who it's split with. Each Expense has a **Payer**, a Balance is worked out for each pair of people, and Repayments go between any two Travelers. Everyone sees only the Expenses they're part of. It stays a simple, checkable split, not a Splitwise clone: no debt simplification, one currency, and no reminders. See [ADR 0012](docs/adr/0012-travelers-log-what-they-pay-during-the-trip.md). Until it ships, the rest of this summary describes today's app, and each build ticket updates it as it lands.
 
 The app is generic and reusable: each **Trip** is its own named space with its own Travelers, Expenses and Repayments. One Traveler can be on many Trips; each Trip has exactly one Conductor.
 
@@ -172,17 +174,19 @@ Every visitor signs in as the same two demo users, so what one visitor writes, t
 ## Non-goals (v1)
 
 - Accepting or sending payments in the app
-- Expenses during the trip; anyone other than the Conductor paying a vendor; debts between Travelers
-- Travelers adding or editing anything but their own Personal Notes and Checklist items, and their ticks on Group Items
+- Debt simplification; logging an Expense someone else paid; confirming or disputing Repayments; splitting a bill item by item; reminders that someone owes money; balances across Trips (ADR 0012)
+- Travelers adding or editing anything but their own Personal Notes, Checklist items, Expenses they paid and Repayments they received, and their ticks on Group Items; Travelers using Booking Confirmations, the Forwarding Address or Expense Drafts, or linking Expenses to Stops and Plans
 - Sharing a note or item with only some people, comments on notes, reminders, and copying someone's Shared Checklist item onto your own list (ADR 0009)
 - Travelers adding Stops or Plans; Plans with end times, reminders or a "who's going" list; time zone conversion
 - Multiple currencies or exchange-rate tracking
 - Co-Conductors
-- Receipts, email notifications, due dates, a full audit trail
+- Receipts, email notifications, due dates, a full audit trail (filling an Expense from a receipt photo is a parked spike, ADR 0012)
 - Trip states such as archived or closed
 - CSV import (the first Trip's data is entered by hand) (filling one Expense from a pasted Booking Confirmation is in scope: ADR 0006)
 - Offline mode (offline reading of the itinerary is a later ticket), a native iOS/Android app
 
 ## Planned next
 
-**Later:** filling a Stop or Plan from a forwarded booking email (extending Expense Drafts, ADR 0007), and offline reading of the itinerary.
+**Next:** Travelers log what they pay during the Trip (ADR 0012), after refactors #147, #148 and #149.
+
+**Later:** filling a Stop or Plan from a forwarded booking email (extending Expense Drafts, ADR 0007), offline reading of the itinerary, and a spike on filling an Expense from a receipt photo.

@@ -8,7 +8,7 @@ import { label, Loading, Problem } from "./ui";
 import { formatDate, formatMoment, type Trip } from "./trips";
 
 /**
- * A Traveler's Balance, at the top of their Expenses tab: a ticket with what they owe the Conductor (or their Credit), how to
+ * A Traveler's Balance, at the top of their Expenses tab: a ticket with their line with the Conductor, how to
  * pay, and the Repayments they've made. Read-only.
  */
 export function MyBalance({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; onSignedOut: () => void }) {
@@ -44,27 +44,19 @@ export function MyBalance({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip;
   );
 }
 
-/** The Balance as a ticket, with Shares, Repaid and Repayment Status on its stub. */
+/** The Balance as a ticket, with Shares and Repaid on its stub. */
 function BalanceTicket({ data, currency }: { data: MyBalanceData; currency: string }) {
   return (
     <Ticket
       name="Your Balance"
-      // A Credit is shown as a positive amount the Conductor owes back, never as a negative debt.
-      headline={data.balance < 0 ? "Your Credit" : "You owe"}
+      // What the Conductor owes back is shown as a positive amount, never as a negative debt.
+      headline={data.balance > 0 ? "You owe" : data.balance < 0 ? "You're owed" : "Settled up"}
       amount={formatAmount(Math.abs(data.balance))}
       currency={currency}
-      columns={3}
+      columns={2}
     >
       <StubItem name="Shares" value={formatAmount(data.totalShares)} />
       <StubItem name="Repaid" value={formatAmount(data.totalRepaid)} />
-      {data.status && (
-        <li>
-          <span className={`block ${label}`}>Status</span>
-          <span className="mt-1 inline-block rounded-full bg-accent-text px-2 py-0.5 text-xs font-bold text-white">
-            {data.status}
-          </span>
-        </li>
-      )}
     </Ticket>
   );
 }

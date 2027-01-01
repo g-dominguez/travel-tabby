@@ -87,6 +87,7 @@ def test_a_travelers_shares_are_broken_down_by_category_and_add_up_to_their_tota
     add_expense(api, trip_id, "Hotel", "Lodging", 300_00, [(who["Olivia"], 200_00), (who["Theo"], 100_00)])
     add_expense(api, trip_id, "Kayaks", "Activities", 20_00, [(who["Theo"], 20_00)])
     add_expense(api, trip_id, "Hostel", "Lodging", 50_00, [(who["Theo"], 50_00)])
+    add_expense(api, trip_id, "Dinner", "Food", 60_00, [(who["Olivia"], 30_00), (who["Theo"], 30_00)])
     add_expense(api, trip_id, "Max's flight", "Flights", 450_00, [(who["Max"], 450_00)])
 
     listed = api("GET", f"/api/trips/{trip_id}/expenses", claims=THEO).body
@@ -96,8 +97,9 @@ def test_a_travelers_shares_are_broken_down_by_category_and_add_up_to_their_tota
         {"category": "Lodging", "amount": 150_00},
         {"category": "Trains", "amount": 40_50},
         {"category": "Activities", "amount": 20_00},
+        {"category": "Food", "amount": 30_00},
     ]
-    assert sum(c["amount"] for c in listed["byCategory"]) == sum(e["myShare"] for e in listed["expenses"]) == 210_50
+    assert sum(c["amount"] for c in listed["byCategory"]) == sum(e["myShare"] for e in listed["expenses"]) == 240_50
 
 
 def test_a_traveler_gets_an_expense_they_have_a_share_in_and_not_found_for_any_other(api: Api, trip_id: str, who):

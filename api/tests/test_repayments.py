@@ -1,9 +1,10 @@
 """Repayments and My Balance.
 
 The Conductor records each Repayment a Traveler sent them outside the app.
-A Traveler sees their own Balance: their Shares minus their Repayments,
-worked out on every read and never stored. Repayments count against the
-whole Balance, never a particular Expense.
+A Traveler sees their own Balance with the Conductor (ADR 0012): their Shares
+in what the Conductor paid, less what they repaid, netted against anything
+they paid for the Conductor. Worked out on every read and never stored.
+Repayments count against the pair's whole Balance, never a particular Expense.
 """
 
 import pytest
@@ -91,7 +92,6 @@ def test_a_repayment_counts_against_the_travelers_whole_balance(api: Api, trip_i
         "totalShares": 250_00,
         "totalRepaid": 120_00,
         "balance": 130_00,
-        "status": "Partially paid",
         "howToPay": "Venmo @owner",
         "repayments": [
             {
@@ -141,7 +141,7 @@ def test_the_conductor_cant_record_a_repayment_to_themselves(api: Api, trip_id: 
         body={"travelerId": who["Olivia"], "amount": 10_00, "date": "2027-02-01"},
     )
 
-    assert (response.status, response.body) == (400, {"error": "the Conductor has no Balance, so can't repay themselves"})
+    assert (response.status, response.body) == (400, {"error": "a Repayment can't be from the Conductor to themselves"})
 
 
 def test_method_and_note_are_optional_and_trimmed(api: Api, trip_id: str, who):
@@ -159,7 +159,7 @@ def test_method_and_note_are_optional_and_trimmed(api: Api, trip_id: str, who):
 def test_the_conductor_fixes_a_mistyped_repayment_and_the_balance_follows(api: Api, trip_id: str, who):
     add_expense(api, trip_id, [(who["Theo"], 400_00)])
     typo = repay(api, trip_id, who["Theo"], 1330_00)  # meant 133.00
-    assert balance(api, trip_id, THEO)["status"] == "Credit"
+    assert balance(api, trip_id, THEO)["balance"] == -930_00  # the Conductor now owes Theo the extra
 
     fixed = api(
         "PUT",
@@ -172,7 +172,7 @@ def test_the_conductor_fixes_a_mistyped_repayment_and_the_balance_follows(api: A
     assert (fixed.body["id"], fixed.body["amount"], fixed.body["note"]) == (typo["id"], 133_00, "fixed")
     assert fixed.body["lastUpdated"] > typo["lastUpdated"]
     mine = balance(api, trip_id, THEO)
-    assert (mine["totalRepaid"], mine["balance"], mine["status"]) == (133_00, 267_00, "Partially paid")
+    assert (mine["totalRepaid"], mine["balance"]) == (133_00, 267_00)
     assert mine["repayments"] == [as_traveler_sees(fixed.body)]
 
 
@@ -185,7 +185,7 @@ def test_the_conductor_deletes_a_repayment_and_the_balance_follows(api: Api, tri
 
     assert (deleted.status, deleted.body) == (200, {"deleted": mistake["id"]})
     mine = balance(api, trip_id, THEO)
-    assert (mine["totalRepaid"], mine["balance"], mine["status"]) == (100_00, 300_00, "Partially paid")
+    assert (mine["totalRepaid"], mine["balance"]) == (100_00, 300_00)
     assert [r["id"] for r in mine["repayments"]] == [keep["id"]]
 
 
@@ -213,27 +213,27 @@ def test_only_the_conductor_can_write_repayments(api: Api, trip_id: str, who):
     assert balance(api, trip_id, THEO)["repayments"] == [as_traveler_sees(existing)]
 
 
-def status_of(api: Api, trip_id: str, claims: dict) -> tuple[int, int, int, str | None]:
+def position_of(api: Api, trip_id: str, claims: dict) -> tuple[int, int, int]:
     mine = balance(api, trip_id, claims)
-    return mine["totalShares"], mine["totalRepaid"], mine["balance"], mine["status"]
+    return mine["totalShares"], mine["totalRepaid"], mine["balance"]
 
 
-def test_balance_and_status_follow_every_add_edit_and_delete_of_expenses_and_repayments(api: Api, trip_id: str, who):
+def test_the_balance_follows_every_add_edit_and_delete_of_expenses_and_repayments(api: Api, trip_id: str, who):
     expenses = f"/api/trips/{trip_id}/expenses"
     repayments = f"/api/trips/{trip_id}/repayments"
-    assert status_of(api, trip_id, THEO) == (0, 0, 0, None)  # nothing yet: no status at all
+    assert position_of(api, trip_id, THEO) == (0, 0, 0)  # nothing yet: settled up
 
     hotel = add_expense(api, trip_id, [(who["Olivia"], 100_00), (who["Theo"], 200_00)])
-    assert status_of(api, trip_id, THEO) == (200_00, 0, 200_00, "Unpaid")
+    assert position_of(api, trip_id, THEO) == (200_00, 0, 200_00)
 
     first = repay(api, trip_id, who["Theo"], 50_00)
-    assert status_of(api, trip_id, THEO) == (200_00, 50_00, 150_00, "Partially paid")
+    assert position_of(api, trip_id, THEO) == (200_00, 50_00, 150_00)
 
     second = repay(api, trip_id, who["Theo"], 150_00)
-    assert status_of(api, trip_id, THEO) == (200_00, 200_00, 0, "Paid")
+    assert position_of(api, trip_id, THEO) == (200_00, 200_00, 0)
 
     add_expense(api, trip_id, [(who["Theo"], 30_00)], description="Train")
-    assert status_of(api, trip_id, THEO) == (230_00, 200_00, 30_00, "Partially paid")
+    assert position_of(api, trip_id, THEO) == (230_00, 200_00, 30_00)
 
     # The hotel goes up: Theo's Share is now 250.00.
     edited = api(
@@ -244,24 +244,24 @@ def test_balance_and_status_follow_every_add_edit_and_delete_of_expenses_and_rep
         | {"total": 350_00, "shares": [{"travelerId": who["Olivia"], "amount": 100_00}, {"travelerId": who["Theo"], "amount": 250_00}]},
     )
     assert edited.status == 200, edited.body
-    assert status_of(api, trip_id, THEO) == (280_00, 200_00, 80_00, "Partially paid")
+    assert position_of(api, trip_id, THEO) == (280_00, 200_00, 80_00)
 
     api("DELETE", f"{repayments}/{first['id']}", claims=OWNER)
-    assert status_of(api, trip_id, THEO) == (280_00, 150_00, 130_00, "Partially paid")
+    assert position_of(api, trip_id, THEO) == (280_00, 150_00, 130_00)
 
     api("DELETE", f"{expenses}/{hotel['id']}", claims=OWNER)
-    assert status_of(api, trip_id, THEO) == (30_00, 150_00, -120_00, "Credit")
+    assert position_of(api, trip_id, THEO) == (30_00, 150_00, -120_00)
 
     api("DELETE", f"{repayments}/{second['id']}", claims=OWNER)
-    assert status_of(api, trip_id, THEO) == (30_00, 0, 30_00, "Unpaid")
+    assert position_of(api, trip_id, THEO) == (30_00, 0, 30_00)
 
 
-def test_an_overpayment_shows_as_a_credit(api: Api, trip_id: str, who):
+def test_an_overpayment_flips_the_line_so_the_conductor_owes_the_traveler(api: Api, trip_id: str, who):
     add_expense(api, trip_id, [(who["Theo"], 133_00)])
 
     repay(api, trip_id, who["Theo"], 150_00)
 
-    assert status_of(api, trip_id, THEO) == (133_00, 150_00, -17_00, "Credit")
+    assert position_of(api, trip_id, THEO) == (133_00, 150_00, -17_00)
 
 
 def test_one_travelers_repayments_dont_touch_anothers_balance(api: Api, trip_id: str, who):
@@ -269,8 +269,8 @@ def test_one_travelers_repayments_dont_touch_anothers_balance(api: Api, trip_id:
 
     repay(api, trip_id, who["Max"], 100_00)
 
-    assert status_of(api, trip_id, THEO) == (100_00, 0, 100_00, "Unpaid")
-    assert status_of(api, trip_id, MAX) == (100_00, 100_00, 0, "Paid")
+    assert position_of(api, trip_id, THEO) == (100_00, 0, 100_00)
+    assert position_of(api, trip_id, MAX) == (100_00, 100_00, 0)
 
 
 def test_the_conductor_lists_every_repayment_with_who_it_was_from(api: Api, trip_id: str, who):
@@ -346,7 +346,7 @@ def test_a_deactivated_traveler_still_reads_their_own_balance_and_repayments(api
     deactivated = api("PATCH", f"/api/trips/{trip_id}/travelers/{who['Theo']}", claims=OWNER, body={"active": False})
     assert deactivated.status == 200, deactivated.body
 
-    assert status_of(api, trip_id, THEO) == (200_00, 80_00, 120_00, "Partially paid")
+    assert position_of(api, trip_id, THEO) == (200_00, 80_00, 120_00)
     expected = [as_traveler_sees(later), as_traveler_sees(earlier)]
     assert balance(api, trip_id, THEO)["repayments"] == expected
     assert api("GET", f"/api/trips/{trip_id}/repayments", claims=THEO).body == {"repayments": expected}
@@ -385,3 +385,28 @@ def test_a_deactivated_travelers_existing_repayments_can_still_be_edited_and_del
     assert (edited.status, edited.body["amount"]) == (200, 133_00)
     assert deleted.status == 200
     assert [r["amount"] for r in balance(api, trip_id, THEO)["repayments"]] == [133_00]
+
+
+def save_the_old_way(trip_id: str, kind: str, record_id: str, **fields) -> None:
+    """An Expense or Repayment as stored before ADR 0012: no Payer, no recipient. The API no
+    longer writes these, so this puts one straight in the table, as if saved before the change."""
+    import os
+
+    import boto3
+
+    item = {"pk": f"TRIP#{trip_id}", "sk": f"{kind}#{record_id}", "lastUpdated": "2026-12-01T00:00:00+00:00"} | fields
+    boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"]).put_item(Item=item)
+
+
+def test_an_expense_with_no_payer_and_a_repayment_with_no_recipient_count_as_the_conductors(api: Api, trip_id: str, who):
+    save_the_old_way(
+        trip_id, "EXPENSE", "old-hotel",
+        description="Hotel", dateCharged="2027-01-10", total=300_00, category="Lodging", bookingRef="", privateNote="",
+        shares=[{"traveler": who["Olivia"], "amount": 100_00}, {"traveler": who["Theo"], "amount": 200_00}],
+    )
+    save_the_old_way(trip_id, "REPAYMENT", "old-venmo", traveler=who["Theo"], amount=50_00, date="2027-02-01", method="Venmo", note="")
+
+    # Theo owes the Conductor his 200.00 Share, less the 50.00 he sent: as before ADR 0012.
+    assert balance(api, trip_id, THEO)["balance"] == 150_00
+    [row] = [r for r in api("GET", f"/api/trips/{trip_id}/dashboard", claims=OWNER).body["travelers"] if r["name"] == "Theo"]
+    assert (row["shares"], row["repaid"], row["balance"]) == (200_00, 50_00, 150_00)

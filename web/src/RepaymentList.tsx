@@ -4,7 +4,7 @@ import type { Auth } from "./auth";
 import { formatAmount, parseAmount } from "./expenses";
 import type { ConductorRepayment, RepaymentRequest } from "./repayments";
 import { ChipGroups } from "./ChipGroups";
-import { BalanceAmount, type DashboardData, StatusBadge } from "./Dashboard";
+import { BalanceAmount, type DashboardData } from "./Dashboard";
 import { formatDate, formatMoment, type RosterTraveler, type Trip } from "./trips";
 import { card, fieldLabel, hint, input, label as smallCaps, Loading, primaryButton, Problem, smallButton, textButton } from "./ui";
 
@@ -69,7 +69,7 @@ export function Repayments({
       });
   };
   const editingRepayment = repayments.find((r) => r.id === editing);
-  // The Conductor has no Balance, so never repays themselves. A deactivated Traveler gets no new
+  // These Repayments are to the Conductor, so never from them. A deactivated Traveler gets no new
   // Repayment until reactivated, but one they already have can still be edited.
   const payers = (trip.travelers ?? []).filter(
     (t) => !t.isConductor && (t.active || t.id === editingRepayment?.travelerId),
@@ -161,10 +161,7 @@ export function Repayments({
 function TravelerSummary({ name, row }: { name: string; row?: DashboardData["travelers"][number] }) {
   return (
     <section aria-label={`${name}'s Balance`} className={`mt-4 ${card} text-sm`}>
-      <div className="flex items-start justify-between gap-3">
-        <h3 className="text-lg font-bold">{name}</h3>
-        {row && <StatusBadge status={row.status} />}
-      </div>
+      <h3 className="text-lg font-bold">{name}</h3>
       {row && (
         <dl className="mt-3 grid grid-cols-3 gap-2">
           {(
@@ -300,7 +297,7 @@ function RepaymentForm({
         />
       </label>
       <p className={hint}>
-        More than they owe is fine: the extra shows as a Credit.
+        More than they owe is fine: you'll then owe them the extra.
       </p>
       <label className={`mt-4 ${fieldLabel}`}>
         Date paid

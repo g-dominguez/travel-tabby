@@ -144,7 +144,7 @@ THEO_ONLY = [{"travelerId": "Theo", "amount": 100_00}]
         ({"total": 12.5}, "total must be a positive whole number of cents"),
         ({"total": "100"}, "total must be a positive whole number of cents"),
         ({"total": True}, "total must be a positive whole number of cents"),
-        ({"category": "Food"}, "category must be one of Lodging, Flights, Trains, Activities, Other"),
+        ({"category": "Souvenirs"}, "category must be one of Lodging, Flights, Trains, Activities, Food, Other"),
         ({"description": "  "}, "description is required"),
         ({"bookingRef": 7}, "bookingRef must be text"),
         ({"privateNote": ["x"]}, "privateNote must be text"),
@@ -237,7 +237,7 @@ def test_a_bad_edit_changes_nothing(api: Api, trip_id: str):
     who = ids(api, trip_id)
     added = add_expense(api, trip_id, evenAmong=list(who.values())).body
 
-    response = edit_expense(api, trip_id, added["id"], category="Food", evenAmong=list(who.values()))
+    response = edit_expense(api, trip_id, added["id"], category="Souvenirs", evenAmong=list(who.values()))
 
     assert response.status == 400
     assert api("GET", f"/api/trips/{trip_id}/expenses", claims=OWNER).body["expenses"] == [added]

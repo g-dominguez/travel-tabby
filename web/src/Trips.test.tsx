@@ -93,7 +93,7 @@ function fakeApi({ trips = [] as Trip[], isConductor = true, refuseDelete = null
       if (url.endsWith("/checklist") && method === "GET") return Response.json({ you: { id: "t0", canWrite: true, canManageGroupItems: false }, mine: [], shared: [], groupItems: [] });
       if (url.endsWith("/dashboard") && method === "GET") return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 }, travelers: [] });
       if (url.endsWith("/balance") && method === "GET") {
-        return Response.json({ totalShares: 0, totalRepaid: 0, balance: 0, status: null, howToPay: "", repayments: [] });
+        return Response.json({ totalShares: 0, totalRepaid: 0, balance: 0, howToPay: "", repayments: [] });
       }
       const onTrip = trips.find((t) => url.startsWith(`/api/trips/${t.id}/travelers`));
       if (onTrip) {

@@ -244,12 +244,13 @@ def build(today: date) -> Seed:
     links = {s.name: {"stopId": s.id} for s in stops} | {p.title: {"planId": p.id} for p in plans}
 
     ids = {t.name: t.id for t in travelers}
+    conductor = next(t.id for t in travelers if t.is_conductor)  # Pre-trip, the Conductor paid everything.
     expenses: list[store.Expense] = []
     for body in _expense_bodies(ids, day):
         link = _LINKS.get(body["description"])
         if link:
             body = body | links[link]
-        details = expense_details.expense(body, travelers)
+        details = expense_details.expense(body, travelers, payer=conductor)
         expense_id = _new_id()
         expense_details.check_link(details, expense_id, stops, plans, expenses)
         expenses.append(
@@ -265,6 +266,7 @@ def build(today: date) -> Seed:
                 shares=[store.Share(s.traveler, s.amount) for s in details.shares],
                 stop_id=details.stop_id,
                 plan_id=details.plan_id,
+                payer_id=conductor,
             )
         )
     repayments = []
@@ -279,6 +281,7 @@ def build(today: date) -> Seed:
                 method=details.method,
                 note=details.note,
                 last_updated=now,
+                recipient_id=conductor,
             )
         )
     notes, checklist, group_items, ticks = _travelers_writing(ids, stops, plans, datetime.now(UTC))
@@ -566,9 +569,9 @@ def _expense_bodies(ids: dict[str, str], day) -> list[dict]:
 
 
 def _repayment_bodies(ids: dict[str, str], day) -> list[dict]:
-    """The seed's Repayments. With the Expenses above, they leave each Repayment Status on show:
-    Jamie and Omar have Partially paid, Priya has Paid (to the cent), Theo has a Credit
-    (he rounded up), and Lena is Unpaid."""
+    """The seed's Repayments, all to the Conductor. With the Expenses above, they leave every kind of
+    line on show: Jamie and Omar still owe some, Priya is settled up (to the cent), the Conductor
+    owes Theo (he rounded up), and Lena hasn't repaid anything."""
     return [
         {"travelerId": ids[TRAVELER], "amount": 400_00, "date": day(-50), "method": "Zelle", "note": "First half"},
         {"travelerId": ids["Priya"], "amount": 400_00, "date": day(-55), "method": "Venmo"},

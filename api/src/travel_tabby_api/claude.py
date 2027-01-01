@@ -62,7 +62,7 @@ If the email doesn't clearly state a field, give null for both value and source.
 - dateCharged: the date the payment was taken, as YYYY-MM-DD. If the email shows the date it was booked or paid and says it is paid, use that date. If the payment is taken later (for example "pay at the property"), give null. The check-in or travel date is not the date charged.
 - total: the total amount charged, in whole cents of its currency: $1,234.50 is 123450. Include taxes and fees that are part of the total. If there is no total, give null.
 - currency: the 3-letter code of the total, like USD or EUR. A "$" alone means USD unless the email says another dollar (like "CAD" or "A$"). For any other symbol, such as "€" or "£", give its code. If the email shows no currency at all, give null.
-- category: one of {", ".join(CATEGORIES)}. Lodging for a place to stay, Flights for planes, Trains for trains, Activities for tours, tickets and experiences, Other for anything else.
+- category: one of {", ".join(CATEGORIES)}. Lodging for a place to stay, Flights for planes, Trains for trains, Activities for tours, tickets and experiences, Food for meals and drinks, Other for anything else.
 - bookingRef: the booking reference, confirmation number or order number.
 - partySize: how many people the booking is for, as a whole number. Count named passengers or guests, or use a number the email states, like "for 6".
 

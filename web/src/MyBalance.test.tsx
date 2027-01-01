@@ -10,7 +10,6 @@ type Balance = {
   totalShares: number;
   totalRepaid: number;
   balance: number;
-  status: string | null;
   howToPay: string;
   repayments: Repayment[];
 };
@@ -36,7 +35,6 @@ const PARTLY_PAID: Balance = {
   totalShares: 250_00,
   totalRepaid: 120_00,
   balance: 130_00,
-  status: "Partially paid",
   howToPay: "Venmo @olivia",
   repayments: [ZELLE, VENMO],
 };
@@ -72,7 +70,7 @@ function fakeApi(balance: Balance) {
 beforeEach(() => localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
 
-test("a Traveler sees their Shares, what they've repaid, their Balance and Repayment Status", async () => {
+test("a Traveler sees their Shares, what they've repaid, and what they owe", async () => {
   fakeApi(PARTLY_PAID);
   render(<App />);
   await openTab("Expenses");
@@ -83,9 +81,8 @@ test("a Traveler sees their Shares, what they've repaid, their Balance and Repay
     "You owe130.00",
     "Shares250.00",
     "Repaid120.00",
-    "StatusPartially paid",
   ]);
-  expect(screen.getByText("Partially paid")).toBeInTheDocument();
+  expect(summary).not.toHaveTextContent(/Status|Partially paid/);
 });
 
 test("a Traveler's Home opens first, with the party cats on top; their Balance is on Expenses", async () => {
@@ -126,27 +123,27 @@ test("a Traveler sees their Repayments newest first, and how to pay the Conducto
   expect(screen.getByRole("region", { name: "My Balance" })).toHaveTextContent("Venmo @olivia");
 });
 
-test("an overpayment shows as a Credit, not a negative amount owed", async () => {
-  fakeApi({ ...PARTLY_PAID, totalRepaid: 267_00, balance: -17_00, status: "Credit" });
+test("an overpayment flips the line: the Traveler is owed the extra, not shown a negative amount or a Credit", async () => {
+  fakeApi({ ...PARTLY_PAID, totalRepaid: 267_00, balance: -17_00 });
   render(<App />);
   await openTab("Expenses");
 
   const summary = await screen.findByRole("list", { name: "Your Balance" });
   expect(within(summary).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-    "Your Credit17.00",
+    "You're owed17.00",
     "Shares250.00",
     "Repaid267.00",
-    "StatusCredit",
   ]);
-  expect(summary).not.toHaveTextContent("-");
+  expect(summary).not.toHaveTextContent(/-|Credit/);
 });
 
-test("before anything is owed or repaid there is no status, and no empty history", async () => {
-  fakeApi({ totalShares: 0, totalRepaid: 0, balance: 0, status: null, howToPay: "", repayments: [] });
+test("before anything is owed or repaid the line is settled up, with no empty history", async () => {
+  fakeApi({ totalShares: 0, totalRepaid: 0, balance: 0, howToPay: "", repayments: [] });
   render(<App />);
   await openTab("Expenses");
 
-  await screen.findByRole("list", { name: "Your Balance" });
+  const summary = await screen.findByRole("list", { name: "Your Balance" });
+  expect(within(summary).getAllByRole("listitem")[0]).toHaveTextContent(/^Settled up/);
   expect(screen.getByText("No Repayments yet.")).toBeInTheDocument();
   expect(screen.queryByText(/Unpaid|Paid|Credit/)).not.toBeInTheDocument();
 });

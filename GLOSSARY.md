@@ -1,6 +1,6 @@
 # Travel Tabby
 
-A simple app for a group trip: where the group is going and when, and what each person owes the organizer for pre-trip bookings and has paid back. No money moves through the app.
+A simple app for a group trip: where the group is going and when, and who owes whom for what the group paid for, before and during the Trip. No money moves through the app.
 
 ## Language
 
@@ -10,7 +10,7 @@ A simple app for a group trip: where the group is going and when, and what each 
 A named, reusable space for one group journey, with its own people, Stops, Plans, Expenses and Repayments. Each Trip has a single Trip Currency.
 
 **Traveler**:
-A person on a Trip, the Conductor included. The same person can be a Traveler on many Trips. A Traveler with any Shares or Repayments is never removed, only deactivated. One with no money history, such as a duplicate added by mistake, can be deleted once deactivated.
+A person on a Trip, the Conductor included. The same person can be a Traveler on many Trips. A Traveler with any Shares, Expenses they paid or Repayments is never removed, only deactivated. One with no money history, such as a duplicate added by mistake, can be deleted once deactivated.
 A deactivated Traveler can't be added to new Expenses or get new Repayments until reactivated, but keeps the ones they have.
 A Traveler can be added by name only, and is included in Expenses like anyone else. Their email is what lets them sign in. The Conductor can add or change a Traveler's email, but not remove it, and can't change their own.
 _Avoid_: Member, TripMember, friend, user
@@ -20,7 +20,7 @@ Whether a Traveler can sign in to a Trip yet, and whether they have: **No email 
 _Avoid_: Joined, invited, active (active means not deactivated)
 
 **Conductor**:
-The one Traveler who organizes a Trip, fronts every Expense, and receives every Repayment. A Trip has exactly one Conductor.
+The one Traveler who organizes a Trip: they create it, add its Travelers and write its itinerary. A Trip has exactly one Conductor.
 _Avoid_: Admin, organizer, cardholder
 
 **Planner**:
@@ -78,8 +78,12 @@ The single currency every amount on a Trip is recorded in. Anything paid in anot
 _Avoid_: Settlement currency, base currency
 
 **Expense**:
-A pre-trip booking the Conductor paid for, on behalf of some or all Travelers (for example lodging, flights or trains). Its date is the day the card was charged. It can be for one Stop (its lodging) or one Plan.
+Something one Traveler, its Payer, paid for on behalf of some or all Travelers: a pre-trip booking (lodging, flights, trains) or something paid during the Trip, such as a group dinner. Its date is the day it was paid (for a card, the day it was charged). An Expense the Conductor paid can be for one Stop (its lodging) or one Plan.
 _Avoid_: Booking, charge, cost
+
+**Payer**:
+The Traveler who paid for an Expense, shown as "Paid by". It's always whoever logged the Expense. Only the Payer edits or deletes it and sees its private note, and the Payer sees every Share in it. An Expense stored without a Payer was paid by the Conductor.
+_Avoid_: Cardholder, fronter, buyer
 
 **Booking Confirmation**:
 The text of a vendor's email about a booking, which the Conductor pastes in or forwards to the Trip's Forwarding Address so an Expense can be filled in from it. No Expense exists until the Conductor reviews it and presses Save. A Booking Confirmation is never kept whole and isn't a receipt: a forwarded one lives on only as an Expense Draft.
@@ -94,20 +98,16 @@ A proposed Expense made from a forwarded Booking Confirmation, waiting for the C
 _Avoid_: Pending expense, suggestion
 
 **Category**:
-One of a fixed set of Expense kinds: Lodging, Flights, Trains, Activities, Other.
+One of a fixed set of Expense kinds: Lodging, Flights, Trains, Activities, Food, Other.
 
 **Share**:
-The portion of one Expense owed by one Traveler. An Expense's Shares always add up exactly to its total. The Conductor has Shares too, and absorbs any leftover cents from an even split.
+The portion of one Expense owed by one Traveler. An Expense's Shares always add up exactly to its total. The Payer can have a Share or not, and absorbs any leftover cents from an even split they're in.
 _Avoid_: Split, portion, per-person cost
 
 **Repayment**:
-Money a Traveler sent the Conductor outside the app (Venmo, Zelle, cash), recorded by the Conductor.
-_Avoid_: Payment (ambiguous: the Conductor also pays vendors), reimbursement
+Money one Traveler sent another outside the app (Venmo, Zelle, cash) to pay back what they owe, recorded by the Traveler who received it. A Repayment stored without a recipient went to the Conductor.
+_Avoid_: Payment (ambiguous: a Payer also pays vendors), reimbursement
 
 **Balance**:
-What a Traveler still owes the Conductor on a Trip: the sum of their Shares minus the sum of their Repayments. Repayments count against the whole Balance, never against a particular Expense. A negative Balance is a **Credit**. The Conductor has no Balance.
-_Avoid_: Remaining, outstanding
-
-**Repayment Status**:
-A label derived from a Traveler's Balance and Repayments: Unpaid, Partially paid, Paid, or Credit. Never set by hand.
-_Avoid_: Payment status
+What one Traveler owes another on a Trip, netted into one figure for the pair: their Shares in Expenses the other paid, minus the other's Shares in Expenses they paid, less what they've repaid the other, plus what the other has repaid them. It reads "You owe Sam $28", "Sam owes you $12" or "Settled up". Repayments count against the pair's whole Balance, never against a particular Expense. There's no overall Balance across people, and a debt is never rerouted through someone else.
+_Avoid_: Remaining, outstanding, Credit, net total

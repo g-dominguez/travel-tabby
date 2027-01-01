@@ -28,3 +28,5 @@ A personal Claude subscription gives no API key and isn't meant to be wired into
 
 - An eval set of about 15 synthetic Booking Confirmations (no real personal data) lives in `api/tests/fixtures/confirmations/`. The bar is "never confidently wrong": every field is either right or blank and flagged. `make eval` calls the real model and runs by hand. Ordinary tests use a fake model.
 - Extraction is the go/no-go gate. If it can't meet the bar, the form work isn't built.
+
+**Later note (ADR 0012):** Travelers can now log Expenses, but pasting and forwarding Booking Confirmations stays with the Conductor, and the "Receipts" non-goal still holds. Splitting a dinner by item, optionally filled in from a receipt photo, is parked as spike #157.

@@ -48,7 +48,6 @@ ADR 0002 kept the app away from general expense-splitting, "a different and much
 - More than one currency, or exchange rates (ADR 0001)
 - Logging an Expense someone else paid
 - A confirm step for Repayments, or disputes
-- Splitting a bill item by item
 - Money moving through the app, or payment links to Venmo or Zelle
 - Reminders or notifications ("Sam, you owe $28")
 - Balances across Trips, or with people outside a Trip
@@ -56,4 +55,4 @@ ADR 0002 kept the app away from general expense-splitting, "a different and much
 
 **Not now**
 
-- Filling an Expense from a photo of a receipt. It could reuse ADR 0006's path, but a photo has no text to check the model's quoted lines against, and on a Trip abroad the receipt's total isn't what the card charged in the Trip Currency. It's most useful on a domestic Trip, so it's parked as its own spike.
+- **Splitting a dinner by item, optionally filled in from a photo of the receipt,** parked together as spike #157. Not everyone orders the same: one person has an appetizer and a drink while others have mains. For now the Payer enters a custom amount for each person. Splitting by item would be a third way to work out the Shares in the form, next to "evenly" and "custom amounts". The Shares it saves are the same, so nothing in this ADR's money or access rules has to change for it. A receipt photo makes it practical, because nobody wants to type eight items on a phone, and it works abroad too: the receipt gives each person's proportion in any currency, and the card statement gives the total in the Trip Currency (ADR 0001). It's postponed because it's one of the things that makes general expense-splitting heavy (whether items are stored, shared plates, how tax and tip are spread, editing items later), and because a photo has no text to check the model's quoted lines against (ADR 0006). Using the app on the Trip will show whether custom amounts are enough.

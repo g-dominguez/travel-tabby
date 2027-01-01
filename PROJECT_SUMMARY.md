@@ -174,13 +174,13 @@ Every visitor signs in as the same two demo users, so what one visitor writes, t
 ## Non-goals (v1)
 
 - Accepting or sending payments in the app
-- Debt simplification; logging an Expense someone else paid; confirming or disputing Repayments; splitting a bill item by item; reminders that someone owes money; balances across Trips (ADR 0012)
+- Debt simplification; logging an Expense someone else paid; confirming or disputing Repayments; reminders that someone owes money; balances across Trips (ADR 0012)
 - Travelers adding or editing anything but their own Personal Notes, Checklist items, Expenses they paid and Repayments they received, and their ticks on Group Items; Travelers using Booking Confirmations, the Forwarding Address or Expense Drafts, or linking Expenses to Stops and Plans
 - Sharing a note or item with only some people, comments on notes, reminders, and copying someone's Shared Checklist item onto your own list (ADR 0009)
 - Travelers adding Stops or Plans; Plans with end times, reminders or a "who's going" list; time zone conversion
 - Multiple currencies or exchange-rate tracking
 - Co-Conductors
-- Receipts, email notifications, due dates, a full audit trail (filling an Expense from a receipt photo is a parked spike, ADR 0012)
+- Receipts, email notifications, due dates, a full audit trail (splitting a dinner by item, optionally from a receipt photo, is a parked spike, #157)
 - Trip states such as archived or closed
 - CSV import (the first Trip's data is entered by hand) (filling one Expense from a pasted Booking Confirmation is in scope: ADR 0006)
 - Offline mode (offline reading of the itinerary is a later ticket), a native iOS/Android app
@@ -189,4 +189,4 @@ Every visitor signs in as the same two demo users, so what one visitor writes, t
 
 **Next:** Travelers log what they pay during the Trip (ADR 0012), after refactors #147, #148 and #149.
 
-**Later:** filling a Stop or Plan from a forwarded booking email (extending Expense Drafts, ADR 0007), offline reading of the itinerary, and a spike on filling an Expense from a receipt photo.
+**Later:** filling a Stop or Plan from a forwarded booking email (extending Expense Drafts, ADR 0007), offline reading of the itinerary, and a spike on splitting a dinner by item, optionally from a receipt photo (#157).

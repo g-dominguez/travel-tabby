@@ -130,7 +130,7 @@ def test_only_the_conductor_can_fill_from_a_confirmation(api: Api, trip_id: str,
 def test_filling_from_a_confirmation_saves_nothing(api: Api, trip_id: str, model: FakeModel):
     extract(api, trip_id, text=CONFIRMATION)
 
-    assert api("GET", f"/api/trips/{trip_id}/expenses", claims=OWNER).body == {"expenses": []}
+    assert api("GET", f"/api/trips/{trip_id}/expenses", claims=OWNER).body["expenses"] == []
 
 
 def test_a_model_that_cant_be_reached_is_503_not_a_blank_form(api: Api, trip_id: str, model: FakeModel):

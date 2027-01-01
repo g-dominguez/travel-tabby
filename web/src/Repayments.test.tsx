@@ -355,3 +355,16 @@ test("tapping a Traveler on the Dashboard opens their Repayments", async () => {
   expect(chips().on).toBe("Theo");
   expect(listed()).toEqual([expect.stringContaining("1,330.00")]);
 });
+
+test("a Repayment the Conductor sent isn't listed among the ones they received", async () => {
+  // A Repayment the Conductor sent comes with who it went to (sentTo), not who it was from (ADR 0012).
+  const { travelerId, name, ...fields } = repayment({ id: "r9", amount: 15_00 });
+  const sentByTheConductor = { ...fields, sentTo: { travelerId, name } } as unknown as Repayment;
+  fakeApi({ repayments: [repayment({ id: "r1", amount: 20_00 }), sentByTheConductor] });
+  render(<App />);
+  await openTab("Repayments");
+
+  await screen.findByRole("group", { name: "Traveler" });
+  expect(headings()).toEqual(["Theo20.00"]);
+  expect(screen.getByText("1 Repayment").parentElement).toHaveTextContent("Total 20.00");
+});

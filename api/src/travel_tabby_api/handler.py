@@ -244,7 +244,7 @@ def add_expense(event: Event, viewer: Viewer) -> Response:
         store.add_expense(viewer.trip.id, expense)
     except store.LinkChanged:
         return LINK_CHANGED
-    return _json(201, _expense_view(expense, viewer.trip))
+    return _json(201, _any_expense_view(expense, viewer))
 
 
 def _linked(viewer: Viewer, expense_id: str, details: expense_details.Details) -> expense_details.Details:
@@ -261,10 +261,11 @@ def edit_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
     """The Conductor changes an Expense, sending all of it again. Its Shares are
     replaced with the ones sent: nothing is re-split behind the Conductor's back."""
     current = store.get_expense(viewer.trip.id, expense_id)
-    if current is None:
-        return NOT_FOUND
+    if refused := _expense_refusal(viewer, current):
+        return refused
+    assert current is not None  # _expense_refusal answers a missing one
     had_shares = frozenset(s.traveler_id for s in current.shares)
-    payer = _paid_by(current, viewer.trip)
+    payer = access.payer_of(viewer.trip, current)
     details = expense_details.expense(_body(event), viewer.trip.travelers, payer, had_shares)
     expense = _expense(expense_id, _linked(viewer, expense_id, details), payer)
     try:
@@ -273,7 +274,7 @@ def edit_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
         return NOT_FOUND
     except store.LinkChanged:
         return LINK_CHANGED
-    return _json(200, _expense_view(expense, viewer.trip))
+    return _json(200, _any_expense_view(expense, viewer))
 
 
 @on_trip
@@ -288,10 +289,11 @@ def split_expense(event: Event, viewer: Viewer) -> Response:
     payer = viewer.traveler.id
     if isinstance(body, dict) and "expenseId" in body:
         current = store.get_expense(viewer.trip.id, body["expenseId"]) if isinstance(body["expenseId"], str) else None
-        if current is None:
-            return NOT_FOUND
+        if refused := _expense_refusal(viewer, current):
+            return refused
+        assert current is not None
         had_shares = frozenset(s.traveler_id for s in current.shares)
-        payer = _paid_by(current, viewer.trip)
+        payer = access.payer_of(viewer.trip, current)
     shares = expense_details.split(body, viewer.trip.travelers, payer, had_shares)
     return _json(200, {"shares": _shares_view([store.Share(s.traveler, s.amount) for s in shares], viewer.trip)})
 
@@ -340,7 +342,9 @@ def _today() -> str:
 @on_trip
 @conductor_only
 def delete_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
-    """The Conductor deletes an Expense, and with it every Share in it."""
+    """The Conductor deletes an Expense they paid, and with it every Share in it."""
+    if refused := _expense_refusal(viewer, store.get_expense(viewer.trip.id, expense_id)):
+        return refused
     try:
         store.delete_expense(viewer.trip.id, expense_id)
     except store.NoSuchExpense:
@@ -348,6 +352,21 @@ def delete_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
     except store.LinkChanged:
         return LINK_CHANGED
     return _json(200, {"deleted": expense_id})
+
+
+def _expense_refusal(viewer: Viewer, expense: store.Expense | None) -> Response | None:
+    """The response refusing a change to an Expense (access.expense_write_decision), or None if it's
+    allowed. One that isn't there is answered like one the viewer can't see."""
+    if expense is None:
+        return NOT_FOUND
+    return _refusal_for(access.expense_write_decision(viewer, expense), NOT_PAYER)
+
+
+def _repayment_refusal(viewer: Viewer, repayment: store.Repayment | None) -> Response | None:
+    """As _expense_refusal, for a Repayment (access.repayment_write_decision)."""
+    if repayment is None:
+        return NOT_FOUND
+    return _refusal_for(access.repayment_write_decision(viewer, repayment), NOT_RECIPIENT)
 
 
 def _expense(expense_id: str, details: expense_details.Details, payer: str) -> store.Expense:
@@ -370,56 +389,72 @@ def _expense(expense_id: str, details: expense_details.Details, payer: str) -> s
 
 @on_trip
 def list_expenses(event: Event, viewer: Viewer) -> Response:
-    """The Conductor gets every Expense with all of its Shares and its private note.
-    Anyone else gets only the Expenses they have a Share in, showing only their own Share."""
+    """The Expenses the viewer paid or has a Share in (access.expenses_for): in full if they paid
+    it, otherwise showing only their own Share. A preview also says if any were left out."""
     # Newest charge first; among Expenses charged the same day, the most recently updated first.
     expenses = sorted(store.expenses(viewer.trip.id), key=lambda e: (e.date_charged, e.last_updated), reverse=True)
     seen = access.expenses_for(viewer, expenses)
-    if viewer.is_conductor:  # Only the response's layout: what's in it, access.expenses_for decided.
-        return _json(200, {"expenses": [_expense_view(e, viewer.trip) for e in seen]})
-    mine = seen
     by_category = {c: 0 for c in expense_details.CATEGORIES}
-    for expense in mine:
-        by_category[expense.category] += expense.my_share
+    for expense in seen:
+        by_category[expense.category] += _my_share(expense, viewer)
     return _json(
         200,
         {
-            "expenses": [_traveler_expense_view(e) for e in mine],
-            # The Traveler's own Shares per Category, in the fixed Category order; Categories they have none in are left out.
+            "expenses": [_any_expense_view(e, viewer) for e in seen],
+            # The viewer's own Shares per Category, in the fixed Category order; Categories they have none in are left out.
             "byCategory": [{"category": c, "amount": a} for c, a in by_category.items() if a],
+            "someHiddenInPreview": access.some_hidden_in_preview(viewer, expenses),
         },
     )
 
 
+def _my_share(expense: store.Expense | access.ExpenseForTraveler, viewer: Viewer) -> int:
+    """The viewer's own Share as shown, or 0 if they have none or it isn't shown: in a preview
+    of an Expense the Conductor didn't pay, the one Share shown is the Conductor's (access.expense_for)."""
+    shares = [expense.share] if isinstance(expense, access.ExpenseForTraveler) else expense.shares
+    return sum(s.amount for s in shares if s.traveler_id == viewer.traveler.id)
+
+
+def _any_expense_view(seen: store.Expense | access.ExpenseForTraveler, viewer: Viewer) -> dict:
+    """An Expense as access.py let the viewer see it. Every one has myShare, paidBy and the Shares
+    the viewer may see, so one screen can show any of them; only its Payer's has the private note."""
+    trip = viewer.trip
+    if isinstance(seen, access.ExpenseForTraveler):
+        view = _traveler_expense_view(seen, trip)
+    else:
+        payer = access.payer_of(trip, seen)
+        view = _expense_view(seen, trip) | {"paidBy": {"travelerId": payer, "name": _names(trip)[payer]}}
+    return view | {"myShare": _my_share(seen, viewer)}
+
+
 @on_trip
 def get_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
-    """One Expense: in full for the Conductor. A Traveler gets it only if they have a Share
-    in it; otherwise not-found, exactly as if it didn't exist."""
+    """One Expense, as access.expense_for lets the viewer see it. One they may not see at all
+    is not-found, exactly as if it didn't exist."""
     expense = store.get_expense(viewer.trip.id, expense_id)
     seen = access.expense_for(viewer, expense) if expense is not None else None
     if seen is None:
         return NOT_FOUND
-    if isinstance(seen, access.ExpenseForTraveler):
-        return _json(200, _traveler_expense_view(seen))
-    return _json(200, _expense_view(seen, viewer.trip))
+    return _json(200, _any_expense_view(seen, viewer))
 
 
-def _traveler_expense_view(expense: access.ExpenseForTraveler) -> dict:
-    """An Expense as a Traveler with a Share in it sees it (access.ExpenseForTraveler)."""
+def _traveler_expense_view(expense: access.ExpenseForTraveler, trip: store.Trip) -> dict:
+    """An Expense as someone with a Share in it, who didn't pay it, sees it (access.ExpenseForTraveler)."""
     return {
         "id": expense.id,
         "description": expense.description,
         "dateCharged": expense.date_charged,
         "category": expense.category,
         "total": expense.total,
-        "myShare": expense.my_share,
+        "shares": _shares_view([expense.share], trip),
+        "paidBy": {"travelerId": expense.paid_by, "name": _names(trip)[expense.paid_by]},
         "bookingRef": expense.booking_ref,
         "lastUpdated": expense.last_updated,
     }
 
 
 def _expense_view(expense: store.Expense, trip: store.Trip) -> dict:
-    """An Expense as the Conductor sees it. Shares are listed Conductor first, then by name."""
+    """An Expense in full, as its Payer sees it. Shares are listed Conductor first, then by name."""
     return {
         "id": expense.id,
         "description": expense.description,
@@ -455,7 +490,7 @@ def add_repayment(event: Event, viewer: Viewer) -> Response:
     """The Conductor records money a Traveler sent them outside the app."""
     repayment = _repayment(_new_id(), repayment_details.repayment(_body(event), viewer.trip.travelers), recipient=viewer.traveler.id)
     store.add_repayment(viewer.trip.id, repayment)
-    return _json(201, _any_repayment_view(access.repayment_for(viewer, repayment)))
+    return _json(201, _any_repayment_view(access.repayment_for(viewer, repayment), viewer.trip))
 
 
 @on_trip
@@ -463,20 +498,23 @@ def add_repayment(event: Event, viewer: Viewer) -> Response:
 def edit_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
     """The Conductor changes a Repayment, sending all of it again (to fix 1,330.00 typed for 133.00, say)."""
     current = store.get_repayment(viewer.trip.id, repayment_id)
-    if current is None:
-        return NOT_FOUND
+    if refused := _repayment_refusal(viewer, current):
+        return refused
+    assert current is not None
     details = repayment_details.repayment(_body(event), viewer.trip.travelers, was_from=current.traveler_id)
-    repayment = _repayment(repayment_id, details, recipient=_received_by(current, viewer.trip))
+    repayment = _repayment(repayment_id, details, recipient=access.recipient_of(viewer.trip, current))
     try:
         store.replace_repayment(viewer.trip.id, repayment)
     except store.NoSuchRepayment:
         return NOT_FOUND
-    return _json(200, _any_repayment_view(access.repayment_for(viewer, repayment)))
+    return _json(200, _any_repayment_view(access.repayment_for(viewer, repayment), viewer.trip))
 
 
 @on_trip
 @conductor_only
 def delete_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
+    if refused := _repayment_refusal(viewer, store.get_repayment(viewer.trip.id, repayment_id)):
+        return refused
     try:
         store.delete_repayment(viewer.trip.id, repayment_id)
     except store.NoSuchRepayment:
@@ -987,7 +1025,7 @@ def _repayment(repayment_id: str, details: repayment_details.Details, recipient:
 
 
 def _repayment_view(repayment: store.Repayment) -> dict:
-    """A Repayment as the Traveler it was from sees it. Every field is listed by hand."""
+    """The fields of a Repayment both its sender and its recipient see. Every field is listed by hand."""
     return {
         "id": repayment.id,
         "amount": repayment.amount,
@@ -1000,27 +1038,28 @@ def _repayment_view(repayment: store.Repayment) -> dict:
 
 @on_trip
 def list_repayments(event: Event, viewer: Viewer) -> Response:
-    """The Conductor gets every Repayment, each with who it was from. Anyone else gets only their own."""
+    """The Repayments the viewer sent or received (access.repayments_for)."""
     seen = access.repayments_for(viewer, _newest_first(store.repayments(viewer.trip.id)))
-    return _json(200, {"repayments": [_any_repayment_view(r) for r in seen]})
+    return _json(200, {"repayments": [_any_repayment_view(r, viewer.trip) for r in seen]})
 
 
 @on_trip
 def get_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
-    """One Repayment: any of them for the Conductor. A Traveler gets only their own;
-    for anyone else's, not-found, exactly as if it didn't exist."""
+    """One Repayment the viewer sent or received. For anyone else's, not-found, exactly as if it didn't exist."""
     repayment = store.get_repayment(viewer.trip.id, repayment_id)
     seen = access.repayment_for(viewer, repayment) if repayment is not None else None
     if seen is None:
         return NOT_FOUND
-    return _json(200, _any_repayment_view(seen))
+    return _json(200, _any_repayment_view(seen, viewer.trip))
 
 
-def _any_repayment_view(seen: access.RepaymentFrom | store.Repayment) -> dict:
-    """A Repayment as access.py let the viewer see it: with who it was from only if it says so."""
+def _any_repayment_view(seen: access.RepaymentFrom | access.RepaymentTo, trip: store.Trip) -> dict:
+    """A Repayment as access.py let the viewer see it: its recipient sees who it was from,
+    its sender who it went to."""
     if isinstance(seen, access.RepaymentFrom):
         return _repayment_view(seen.repayment) | {"travelerId": seen.repayment.traveler_id, "name": seen.name}
-    return _repayment_view(seen)
+    recipient = access.recipient_of(trip, seen.repayment)
+    return _repayment_view(seen.repayment) | {"sentTo": {"travelerId": recipient, "name": seen.name}}
 
 
 @on_trip
@@ -1040,9 +1079,22 @@ def my_balance(event: Event, viewer: Viewer) -> Response:
             "totalRepaid": money.sent(me, conductor, repayments),
             "balance": money.pair_balance(me, conductor, expenses, repayments),
             "howToPay": viewer.trip.how_to_pay,
-            "repayments": [_any_repayment_view(r) for r in access.repayments_for(viewer, _newest_first(store.repayments(viewer.trip.id)))],
+            # Only what the Traveler sent the Conductor, as totalRepaid counts. GET .../lines has every line.
+            "repayments": [
+                _any_repayment_view(r, viewer.trip)
+                for r in access.repayments_for(viewer, _newest_first(store.repayments(viewer.trip.id)))
+                if isinstance(r, access.RepaymentTo) and access.recipient_of(viewer.trip, r.repayment) == conductor
+            ],
         },
     )
+
+
+@on_trip
+def my_lines(event: Event, viewer: Viewer) -> Response:
+    """The viewer's line with each person they've shared money with (access.lines_for), worked out
+    now: never stored. Positive means the viewer owes them, negative that they owe the viewer."""
+    lines = access.lines_for(viewer, store.expenses(viewer.trip.id), store.repayments(viewer.trip.id))
+    return _json(200, {"lines": [{"travelerId": x.traveler_id, "name": x.name, "balance": x.balance} for x in lines]})
 
 
 @on_trip
@@ -1128,7 +1180,7 @@ def save_draft(event: Event, viewer: Viewer, draft_id: str) -> Response:
         return NOT_FOUND
     except store.LinkChanged:
         return LINK_CHANGED
-    return _json(201, _expense_view(expense, viewer.trip))
+    return _json(201, _any_expense_view(expense, viewer))
 
 
 @on_trip
@@ -1162,24 +1214,16 @@ def _forwarding_view(address: str | None) -> dict:
 def _money_records(trip: store.Trip) -> tuple[list[money.Expense], list[money.Repayment]]:
     """The Trip's Expenses and Repayments, copied into the money module's own types."""
     expenses = [
-        money.Expense(e.total, [money.Share(s.traveler_id, s.amount) for s in e.shares], payer=_paid_by(e, trip))
+        money.Expense(e.total, [money.Share(s.traveler_id, s.amount) for s in e.shares], payer=access.payer_of(trip, e))
         for e in store.expenses(trip.id)
     ]
     repayments = [
-        money.Repayment(sender=r.traveler_id, recipient=_received_by(r, trip), amount=r.amount)
+        money.Repayment(sender=r.traveler_id, recipient=access.recipient_of(trip, r), amount=r.amount)
         for r in store.repayments(trip.id)
     ]
     return expenses, repayments
 
 
-def _paid_by(expense: store.Expense, trip: store.Trip) -> str:
-    """Who paid an Expense. One saved before Payers existed has none: the Conductor paid it (ADR 0012)."""
-    return expense.payer_id or _conductor_id(trip)
-
-
-def _received_by(repayment: store.Repayment, trip: store.Trip) -> str:
-    """Who received a Repayment. One saved before ADR 0012 has no recipient: it went to the Conductor."""
-    return repayment.recipient_id or _conductor_id(trip)
 
 
 def _conductor_id(trip: store.Trip) -> str:
@@ -1284,6 +1328,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("DELETE", r"/api/trips/(?P<trip_id>[^/]+)/group-items/(?P<item_id>[^/]+)", delete_group_item),
         ("PUT", r"/api/trips/(?P<trip_id>[^/]+)/group-items/(?P<item_id>[^/]+)/tick", tick_group_item),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/balance", my_balance),
+        ("GET", r"/api/trips/(?P<trip_id>[^/]+)/lines", my_lines),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/dashboard", dashboard),
         ("GET", r"/api/trips/(?P<trip_id>[^/]+)/drafts", list_drafts),
         ("POST", r"/api/trips/(?P<trip_id>[^/]+)/drafts/(?P<draft_id>[^/]+)/save", save_draft),
@@ -1333,6 +1378,8 @@ DEACTIVATED = _json(403, {"error": "a deactivated Traveler can't change anything
 # What a WriteOutcome.NOT_AUTHOR is answered with, which depends on the item and the write.
 NOT_AUTHOR_OF_NOTE = _json(403, {"error": "only its author can change a Personal Note"})
 CANT_DELETE_NOTE = _json(403, {"error": "only its author or the Conductor can delete a Shared Personal Note"})
+NOT_PAYER = _json(403, {"error": "only its Payer can change an Expense"})
+NOT_RECIPIENT = _json(403, {"error": "only its recipient can change a Repayment"})
 NOT_AUTHOR_OF_CHECKLIST_ITEM = _json(403, {"error": "only its author can change a Checklist item"})
 CANT_DELETE_CHECKLIST_ITEM = _json(403, {"error": "only its author or the Conductor can delete a Shared Checklist item"})
 # Two saves raced and the Stop or Plan changed between checking it and saving: nothing was saved.

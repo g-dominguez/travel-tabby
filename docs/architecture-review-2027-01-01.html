@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Architecture review for travel-tabby</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+</script>
+<style>
+  .deep { background: linear-gradient(135deg, #0f172a, #1e293b); }
+  .lbl { font-size: .68rem; text-transform: uppercase; letter-spacing: .08em; }
+</style>
+</head>
+<body class="bg-stone-50 text-slate-900 font-sans">
+<main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+
+<header class="space-y-4">
+  <h1 class="font-serif text-4xl">travel-tabby: architecture review</h1>
+  <p class="text-sm text-slate-500">2027-01-01 · hot spots from 174 commits: <span class="font-mono">handler.py</span> (28 changes), <span class="font-mono">store.py</span> (23), <span class="font-mono">app_stage.py</span> (22), <span class="font-mono">TripView.tsx</span> (19)</p>
+  <div class="flex flex-wrap gap-4 text-xs text-slate-600">
+    <span class="flex items-center gap-2"><span class="inline-block w-5 h-4 border border-slate-500 bg-white"></span>module</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-6 border-t-2 border-dashed border-slate-500"></span>seam</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-6 border-t-2 border-red-600"></span>leakage</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-5 h-4 deep"></span>deep module</span>
+  </div>
+  <div class="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm">
+    <b>Did it go off track?</b> Not badly. Routing is a table, <span class="font-mono">store.py</span> returns domain dataclasses, money is computed once on the backend, Preview as Traveler travels in one header, and API tests go through the real handler against DynamoDB Local. The drift is concentrated in one place: <span class="font-mono">handler.py</span> became where every new feature's access rules, view shapes and Details-to-store mapping get assembled by hand.
+  </div>
+</header>
+
+<section id="outcome" class="rounded-xl border border-emerald-300 bg-emerald-50 p-6 space-y-2 text-sm">
+  <h2 class="font-serif text-xl">Outcome (decided 2027-01-01)</h2>
+  <ul class="list-disc ml-5 space-y-1">
+    <li>Candidates 1 and 2 were designed together and became <b>#147</b> (Balance in money.py, incl. "the Conductor has no Balance"), <b>#148</b> (access.py decides what a Viewer sees) and <b>#149</b> (one write decision), built for today's rule.</li>
+    <li>Order agreed: grilling for spike #144, then #147 → #148 → #149, then candidate 3 (Trip client), then the spike's feature tickets.</li>
+    <li>Candidates 4 and 5 not scheduled. Glossary fix for the Plan entry agreed as its own small PR.</li>
+  </ul>
+</section>
+
+<section id="candidates" class="space-y-10">
+
+<!-- 1 -->
+<article id="c1" class="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+  <h2 class="font-serif text-2xl">1. Deepen the Trip visibility module: what a Viewer sees of the money</h2>
+  <div class="flex gap-2 text-xs"><span class="rounded bg-emerald-100 text-emerald-800 px-2 py-0.5">Strong</span><span class="rounded bg-slate-100 px-2 py-0.5">in-process</span><span class="rounded bg-slate-100 px-2 py-0.5">tdd</span></div>
+  <ul class="font-mono text-sm text-slate-600">
+    <li>api/src/travel_tabby_api/access.py</li>
+    <li>api/src/travel_tabby_api/handler.py :372-377, :395-397, :406 (_traveler_expense_view), :972-986 (_linked_price), :1027, :1041-1044, :1052, :1191, :1226</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-3"><div class="lbl text-slate-500 mb-2">Before</div>
+<pre class="mermaid">
+flowchart TB
+  A[access.py<br/>Private / Shared only]
+  H[handler.py routes]
+  H --> E[list_expenses<br/>Share filter]
+  H --> G[get_expense<br/>Share filter again]
+  H --> L[_linked_price<br/>Conductor exception]
+  H --> R[repayments<br/>own-only filter]
+  H --> B[my_balance<br/>Conductor has none]
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class E,G,L,R,B leak
+</pre></div>
+    <div class="rounded-lg border border-slate-200 p-3"><div class="lbl text-slate-500 mb-2">After</div>
+      <div class="h-[280px] flex flex-col justify-center gap-3">
+        <div class="border border-slate-400 rounded p-2 text-center lbl">handler.py routes: fetch, call, serialise</div>
+        <div class="border-t-2 border-dashed border-slate-500"></div>
+        <div class="deep text-white rounded-lg p-4 space-y-2">
+          <div class="lbl text-emerald-300">access: what this Viewer sees</div>
+          <div class="text-xs text-slate-300 grid grid-cols-2 gap-1 opacity-80">
+            <span>Share-only Expenses</span><span>own Share only</span><span>linked price</span><span>own Repayments</span><span>no Conductor Balance</span><span>Private / Shared</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p><b>Problem:</b> <span class="font-mono">access.py</span> holds the Personal Note privacy rules, but the money visibility rules ("a Traveler never sees an Expense they have no Share in") are decided in nine places inside route functions.</p>
+  <p><b>Solution:</b> move every "what does this Viewer see" decision behind the access module's interface, so routes only fetch, ask, and serialise.</p>
+  <ul class="list-disc ml-5 text-sm">
+    <li>locality: one privacy rule, one place</li>
+    <li>tests without DynamoDB Local</li>
+    <li>handler.py interface shrinks</li>
+    <li>new feature can't forget a filter</li>
+  </ul>
+</article>
+
+<!-- 2 -->
+<article id="c2" class="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+  <h2 class="font-serif text-2xl">2. One decision for writes to a Personal Note or Checklist item</h2>
+  <div class="flex gap-2 text-xs"><span class="rounded bg-emerald-100 text-emerald-800 px-2 py-0.5">Strong</span><span class="rounded bg-slate-100 px-2 py-0.5">in-process</span><span class="rounded bg-slate-100 px-2 py-0.5">tdd</span></div>
+  <ul class="font-mono text-sm text-slate-600">
+    <li>api/src/travel_tabby_api/access.py (can_see, is_own, can_delete, can_write)</li>
+    <li>api/src/travel_tabby_api/handler.py :757-762, :778-783, :836-841, :858-863, :913-914</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-3"><div class="lbl text-slate-500 mb-2">Before: each route climbs the ladder itself</div>
+      <div class="h-[280px] flex flex-col gap-1 justify-center text-xs">
+        <div class="border-l-4 border-slate-400 bg-slate-50 px-3 py-2">1. can_see? else 404</div>
+        <div class="border-l-4 border-slate-400 bg-slate-50 px-3 py-2">2. is_own / can_delete? else 403</div>
+        <div class="border-l-4 border-slate-400 bg-slate-50 px-3 py-2">3. can_write? else DEACTIVATED</div>
+        <div class="border-l-4 border-red-600 bg-red-50 px-3 py-2">× 4 routes, copied by hand</div>
+        <div class="border-l-4 border-red-600 bg-red-50 px-3 py-2">tick_group_item: parses body before can_write (different order)</div>
+        <div class="border-l-4 border-red-600 bg-red-50 px-3 py-2">403 messages: inline strings</div>
+      </div>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-3"><div class="lbl text-slate-500 mb-2">After</div>
+      <div class="h-[280px] flex flex-col justify-center gap-3">
+        <div class="border border-slate-400 rounded p-2 text-center lbl">edit / delete / tick routes</div>
+        <div class="border-t-2 border-dashed border-slate-500"></div>
+        <div class="deep text-white rounded-lg p-6 text-center">
+          <div class="lbl text-emerald-300">access: may this Viewer do this to this item?</div>
+          <div class="text-xs text-slate-300 mt-2">one answer: allowed · not found · not author · deactivated</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p><b>Problem:</b> the order of the checks matters (someone else's Private note must look not-found before any 403 is shown), and that order is re-typed in every route.</p>
+  <p><b>Solution:</b> the access module answers one question with one result, and routes map that result to a response.</p>
+  <ul class="list-disc ml-5 text-sm">
+    <li>privacy order fixed once</li>
+    <li>leverage: every future authored item reuses it</li>
+    <li>pure tests for every ladder rung</li>
+  </ul>
+  <p class="text-xs text-slate-500">Pairs naturally with candidate 1: both deepen the same access module.</p>
+</article>
+
+<!-- 3 -->
+<article id="c3" class="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+  <h2 class="font-serif text-2xl">3. A Trip client for the web app, with a fake adapter for tests</h2>
+  <div class="flex gap-2 text-xs"><span class="rounded bg-emerald-100 text-emerald-800 px-2 py-0.5">Strong</span><span class="rounded bg-slate-100 px-2 py-0.5">ports &amp; adapters</span></div>
+  <ul class="font-mono text-sm text-slate-600">
+    <li>web/src/api.ts (apiGet / apiSend / apiDelete, 56 lines)</li>
+    <li>14 components build /api/trips/... paths: TripView, ExpenseList, Itinerary, Overview, StopPage, PersonalNotes, Checklist, Dashboard, Roster, ...</li>
+    <li>17 test files each stubGlobal("fetch") with their own URL matcher</li>
+    <li>precedent: web/src/scout/api.ts + scout/sample.ts (ScoutApi, two adapters)</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-3"><div class="lbl text-slate-500 mb-2">Before</div>
+<pre class="mermaid">
+flowchart LR
+  C1[ExpenseList] -- builds path --> T[api.ts fetch]
+  C2[Itinerary] -- builds path --> T
+  C3[Overview] -- builds path --> T
+  C4[11 more] -- builds path --> T
+  F1[17 test files<br/>own fetch fakes] -.match URLs.-> T
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class F1 leak
+</pre></div>
+    <div class="rounded-lg border border-slate-200 p-3"><div class="lbl text-slate-500 mb-2">After</div>
+<pre class="mermaid">
+flowchart LR
+  C[components] --> I[[Trip client interface]]
+  I --> H[HTTP adapter]
+  I --> F[in-memory adapter<br/>tests]
+  classDef deep fill:#0f172a,color:#fff,stroke:#0f172a;
+  class I deep
+</pre></div>
+  </div>
+  <p><b>Problem:</b> URL shapes are known by 14 components and 17 test fakes, so a route change or a new feature edits unrelated test files (the Checklist and Group Item commits both edited <span class="font-mono">Trips.test.tsx</span> and <span class="font-mono">PersonalNotes.test.tsx</span>).</p>
+  <p><b>Solution:</b> components talk to a typed Trip client; tests hand them one shared in-memory adapter, the same move Scout already made with <span class="font-mono">scoutApi</span> / <span class="font-mono">sampleScoutApi</span>.</p>
+  <ul class="list-disc ml-5 text-sm">
+    <li>two adapters justify the seam</li>
+    <li>locality: URLs live in one module</li>
+    <li>tests stop matching URLs</li>
+    <li>repeated stops+plans fetch collapses</li>
+  </ul>
+</article>
+
+<!-- 4 -->
+<article id="c4" class="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+  <h2 class="font-serif text-2xl">4. One module turns Details into stored records, for both the API and the demo seed</h2>
+  <div class="flex gap-2 text-xs"><span class="rounded bg-amber-100 text-amber-800 px-2 py-0.5">Worth exploring</span><span class="rounded bg-slate-100 px-2 py-0.5">local-substitutable</span></div>
+  <ul class="font-mono text-sm text-slate-600">
+    <li>api/src/travel_tabby_api/handler.py :112-138, :349, :550, :606, :999</li>
+    <li>api/src/travel_tabby_api/demo_seed.py :184-285, :581 (_new_id)</li>
+    <li>the *_details.py modules</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-3"><div class="lbl text-slate-500 mb-2">Before</div>
+<pre class="mermaid">
+flowchart LR
+  D[expense_details<br/>stop_details ...] --> H[handler._expense<br/>_stop _plan _repayment<br/>+ ids, timestamps]
+  D --> S[demo_seed.build<br/>same mapping<br/>+ own _new_id]
+  H --> ST[store]
+  S --> ST
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class S leak
+</pre></div>
+    <div class="rounded-lg border border-slate-200 p-3"><div class="lbl text-slate-500 mb-2">After</div>
+<pre class="mermaid">
+flowchart LR
+  H[handler] --> W[[Trip writes<br/>validate, stamp, store]]
+  S[demo_seed] --> W
+  W --> ST[(store)]
+  classDef deep fill:#0f172a,color:#fff,stroke:#0f172a;
+  class W deep
+</pre></div>
+  </div>
+  <p><b>Problem:</b> every change to an entity's fields edits handler and demo_seed together (commit 323dc69 touched both), because both copy the Details-to-dataclass mapping.</p>
+  <p><b>Solution:</b> one module takes validated Details and writes the Trip's records; handler and demo_seed both call it.</p>
+  <ul class="list-disc ml-5 text-sm">
+    <li>demo can't drift from real writes</li>
+    <li>deletion test: two copies collapse to one</li>
+    <li>four _text helpers merge too</li>
+  </ul>
+</article>
+
+<!-- 5 -->
+<article id="c5" class="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+  <h2 class="font-serif text-2xl">5. A Personal Note's target as a value, not a DynamoDB sort key</h2>
+  <div class="flex gap-2 text-xs"><span class="rounded bg-slate-200 text-slate-700 px-2 py-0.5">Speculative</span><span class="rounded bg-slate-100 px-2 py-0.5">in-process</span></div>
+  <ul class="font-mono text-sm text-slate-600">
+    <li>api/src/travel_tabby_api/store.py :1075-1101 (TRIP_NOTES, stop_notes, plan_notes, _target_exists)</li>
+    <li>handler.py (16 places pass "on"), demo_seed.py :77, :305</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="rounded-lg border border-slate-200 p-3"><div class="lbl text-slate-500 mb-2">Before: mass diagram</div>
+      <div class="h-[200px] flex items-end gap-6 justify-center">
+        <div class="text-center"><div class="w-16 h-36 bg-red-200 border border-red-500"></div><div class="lbl mt-1">knows "STOP#id"</div></div>
+        <div class="text-center"><div class="w-16 h-40 bg-slate-300 border border-slate-500"></div><div class="lbl mt-1">store</div></div>
+      </div>
+      <p class="text-xs text-slate-500 mt-2">handler and demo_seed carry a key format only the store should know.</p>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-3"><div class="lbl text-slate-500 mb-2">After</div>
+      <div class="h-[200px] flex items-end gap-6 justify-center">
+        <div class="text-center"><div class="w-16 h-8 bg-white border border-slate-500"></div><div class="lbl mt-1">NoteTarget</div></div>
+        <div class="text-center"><div class="w-16 h-40 deep"></div><div class="lbl mt-1">store</div></div>
+      </div>
+    </div>
+  </div>
+  <p><b>Problem:</b> "what is this note on" is a string that happens to be the target's sort key, and the store depends on that coincidence.</p>
+  <p><b>Solution:</b> callers pass "the Trip", "this Stop" or "this Plan"; the store alone turns that into a key.</p>
+  <ul class="list-disc ml-5 text-sm"><li>key format stays behind the seam</li><li>small, low-risk change</li></ul>
+</article>
+
+</section>
+
+<section class="rounded-xl border border-slate-200 bg-white p-6 space-y-2 text-sm">
+  <h2 class="font-serif text-xl">Smaller things noticed (not deepenings)</h2>
+  <ul class="list-disc ml-5 space-y-1">
+    <li>No test covers the 409 <span class="font-mono">LINK_CHANGED</span> path.</li>
+    <li>Race tests monkeypatch <span class="font-mono">store.get_trip</span> and friends: a sign the store interface has no seam for concurrency.</li>
+    <li>GLOSSARY says a Plan on a travel day belongs to the arriving Stop; ADR 0008 and <span class="font-mono">plans.ts:79</span> send Travel to the Stop being left. The code matches the ADR; the glossary entry leaves Travel out.</li>
+    <li>Shared validation primitives live in <span class="font-mono">trip_details.py</span>, so every details module imports "Trip" to get <span class="font-mono">BadRequest</span>.</li>
+    <li>Scout's demo is both a swapped adapter and a <span class="font-mono">sample</span> prop (<span class="font-mono">BriefList.tsx:12</span>).</li>
+  </ul>
+</section>
+
+<section id="top-recommendation" class="rounded-xl deep text-white p-8 space-y-3">
+  <div class="lbl text-emerald-300">Top recommendation</div>
+  <h2 class="font-serif text-3xl"><a href="#c1" class="underline decoration-emerald-400">Deepen the Trip visibility module</a> (with <a href="#c2" class="underline decoration-emerald-400">candidate 2</a>)</h2>
+  <p class="text-slate-300">These are the money and privacy rules your project instructions already say to build test-first, and right now they can only be tested through DynamoDB Local because they live inside route functions. Moving them behind the access module's interface gives the highest-stakes rules one home and fast tests.</p>
+</section>
+
+</main>
+</body>
+</html>

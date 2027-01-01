@@ -56,6 +56,14 @@ aws ssm put-parameter --region us-east-1 --type String --name /travel-tabby/prod
 
 Changing it later takes effect on the next deploy.
 
+**Travel Scout's address (prod only).** Prod's `config.json` tells the Scout switch (#131, ADR 0011) where Scout's chat API is. It's read from SSM at deploy time, so the deploy fails if it's missing. Set it once from Scout's `ChatApiUrl` stack output:
+
+```sh
+aws ssm put-parameter --region us-east-1 --type String --name /travel-tabby/prod/scout-api-url --value 'https://<id>.execute-api.us-east-1.amazonaws.com'
+```
+
+Scout keeps its own allow-list (`/travel-scout/planner-emails`, in Scout's repo). The switch shows only for a Conductor Scout lets in. The demo has no Scout address, so nothing there calls Scout.
+
 **People.** Travelers get their sign-in account when the Conductor adds them to a Trip in the app: no password, and no invite email. Only the Conductor needs one made by hand, once per stage, before they can sign in and create the first Trip (the stage's `UserPoolId` is a stack output). It's the same call the app makes:
 
 ```sh

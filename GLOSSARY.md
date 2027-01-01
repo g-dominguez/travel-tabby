@@ -24,7 +24,7 @@ The one Traveler who organizes a Trip, fronts every Expense, and receives every 
 _Avoid_: Admin, organizer, cardholder
 
 **Planner**:
-A Conductor who can open the Travel Scout tab to search for award flights. Planner is Travel Scout's word for the same person.
+A Conductor on Travel Scout's allow-list, who can open Travel Scout from the header's Trips | Scout switch to search for award and cash flights. Planner is Travel Scout's word for the same person.
 _Avoid_: Scout user, searcher
 
 ### Itinerary

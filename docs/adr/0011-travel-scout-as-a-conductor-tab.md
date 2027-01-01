@@ -22,7 +22,11 @@ Decided in a conversation on 2026-12-31. Scout's side is its ADR 0005.
 - **Scout's screens ship with this app.** A change to them is a change and a deploy here, following this repo's look and feel.
 - **A handoff comes later.** Scout's planned link is a Proposal drafted as a Travel Plan (and its Expense) on the Trip, reviewed by the Conductor before saving, like Expense Drafts (ADR 0007). It's its own decision when it's built.
 
+**Decided since (#131, 2026-12-31)**
+
+- **Where the tab sits:** a Trips | Scout switch in the header, beside Sign out, not a tab in each Trip's bar. A Brief doesn't have to belong to a Trip, so Scout works with no Trip, and a sixth bottom tab was cramped on a phone. Scout opens on its Briefs list. A Brief's Chat and Proposals are its bottom tabs. (Prototype: branch `131-scout-placement-prototype`.)
+- **How the app knows to show it:** only for a Conductor, and only where the stage's config names Scout's API (prod), the app asks Scout once with `GET /briefs`. A 200 shows the switch. A 403 or any error hides it. Scout's allow-list stays only in Scout.
+
 **Not decided yet**
 
-- Where the tab sits: in each Trip's tab bar, or beside the Trip switcher, since a Brief doesn't have to belong to a Trip.
 - Whether a family member who isn't a Conductor can see the tab. That waits on Scout's check of seats.aero's terms.

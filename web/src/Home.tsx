@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiGet, apiSend, SignedOut } from "./api";
+import { canUseScout } from "./scout/access";
+import { Scout } from "./scout/Scout";
+import { type Mode, ModeSwitch } from "./scout/ModeSwitch";
 import type { Auth } from "./auth";
 import { EmptyCat } from "./Cat";
 import { Content, Shell } from "./Shell";
@@ -16,10 +19,28 @@ type State =
   | { kind: "ok"; me: Me; trips: TripSummary[]; openTripId: string | null; creating: boolean };
 
 /** The signed-in home: opens on the most recent Trip, with a switcher only when there's more than one. */
-export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => void }) {
+export function Home({
+  auth,
+  scoutApiUrl,
+  onSignedOut,
+}: {
+  auth: Auth;
+  /** Travel Scout's API, on the stage Scout trusts (prod). */
+  scoutApiUrl?: string;
+  onSignedOut: () => void;
+}) {
   const [state, setState] = useState<State>({ kind: "loading" });
   // While the Conductor previews as a Traveler, the header offers no Sign out: Exit preview is the only control there.
   const [previewing, setPreviewing] = useState(false);
+  // Whether to offer the Trips | Scout switch, and which side is open (#131).
+  const [scout, setScout] = useState(false);
+  const [mode, setMode] = useState<Mode>("Trips");
+  // Scout loads the first time it's opened, then stays mounted (hidden on Trips) so switching back keeps its place.
+  const [scoutOpened, setScoutOpened] = useState(false);
+  const switchTo = (next: Mode) => {
+    setMode(next);
+    if (next === "Scout") setScoutOpened(true);
+  };
 
   useEffect(() => {
     Promise.all([apiGet<Me>(auth, "/api/me"), apiGet<{ trips: TripSummary[] }>(auth, "/api/trips")])
@@ -29,6 +50,17 @@ export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => voi
       )
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
   }, [auth, onSignedOut]);
+
+  // Only a Conductor, and only where the config names Scout's API, asks Scout whether they're on its list.
+  const isConductor = state.kind === "ok" && state.me.isConductor;
+  useEffect(() => {
+    if (!isConductor || !scoutApiUrl) return;
+    let current = true;
+    canUseScout(auth, scoutApiUrl).then((can) => current && setScout(can));
+    return () => {
+      current = false;
+    };
+  }, [auth, scoutApiUrl, isConductor]);
 
   // The header shows the Trip's name and dates from this list, so an edit updates them here too.
   const onTripChanged = useCallback(
@@ -104,33 +136,43 @@ export function Home({ auth, onSignedOut }: { auth: Auth; onSignedOut: () => voi
     </section>
   );
 
+  const trips = state.creating ? (
+    <Content>
+      <TripForm onSubmit={create} onCancel={() => setOk({ creating: false })} />
+    </Content>
+  ) : open ? (
+    <TripView
+      // A new TripView per Trip, so switching Trips also ends any preview.
+      key={open.id}
+      auth={auth}
+      tripId={open.id}
+      onSignedOut={onSignedOut}
+      onChanged={onTripChanged}
+      onPreviewing={setPreviewing}
+      tripControls={tripControls}
+    />
+  ) : (
+    <Content>
+      <EmptyCat>No Trips yet.</EmptyCat>
+      {newTrip && <div className="mt-6">{newTrip}</div>}
+    </Content>
+  );
+  const inScout = scout && mode === "Scout";
   return (
     <Shell
-      title={open?.name ?? "Travel Tabby"}
-      subtitle={open && dateRange(open.startDate, open.endDate)}
+      title={inScout ? "Travel Scout" : (open?.name ?? "Travel Tabby")}
+      subtitle={inScout ? "Award and cash flight searches" : open && dateRange(open.startDate, open.endDate)}
       email={state.me.email}
       onSignOut={previewing ? undefined : signOut}
+      beside={scout && !previewing && <ModeSwitch mode={mode} onChange={switchTo} />}
     >
-      {state.creating ? (
-        <Content>
-          <TripForm onSubmit={create} onCancel={() => setOk({ creating: false })} />
-        </Content>
-      ) : open ? (
-        <TripView
-          // A new TripView per Trip, so switching Trips also ends any preview.
-          key={open.id}
-          auth={auth}
-          tripId={open.id}
-          onSignedOut={onSignedOut}
-          onChanged={onTripChanged}
-          onPreviewing={setPreviewing}
-          tripControls={tripControls}
-        />
+      {scout && scoutApiUrl ? (
+        <>
+          <div hidden={!inScout}>{scoutOpened && <Scout auth={auth} apiUrl={scoutApiUrl} />}</div>
+          <div hidden={inScout}>{trips}</div>
+        </>
       ) : (
-        <Content>
-          <EmptyCat>No Trips yet.</EmptyCat>
-          {newTrip && <div className="mt-6">{newTrip}</div>}
-        </Content>
+        trips
       )}
     </Shell>
   );

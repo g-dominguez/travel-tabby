@@ -109,6 +109,15 @@ class StageConfig:
         return f"/travel-tabby/{self.name}/conductor-emails"
 
     @property
+    def scout_api_url_parameter(self) -> str:
+        """SSM parameter holding Travel Scout's chat API address, for the Scout tab (#131, ADR 0011).
+        Read only on the stage Scout trusts. Set by hand from Scout's ChatApiUrl output, so the
+        address isn't in the repo:
+        aws ssm put-parameter --type String --name <this> --value 'https://....execute-api.us-east-1.amazonaws.com'
+        """
+        return f"/travel-tabby/{self.name}/scout-api-url"
+
+    @property
     def table_name_parameter(self) -> str:
         """SSM parameter the stage writes its table's name to, for code outside the stage that
         needs the table: the email function (stacks/email_receiving.py), which is one per account."""
@@ -143,11 +152,16 @@ PROD = StageConfig(name="prod", keep_data=True, subdomain=None, trusted_by_scout
 DEMO = StageConfig(name="demo", keep_data=False, subdomain="demo", try_as_buttons=True)
 
 
-def site_config(*, region: str, user_pool_id: str, client_id: str, demo_users: DemoUsers | None) -> dict:
-    """What the web app reads from /config.json. "demoUsers" is there only on a stage with "Try as" buttons."""
+def site_config(
+    *, region: str, user_pool_id: str, client_id: str, demo_users: DemoUsers | None, scout_api_url: str | None = None
+) -> dict:
+    """What the web app reads from /config.json. "demoUsers" is there only on a stage with "Try as" buttons,
+    and "scoutApiUrl" only on the stage Travel Scout trusts (the web app ignores it next to demo users)."""
     config = {"region": region, "userPoolId": user_pool_id, "userPoolClientId": client_id}
     if demo_users:
         config["demoUsers"] = {"conductor": demo_users.conductor, "traveler": demo_users.traveler}
+    if scout_api_url:
+        config["scoutApiUrl"] = scout_api_url
     return config
 
 
@@ -376,6 +390,16 @@ class AppStack(Stack):
         route53.ARecord(self, "SiteAddress", zone=zone, record_name=host, target=alias)
         route53.AaaaRecord(self, "SiteAddressIpv6", zone=zone, record_name=host, target=alias)
 
+        # Where the Scout tab finds Scout's API (#131): only on the stage Scout trusts, read at deploy.
+        # The deploy fails if the parameter is missing, like the Conductor allow-list.
+        scout_api_url = (
+            ssm.StringParameter.from_string_parameter_attributes(
+                self, "ScoutApiUrl", parameter_name=config.scout_api_url_parameter, force_dynamic_reference=True
+            ).string_value
+            if config.trusted_by_scout
+            else None
+        )
+
         # The built app's bundle (Vite names each file after its content, e.g. index-DcM6qjKk.js),
         # kept by browsers for a year: a new build makes new names, so a kept copy is never stale.
         # Old bundles stay in the bucket (no prune), so a page loaded before a deploy can still fetch its own.
@@ -412,6 +436,7 @@ class AppStack(Stack):
                         user_pool_id=user_pool.user_pool_id,
                         client_id=web_client.user_pool_client_id,
                         demo_users=demo_users,
+                        scout_api_url=scout_api_url,
                     ),
                 ),
             ],

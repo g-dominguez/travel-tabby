@@ -18,7 +18,7 @@ import boto3
 from botocore.exceptions import ClientError
 
 from travel_tabby_api import access, accounts, checklist_details, claude, duplicates, expense_details, extraction, forwarding, money, note_details, plan_details, repayment_details, roster, samples, stop_details, store, trip_details
-from travel_tabby_api.access import Viewer
+from travel_tabby_api.access import Action, Viewer, WriteOutcome
 from travel_tabby_api.identity import Caller, caller_from
 from travel_tabby_api.trip_details import BadRequest
 
@@ -747,12 +747,8 @@ def _edit_note(event: Event, viewer: Viewer, on: str, note_id: str) -> Response:
     """The author edits a Personal Note's text and whether it's Shared. It keeps its place and its time.
     Someone else's Private note is answered as not-found."""
     note = store.get_note(viewer.trip.id, on, note_id)
-    if note is None or not access.can_see(viewer, note):
-        return NOT_FOUND
-    if not access.is_own(viewer, note.author_id):
-        return NOT_AUTHOR
-    if not access.can_write(viewer):
-        return DEACTIVATED
+    if refused := _refusal(viewer, Action.EDIT, note, not_author=NOT_AUTHOR_OF_NOTE):
+        return refused
     details = note_details.note(_body(event))
     edited = replace(note, text=details.text, shared=details.shared)
     try:
@@ -768,12 +764,8 @@ def _delete_note(viewer: Viewer, on: str, note_id: str) -> Response:
     """Delete a Personal Note: the author's own, or, by the Conductor, someone else's Shared one.
     Someone else's Private note is answered as not-found: the Conductor can't know it exists."""
     note = store.get_note(viewer.trip.id, on, note_id)
-    if note is None or not access.can_see(viewer, note):
-        return NOT_FOUND
-    if not access.can_delete(viewer, note):
-        return _json(403, {"error": "only its author or the Conductor can delete a Shared Personal Note"})
-    if not access.can_write(viewer):
-        return DEACTIVATED
+    if refused := _refusal(viewer, Action.DELETE, note, not_author=CANT_DELETE_NOTE):
+        return refused
     try:
         store.delete_note(viewer.trip.id, on, note, by_author=access.is_own(viewer, note.author_id))
     except store.NoSuchNote:
@@ -826,12 +818,8 @@ def add_checklist_item(event: Event, viewer: Viewer) -> Response:
 def change_checklist_item(event: Event, viewer: Viewer, item_id: str) -> Response:
     """The author changes one of their own items: its text, Shared or Private, and its tick."""
     item = store.get_checklist_item(viewer.trip.id, item_id)
-    if item is None or not access.can_see(viewer, item):
-        return NOT_FOUND
-    if not access.is_own(viewer, item.author_id):
-        return _json(403, {"error": "only its author can change a Checklist item"})
-    if not access.can_write(viewer):
-        return DEACTIVATED
+    if refused := _refusal(viewer, Action.EDIT, item, not_author=NOT_AUTHOR_OF_CHECKLIST_ITEM):
+        return refused
     details = checklist_details.change(_body(event))
     changed = replace(item, text=details.text, shared=details.shared, ticked=details.ticked)
     try:
@@ -848,12 +836,8 @@ def delete_checklist_item(event: Event, viewer: Viewer, item_id: str) -> Respons
     """The author deletes one of their own items, or the Conductor someone else's Shared one.
     Someone else's Private item is answered as not-found: the Conductor can't know it exists."""
     item = store.get_checklist_item(viewer.trip.id, item_id)
-    if item is None or not access.can_see(viewer, item):
-        return NOT_FOUND
-    if not access.can_delete(viewer, item):
-        return _json(403, {"error": "only its author or the Conductor can delete a Shared Checklist item"})
-    if not access.can_write(viewer):
-        return DEACTIVATED
+    if refused := _refusal(viewer, Action.DELETE, item, not_author=CANT_DELETE_CHECKLIST_ITEM):
+        return refused
     try:
         store.delete_checklist_item(viewer.trip.id, item, by_author=access.is_own(viewer, item.author_id))
     except store.NoSuchChecklistItem:
@@ -903,9 +887,9 @@ def delete_group_item(event: Event, viewer: Viewer, item_id: str) -> Response:
 @on_trip
 def tick_group_item(event: Event, viewer: Viewer, item_id: str) -> Response:
     """A Traveler ticks or unticks their own copy of a Group Item, the Conductor included."""
+    if refused := _refusal_for(access.write_decision(viewer, Action.TICK)):
+        return refused
     ticked = checklist_details.tick(_body(event))
-    if not access.can_write(viewer):
-        return DEACTIVATED
     try:
         store.tick_group_item(viewer.trip.id, item_id, viewer.traveler.id, ticked=ticked)
     except store.AuthorInactive:
@@ -1324,7 +1308,30 @@ def _json(status: int, body: object) -> Response:
 
 
 NOT_FOUND = _json(404, {"error": "not found"})
-NOT_AUTHOR = _json(403, {"error": "only its author can change a Personal Note"})
 DEACTIVATED = _json(403, {"error": "a deactivated Traveler can't change anything"})
+# What a WriteOutcome.NOT_AUTHOR is answered with, which depends on the item and the write.
+NOT_AUTHOR_OF_NOTE = _json(403, {"error": "only its author can change a Personal Note"})
+CANT_DELETE_NOTE = _json(403, {"error": "only its author or the Conductor can delete a Shared Personal Note"})
+NOT_AUTHOR_OF_CHECKLIST_ITEM = _json(403, {"error": "only its author can change a Checklist item"})
+CANT_DELETE_CHECKLIST_ITEM = _json(403, {"error": "only its author or the Conductor can delete a Shared Checklist item"})
 # Two saves raced and the Stop or Plan changed between checking it and saving: nothing was saved.
 LINK_CHANGED = _json(409, {"error": "That Stop or Plan changed while saving. Reload and try again."})
+
+
+def _refusal(viewer: Viewer, action: Action, item: access.Authored | None, not_author: Response) -> Response | None:
+    """The response refusing a write to one of a Traveler's own items, or None if it's allowed.
+    An item that isn't there is answered like one the viewer can't see."""
+    if item is None:
+        return NOT_FOUND
+    return _refusal_for(access.write_decision(viewer, action, item), not_author)
+
+
+def _refusal_for(outcome: WriteOutcome, not_author: Response = DEACTIVATED) -> Response | None:
+    """The response for a write's outcome, or None if it's allowed: only ALLOWED lets a write through.
+    not_author is what that outcome is answered with; a tick, which has no author, never gets it."""
+    return {
+        WriteOutcome.ALLOWED: None,
+        WriteOutcome.NOT_FOUND: NOT_FOUND,
+        WriteOutcome.NOT_AUTHOR: not_author,
+        WriteOutcome.DEACTIVATED: DEACTIVATED,
+    }[outcome]

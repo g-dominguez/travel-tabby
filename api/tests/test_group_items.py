@@ -138,6 +138,15 @@ def test_a_deactivated_traveler_sees_group_items_and_their_ticks_but_cant_tick(a
     assert own_view(group_items(api, trip_id, THEO)) == [{"text": "Passport valid 6+ months", "ticked": True}]
 
 
+def test_a_deactivated_traveler_is_told_so_before_their_tick_is_read(api: Api, trip_id: str, who):
+    item_id = add(api, trip_id, OWNER, "Passport valid 6+ months").body["id"]
+    deactivate(api, trip_id, who["Theo"])
+
+    refused = api("PUT", f"/api/trips/{trip_id}/group-items/{item_id}/tick", claims=THEO, body={"ticked": "yes"})
+
+    assert (refused.status, refused.body) == (403, {"error": "a deactivated Traveler can't change anything"})
+
+
 def test_ticking_in_a_preview_is_refused(api: Api, trip_id: str, who):
     item_id = add(api, trip_id, OWNER, "Passport valid 6+ months").body["id"]
 

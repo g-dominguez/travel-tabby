@@ -5,8 +5,10 @@ Pure tests: plain records in, what the Viewer may see out. No DynamoDB Local.
 
 from dataclasses import fields
 
+import pytest
+
 from travel_tabby_api import access, store
-from travel_tabby_api.access import ExpenseForTraveler, Viewer
+from travel_tabby_api.access import Action, ExpenseForTraveler, Viewer, WriteOutcome
 
 CONDUCTOR = store.Traveler(id="conductor", name="Cora", email="cora@example.com", is_conductor=True)
 ANA = store.Traveler(id="ana", name="Ana", email="ana@example.com", is_conductor=False)
@@ -146,3 +148,57 @@ def test_a_traveler_gets_no_one_elses_details():
 
 def test_a_preview_gets_no_roster_details():
     assert access.roster_detail_for(viewer(ANA, is_preview=True)) is None
+
+
+# One write decision for a Traveler's own items (issue #149).
+
+def note(author: store.Traveler, shared: bool) -> store.PersonalNote:
+    return store.PersonalNote(id="n", author_id=author.id, text="Bring sunscreen", shared=shared, written_at=None)
+
+
+def test_someone_elses_private_note_is_not_found_even_for_the_conductor():
+    for action in (Action.EDIT, Action.DELETE):
+        assert access.write_decision(viewer(CONDUCTOR), action, note(ANA, shared=False)) is WriteOutcome.NOT_FOUND
+
+
+def test_the_author_may_edit_or_delete_their_own_note_private_or_shared():
+    for shared in (False, True):
+        for action in (Action.EDIT, Action.DELETE):
+            assert access.write_decision(viewer(ANA), action, note(ANA, shared)) is WriteOutcome.ALLOWED
+
+
+def test_only_the_author_edits_a_shared_note_not_even_the_conductor():
+    assert access.write_decision(viewer(CONDUCTOR), Action.EDIT, note(ANA, shared=True)) is WriteOutcome.NOT_AUTHOR
+
+
+def test_the_conductor_may_delete_someone_elses_shared_note():
+    assert access.write_decision(viewer(CONDUCTOR), Action.DELETE, note(ANA, shared=True)) is WriteOutcome.ALLOWED
+
+
+def test_another_traveler_may_not_delete_someone_elses_shared_note():
+    assert access.write_decision(viewer(ANA), Action.DELETE, note(CONDUCTOR, shared=True)) is WriteOutcome.NOT_AUTHOR
+
+
+def test_a_deactivated_author_may_not_edit_or_delete_their_own_note():
+    for action in (Action.EDIT, Action.DELETE):
+        assert access.write_decision(viewer(BEN), action, note(BEN, shared=False)) is WriteOutcome.DEACTIVATED
+
+
+def test_a_preview_never_finds_the_previewed_travelers_private_note_and_writes_nothing():
+    preview = viewer(ANA, is_preview=True)
+    for action in (Action.EDIT, Action.DELETE):
+        assert access.write_decision(preview, action, note(ANA, shared=False)) is WriteOutcome.NOT_FOUND
+        assert access.write_decision(preview, action, note(ANA, shared=True)) is WriteOutcome.DEACTIVATED
+
+
+def test_any_active_traveler_may_tick_a_group_item_but_not_once_deactivated_or_in_a_preview():
+    assert access.write_decision(viewer(ANA), Action.TICK) is WriteOutcome.ALLOWED
+    assert access.write_decision(viewer(CONDUCTOR), Action.TICK) is WriteOutcome.ALLOWED
+    assert access.write_decision(viewer(BEN), Action.TICK) is WriteOutcome.DEACTIVATED
+    assert access.write_decision(viewer(ANA, is_preview=True), Action.TICK) is WriteOutcome.DEACTIVATED
+
+
+def test_an_edit_or_delete_must_name_its_item_or_it_isnt_decided_at_all():
+    for action in (Action.EDIT, Action.DELETE):
+        with pytest.raises(ValueError):
+            access.write_decision(viewer(ANA), action)

@@ -105,6 +105,33 @@ def repayment_status(shares: list[int], repayments: list[int]) -> RepaymentStatu
 
 
 @dataclass(frozen=True)
+class TravelerBalance:
+    total_shares: int
+    total_repaid: int
+    balance: int  # negative is a Credit
+    status: RepaymentStatus | None  # None until they have a Share or a Repayment
+
+
+def balance_for(
+    traveler: str, expenses: list[Expense], repayments: list[Repayment], conductor: str
+) -> TravelerBalance | None:
+    """One Traveler's position, worked out from the Trip's whole Expenses and Repayments.
+
+    None for the Conductor: everything is owed to them (ADR 0002), so they have no Balance.
+    """
+    if traveler == conductor:
+        return None
+    shares = [s.amount for e in expenses for s in e.shares if s.traveler == traveler]
+    repaid = [r.amount for r in repayments if r.traveler == traveler]
+    return TravelerBalance(
+        total_shares=sum(shares),
+        total_repaid=sum(repaid),
+        balance=balance(shares, repaid),
+        status=repayment_status(shares, repaid),
+    )
+
+
+@dataclass(frozen=True)
 class DashboardTotals:
     total_charged: int  # every Expense total
     conductor_shares: int  # the Conductor's own trip cost

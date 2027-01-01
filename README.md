@@ -1,6 +1,6 @@
 # Travel Tabby 🐱🧳
 
-A phone-first web app for the person who books a group trip on their own card and then has to track who owes what, with a simple itinerary beside the money: where the group is staying, and what's on each day. Each Traveler also keeps their own notes and checklist for the Trip.
+A phone-first web app for the person who books a group trip on their own card and then has to track who owes what, with a simple itinerary beside the money: where the group is staying, and what's on each day. Each Traveler also keeps their own notes and checklist for the Trip. The Conductor can also open Travel Scout, an AI agent that hunts for flight deals on its own, without leaving the app.
 
 **[Try the demo →](https://demo.travel-tabby.com)** Tap "Try as Conductor" or "Try as Traveler". You don't need an account or an email, and the demo resets every night. Every visitor signs in as the same two people, so anything you write there (notes, checklist items, Expenses) is seen by the next visitor until it's cleared in the nightly reset.
 
@@ -37,6 +37,7 @@ Travel Tabby replaces both. The Conductor logs each **Expense** and how it's spl
 - **Preview as Traveler.** The Conductor can see the app as any Traveler will before inviting them, read-only, without that Traveler's Private notes and items.
 - **Invite-only, passwordless sign-in.** The Conductor adds Travelers by email, and Travelers sign in with an emailed code. A device stays signed in for a year.
 - **Installable** on a phone's home screen.
+- **Travel Scout, an AI agent for the Conductor.** Travel Scout ([its own repository](https://github.com/g-dominguez/travel-scout)) is an agent built on Claude (on Amazon Bedrock) that hunts for flight deals on its own. The Conductor describes the trip in a chat ("six of us, Nice to LA by July 19, premium economy"), and Scout asks questions until the request is exact, then writes it up as a **Brief**. Once the Conductor approves it, Scout picks its own award-seat searches each day and runs them against seats.aero. It prices the flight, train or hotel night needed to reach each seat, and emails **Proposals** the Conductor can forward to the group. It can watch cash fares too. The model reads and suggests, and plain code checks everything it picks. Scout never books anything or moves points. A Conductor on Scout's allow-list reaches it from a Trips | Scout switch in the header, with the same sign-in as the rest of the app. Travelers never see it, and it isn't in the demo.
 - **A public demo** that's completely separate from the real app, with made-up data that resets nightly. It offers sample confirmations to paste. Forwarding works only in the real app.
 
 ## Architecture
@@ -59,11 +60,14 @@ flowchart LR
     MailFn --> Inbox
     MailFn --> Bedrock
     MailFn -->|"Expense Draft"| DDB
+    Browser -.->|"Scout tab (allow-listed Conductor)"| Scout["Travel Scout's API<br/>(its own stack and repo)"]
+    Scout -.->|"trusts prod sign-ins"| Cognito
 ```
 
 - **One address for the site and the API.** CloudFront sends `/api/*` to API Gateway and everything else to S3, so the browser never makes cross-origin requests (no CORS) and the app needs no API URL baked in.
 - **Two checks on every request.** API Gateway verifies each request's Cognito sign-in token before any code runs. The API then decides what that person may see, from the identity in the token.
 - **Forwarded email has its own path.** SES receives it, saves it to S3 and calls a separate function, which turns it into an Expense Draft and then deletes the email. Receiving is one stack for the whole account, and it serves prod only.
+- **Travel Scout is a neighbor, not a part** ([ADR 0011](docs/adr/0011-travel-scout-as-a-conductor-tab.md)). Its screens ship with this web app, but they call Scout's own API, in Scout's own stack, with the signed-in person's token. Scout accepts prod's sign-ins by reading the user pool's ID from a parameter this stage publishes. This app's API never calls Scout, and Scout can't read this app's table.
 - **The demo is a separate copy** with its own user pool, table and subdomain (`demo.travel-tabby.com`), so a visitor can never reach real data.
 
 **Stack:** React 19, Vite and Tailwind (TypeScript) · Python 3.13 on Lambda · DynamoDB · Claude (Haiku 4.5) on Amazon Bedrock · Cognito with SES · SES email receiving · API Gateway (HTTP API) · S3 and CloudFront · Route 53 and ACM · AWS CDK (Python) · GitHub Actions · Vitest, pytest and Playwright
@@ -78,6 +82,7 @@ flowchart LR
 - **The AI proposes, the Conductor decides** ([ADR 0006](docs/adr/0006-fill-expenses-from-booking-confirmations.md)). The model gets only the email's text, has no tools, and can't save anything. Plain Python checks every value it returns. A value whose quoted source line isn't really in the email, or that fails a check, comes back blank and flagged rather than repaired. So even an email written to trick the model can do no more than put a wrong value in a form the Conductor reviews. A set of sample confirmations is used to score the real model field by field (`make eval`).
 - **Only the Conductor can forward** ([ADR 0007](docs/adr/0007-forward-booking-emails-as-expense-drafts.md)). An email is accepted only if it was sent to a Trip's current Forwarding Address, its From: is that Trip's Conductor, and it passed DMARC and the spam and virus checks. Anything else is dropped without a reply. A draft holds only the values read from the email, never the email itself, and is deleted after 30 days if nobody reviews it.
 - **A draft can't be saved twice.** Saving adds the Expense and deletes the draft in one DynamoDB transaction, which goes through only if the draft is still there. A double tap, or a second tab, can't record the same charge twice.
+- **The flight agent is kept away from the money** ([ADR 0011](docs/adr/0011-travel-scout-as-a-conductor-tab.md)). Travel Scout's agent runs in its own stack, under its own permissions and spending cap, with no access to Trips, Expenses or Travelers. Scout keeps its own allow-list, so the app doesn't guess who may use it: for a Conductor it asks Scout once, and shows the switch only if Scout says yes. Everything Scout sends is shown as plain text, never as HTML, and a link becomes tappable only if it's an `https` address, because some of what Scout shows comes from web pages.
 - **No stored AWS keys.** GitHub Actions deploys through OpenID Connect: each run gets short-lived credentials for a role that only trusts runs on `main` of this repository.
 - **Cheap to run.** Everything is pay-per-use, with log retention limits and a budget alert. It costs about $0.50 a month for the DNS hosted zone, plus a fraction of a cent for each confirmation Claude reads. Those reads are capped at 30 a day per Trip, with a lower daily cap for the whole demo, and a separate budget emails an alert if Claude ever costs more than $5 a month.
 
@@ -85,7 +90,7 @@ flowchart LR
 
 - **API:** the handlers run in-process against DynamoDB Local, with each request carrying already-verified sign-in claims, which is exactly what the code receives in production. The tests cover the money rules and every access rule, for example that a Traveler can't read another Traveler's Balance or an Expense they're not in. Each route where a Traveler writes is tested for the author, the Conductor, another Traveler, a deactivated Traveler and a preview, with both Private and Shared items. Money, access and privacy rules were built test-first.
 - **Infrastructure:** CDK assertion tests check the synthesized templates. For example, the prod table is protected and backed up, API routes need a token, the demo is prod plus only its demo extras, and browsers cache files correctly.
-- **Frontend:** Vitest and Testing Library tests drive the React app through a fake API, the way a person would use it.
+- **Frontend:** Vitest and Testing Library tests drive the React app through a fake API, the way a person would use it. For Travel Scout, they check who gets the switch (a Traveler, a Conductor Scout turns away, and anyone in the demo never do, and nothing calls Scout for them), that HTML in a reply shows as plain text, and that only `https` links can be tapped.
 - **The model:** tests use a fake model, so they're free and repeatable. The real one is scored by hand with `make eval` against sample confirmations, never in CI.
 - **Smoke tests:** after every deploy, Playwright signs in to the live demo on a phone-sized screen. The Conductor adds an Expense and a Repayment, and the Traveler checks that their Balance moved by exactly that much. The Traveler also opens a Stop on the Itinerary and reads its Group Details. Then the Traveler writes two notes on a Plan and sees both in its timeline, edits and shares one, ticks a Group Item and shares a Checklist item. The Conductor sees the Shared note, the Shared item and the tick but not the Private note, and the Traveler deletes the Shared note. Each test deletes what it wrote.
 
@@ -125,6 +130,7 @@ Deploying your own copy, sign-in setup, and looking after the demo: see [docs/op
   8. [A simple travel app, planned by the Conductor](docs/adr/0008-a-simple-travel-app-with-the-conductor-as-planner.md)
   9. [Travelers write their own Personal Notes and Checklists](docs/adr/0009-travelers-write-personal-notes-and-checklists.md)
   10. [Personal Notes become a timeline](docs/adr/0010-personal-notes-become-a-timeline.md)
+  11. [Travel Scout as a Conductor tab](docs/adr/0011-travel-scout-as-a-conductor-tab.md)
 
 ## Credits
 

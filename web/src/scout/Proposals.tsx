@@ -109,7 +109,7 @@ function Picks(props: Opening & { picks: PicksView }) {
   if (!first) return null;
   const pickCard = (pick: PickView) => <PickCard key={pick.proposal_id} {...props} pick={pick} />;
   return (
-    <div aria-label="Picks" className="space-y-2">
+    <div aria-label="Picks" className="mt-4 space-y-2">
       {pickCard(first)}
       {props.picks.trade && <p className={`${hint} text-center`}>↕ {props.picks.trade}</p>}
       {second && pickCard(second)}

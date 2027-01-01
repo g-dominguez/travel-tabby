@@ -7,6 +7,8 @@ A phone-first web app for the person who books a group trip on their own card an
 <p>
   <img src="docs/screenshots/conductor-dashboard.png" width="200" alt="The top of the Conductor's Expenses: what's outstanding, and each Traveler's Shares, Repayments, Balance and status">
   <img src="docs/screenshots/conductor-expenses.png" width="200" alt="The Conductor's Expenses: every booking, with every Traveler's Share">
+  <img src="docs/screenshots/scout-briefs.png" width="200" alt="Travel Scout in the demo: a Sample data note, the New Brief box turned off, and the sample Briefs with their status">
+  <img src="docs/screenshots/scout-proposals.png" width="200" alt="A sample Brief's Proposals: the Fewest points and Least cash Picks, one landing in Porto with a train on to Lisbon">
   <img src="docs/screenshots/traveler-home.png" width="200" alt="A Traveler's Home: the party cats, the countdown to the Trip and its Stops">
   <img src="docs/screenshots/traveler-itinerary.png" width="200" alt="The Itinerary: each Stop with its Plans by day, and Travel between Stops">
   <img src="docs/screenshots/traveler-stop.png" width="200" alt="A Stop page: the lodging, address, check-in times and Wi-Fi, with a button to copy the password">
@@ -15,7 +17,7 @@ A phone-first web app for the person who books a group trip on their own card an
   <img src="docs/screenshots/traveler-expenses.png" width="200" alt="A Traveler's Expenses: what they owe and how to pay, then only the bookings they're in, with only their own Share">
 </p>
 
-*Left to right: the Conductor's Expenses tab (the Trip's totals, then every booking), then a Traveler's Home, the Itinerary, a Stop page and its Notes timeline, their Checklist further down Home, and their Expenses with what they owe. The Traveler sees only the bookings they're part of, and only their own Share of each.*
+*Left to right: the Conductor's Expenses tab (the Trip's totals, then every booking), Travel Scout behind the Trips | Scout switch (the demo's sample Briefs, and a Brief's Proposals), then a Traveler's Home, the Itinerary, a Stop page and its Notes timeline, their Checklist further down Home, and their Expenses with what they owe. The Traveler sees only the bookings they're part of, and only their own Share of each.*
 
 ## The problem
 

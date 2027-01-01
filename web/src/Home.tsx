@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiGet, apiSend, SignedOut } from "./api";
 import { canUseScout } from "./scout/access";
+import { scoutApi } from "./scout/api";
+import { sampleScoutApi } from "./scout/sample";
 import { Scout } from "./scout/Scout";
 import { type Mode, ModeSwitch } from "./scout/ModeSwitch";
 import type { Auth } from "./auth";
@@ -22,11 +24,14 @@ type State =
 export function Home({
   auth,
   scoutApiUrl,
+  scoutDemo = false,
   onSignedOut,
 }: {
   auth: Auth;
   /** Travel Scout's API, on the stage Scout trusts (prod). */
   scoutApiUrl?: string;
+  /** The demo: a Conductor gets a sample Scout that never calls Scout (#137). */
+  scoutDemo?: boolean;
   onSignedOut: () => void;
 }) {
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -51,16 +56,24 @@ export function Home({
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
   }, [auth, onSignedOut]);
 
+  // Where Scout's screens get their Briefs: Scout's API, or in the demo the made-up ones bundled with the app.
+  const api = useMemo(
+    () => (scoutDemo ? sampleScoutApi() : scoutApiUrl ? scoutApi(auth, scoutApiUrl) : undefined),
+    [auth, scoutApiUrl, scoutDemo],
+  );
+
   // Only a Conductor, and only where the config names Scout's API, asks Scout whether they're on its list.
+  // In the demo every Conductor gets the sample, and nothing asks Scout.
   const isConductor = state.kind === "ok" && state.me.isConductor;
   useEffect(() => {
-    if (!isConductor || !scoutApiUrl) return;
+    if (isConductor && scoutDemo) setScout(true);
+    if (!isConductor || !scoutApiUrl || scoutDemo) return;
     let current = true;
     canUseScout(auth, scoutApiUrl).then((can) => current && setScout(can));
     return () => {
       current = false;
     };
-  }, [auth, scoutApiUrl, isConductor]);
+  }, [auth, scoutApiUrl, scoutDemo, isConductor]);
 
   // The header shows the Trip's name and dates from this list, so an edit updates them here too.
   const onTripChanged = useCallback(
@@ -166,9 +179,9 @@ export function Home({
       onSignOut={previewing ? undefined : signOut}
       beside={scout && !previewing && <ModeSwitch mode={mode} onChange={switchTo} />}
     >
-      {scout && scoutApiUrl ? (
+      {scout && api ? (
         <>
-          <div hidden={!inScout}>{scoutOpened && <Scout auth={auth} apiUrl={scoutApiUrl} />}</div>
+          <div hidden={!inScout}>{scoutOpened && <Scout api={api} sample={scoutDemo} />}</div>
           <div hidden={inScout}>{trips}</div>
         </>
       ) : (

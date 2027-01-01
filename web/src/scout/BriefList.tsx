@@ -5,8 +5,11 @@ import type { ScoutApi, ThreadSummary } from "./api";
 import { Composer } from "./Composer";
 import { StatusTag } from "./StatusTag";
 
-/** Scout's first screen: start a new Brief, then every Brief so far, newest first as Scout lists them. */
-export function BriefList({ api, open }: { api: ScoutApi; open: (id: string) => void }) {
+/**
+ * Scout's first screen: start a new Brief, then every Brief so far, newest first as Scout lists them.
+ * In the demo (sample) it says the Briefs are made up, and New Brief is off.
+ */
+export function BriefList({ api, open, sample = false }: { api: ScoutApi; open: (id: string) => void; sample?: boolean }) {
   const [threads, setThreads] = useState<ThreadSummary[]>();
   const [error, setError] = useState<string>();
 
@@ -19,6 +22,17 @@ export function BriefList({ api, open }: { api: ScoutApi; open: (id: string) => 
 
   return (
     <Content>
+      {sample && (
+        <section aria-labelledby="sample-data" className={`mb-4 ${card}`}>
+          <h2 id="sample-data" className="text-lg font-bold">
+            Sample data
+          </h2>
+          <p className={hint}>
+            The real Travel Scout runs on live daily search limits, so the demo shows sample Briefs. Every flight,
+            price and link here is made up, and nothing can be started or changed.
+          </p>
+        </section>
+      )}
       <section aria-labelledby="new-brief" className={card}>
         <h2 id="new-brief" className="text-lg font-bold">
           New Brief
@@ -32,6 +46,7 @@ export function BriefList({ api, open }: { api: ScoutApi; open: (id: string) => 
           placeholder="Six of us, Nice to LA by July 19…"
           button="Start"
           send={async (text) => open((await api.start(text)).thread_id)}
+          disabled={sample}
         />
       </section>
       <h2 className={`mt-6 ${label}`}>Briefs</h2>

@@ -98,6 +98,9 @@ class StageConfig:
     trusted_by_scout: bool = False
     """Publish the user pool and web client IDs in SSM, so Travel Scout's stack can trust this
     stage's sign-in (ADR 0011). Only prod: Scout must never trust the demo pool."""
+    sample_scout: bool = False
+    """Give the web app's Scout switch made-up Briefs bundled with the app, so nothing calls Scout
+    (#137, ADR 0011). Only the demo: it shows what Scout does without spending its daily limits."""
 
     @property
     def conductor_emails_parameter(self) -> str:
@@ -149,19 +152,28 @@ class StageConfig:
 
 
 PROD = StageConfig(name="prod", keep_data=True, subdomain=None, trusted_by_scout=True)
-DEMO = StageConfig(name="demo", keep_data=False, subdomain="demo", try_as_buttons=True)
+DEMO = StageConfig(name="demo", keep_data=False, subdomain="demo", try_as_buttons=True, sample_scout=True)
 
 
 def site_config(
-    *, region: str, user_pool_id: str, client_id: str, demo_users: DemoUsers | None, scout_api_url: str | None = None
+    *,
+    region: str,
+    user_pool_id: str,
+    client_id: str,
+    demo_users: DemoUsers | None,
+    scout_api_url: str | None = None,
+    scout_demo: bool = False,
 ) -> dict:
     """What the web app reads from /config.json. "demoUsers" is there only on a stage with "Try as" buttons,
-    and "scoutApiUrl" only on the stage Travel Scout trusts (the web app ignores it next to demo users)."""
+    "scoutApiUrl" only on the stage Travel Scout trusts (the web app ignores it next to demo users), and
+    "scoutDemo" only on the stage that shows a sample Scout."""
     config = {"region": region, "userPoolId": user_pool_id, "userPoolClientId": client_id}
     if demo_users:
         config["demoUsers"] = {"conductor": demo_users.conductor, "traveler": demo_users.traveler}
     if scout_api_url:
         config["scoutApiUrl"] = scout_api_url
+    if scout_demo:
+        config["scoutDemo"] = True
     return config
 
 
@@ -437,6 +449,7 @@ class AppStack(Stack):
                         client_id=web_client.user_pool_client_id,
                         demo_users=demo_users,
                         scout_api_url=scout_api_url,
+                        scout_demo=config.sample_scout,
                     ),
                 ),
             ],

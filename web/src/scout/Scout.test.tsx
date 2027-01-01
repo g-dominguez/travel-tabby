@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Auth } from "../auth";
 import { Scout } from "./Scout";
-import type { CashProposal, DayView, Message, OpenedProposal, Thread } from "./api";
+import { type CashProposal, type DayView, type Message, type OpenedProposal, scoutApi, type Thread } from "./api";
 
 /*
  * Travel Scout's screens inside the app (#131). Scout's replies and Proposals partly come from web pages,
@@ -82,7 +82,7 @@ test("a reply with HTML in it shows as plain text", async () => {
   fakeScout(
     thread({ messages: [message("question", '<b>Which</b> cabin? <img src=x onerror="alert(1)">')] }),
   );
-  const { container } = render(<Scout auth={auth} apiUrl={SCOUT} />);
+  const { container } = render(<Scout api={scoutApi(auth, SCOUT)} />);
   await openBrief();
 
   expect(screen.getByText('<b>Which</b> cabin? <img src=x onerror="alert(1)">')).toBeInTheDocument();
@@ -91,7 +91,7 @@ test("a reply with HTML in it shows as plain text", async () => {
 
 test("sending a message in a Brief sends it to Scout with the sign-in, and shows Scout's answer", async () => {
   const { sent } = fakeScout(thread());
-  render(<Scout auth={auth} apiUrl={SCOUT} />);
+  render(<Scout api={scoutApi(auth, SCOUT)} />);
   await openBrief();
 
   fireEvent.change(screen.getByLabelText("Message to Travel Scout"), { target: { value: "Business, please" } });
@@ -178,7 +178,7 @@ async function openProposals() {
 
 test("a Brief's Proposals tab opens a Proposal, and only its https booking links are links", async () => {
   fakeScout(thread({ days: lisbonDay, approved_version: 1, status: "running" }), openedLisbon);
-  render(<Scout auth={auth} apiUrl={SCOUT} />);
+  render(<Scout api={scoutApi(auth, SCOUT)} />);
   await openBrief();
 
   const proposals = await openProposals();
@@ -225,7 +225,7 @@ test("a Cash Brief's fares link to their search only when it's an https address"
       ],
     }),
   );
-  render(<Scout auth={auth} apiUrl={SCOUT} />);
+  render(<Scout api={scoutApi(auth, SCOUT)} />);
   await openBrief();
 
   const proposals = await openProposals();

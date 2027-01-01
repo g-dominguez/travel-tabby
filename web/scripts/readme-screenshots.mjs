@@ -40,6 +40,17 @@ await shoot(conductor, "conductor-dashboard", conductor.getByText("Outstanding",
 const expenseCount = conductor.getByText(/^\d+ Expenses$/);
 await expenseCount.first().evaluate((count) => count.scrollIntoView({ block: "start" }));
 await shoot(conductor, "conductor-expenses", expenseCount);
+// The Conductor's Trips | Scout switch: the demo's sample Travel Scout (#137), its Briefs list, then the
+// running award Brief's Proposals with one hub opened (the Porto landing and its train to Lisbon).
+await conductor.evaluate(() => window.scrollTo(0, 0));
+await conductor.getByRole("button", { name: "Scout", exact: true }).click();
+await shoot(conductor, "scout-briefs", conductor.getByRole("button", { name: /New York to Lisbon/ }));
+await conductor.getByRole("button", { name: /New York to Lisbon/ }).click();
+await conductor.getByRole("navigation", { name: "Screens" }).getByRole("button", { name: "Proposals" }).click();
+const proposals = conductor.getByRole("region", { name: "Proposals" });
+await proposals.getByRole("button", { name: /^New York/ }).click();
+await conductor.evaluate(() => window.scrollTo(0, 0));
+await shoot(conductor, "scout-proposals", proposals.getByText(/then train Porto to Lisbon/));
 
 await context.clearCookies();
 await conductor.evaluate(() => localStorage.clear());

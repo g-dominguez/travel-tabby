@@ -16,7 +16,9 @@ from travel_tabby_api.money import (
     Repayment,
     RepaymentStatus,
     Share,
+    TravelerBalance,
     balance,
+    balance_for,
     dashboard_totals,
     even_split,
     repayment_status,
@@ -179,6 +181,56 @@ def test_dashboard_totals_for_a_mixed_trip():
         received=52000,
         # Only Ben still owes. Cy's Credit is Cy's, so it doesn't reduce what Ben owes.
         outstanding=10000,
+    )
+
+
+TRIP_EXPENSES = [
+    # Lodging, split 3 ways.
+    Expense(30000, [Share("con", 10000), Share("ana", 10000), Share("ben", 10000)]),
+    # A tour Ana and the Conductor took.
+    Expense(5000, [Share("ana", 2500), Share("con", 2500)]),
+]
+
+
+def test_balance_for_a_traveler_counts_only_their_own_shares_and_repayments():
+    repayments = [Repayment("ana", 4000), Repayment("ben", 10000), Repayment("ana", 1500)]
+
+    result = balance_for("ana", TRIP_EXPENSES, repayments, conductor="con")
+
+    # Ana: Shares 10000 + 2500 = 12500, repaid 4000 + 1500 = 5500, so 7000 still owed.
+    assert result == TravelerBalance(
+        total_shares=12500, total_repaid=5500, balance=7000, status=RepaymentStatus.PARTIALLY_PAID
+    )
+
+
+def test_the_conductor_has_no_balance_even_with_shares():
+    # The Conductor has 12500 in Shares, but everything is owed to them (ADR 0002).
+    assert balance_for("con", TRIP_EXPENSES, [], conductor="con") is None
+
+
+def test_a_traveler_with_no_shares_and_no_repayments_has_no_status_yet():
+    # Dee joined after the Expenses were logged and hasn't repaid anything.
+    result = balance_for("dee", TRIP_EXPENSES, [Repayment("ana", 4000)], conductor="con")
+
+    assert result == TravelerBalance(total_shares=0, total_repaid=0, balance=0, status=None)
+
+
+def test_a_traveler_who_repaid_more_than_their_shares_has_a_credit():
+    # Ben: Shares 10000, repaid 12000, so the Conductor owes Ben 2000.
+    result = balance_for("ben", TRIP_EXPENSES, [Repayment("ben", 12000)], conductor="con")
+
+    assert result == TravelerBalance(
+        total_shares=10000, total_repaid=12000, balance=-2000, status=RepaymentStatus.CREDIT
+    )
+
+
+def test_a_deactivated_traveler_still_has_a_balance_from_their_history():
+    # Ben was deactivated after the lodging was split. Money keeps no "active" flag:
+    # his Shares and Repayments still count, so he still owes what's left.
+    result = balance_for("ben", TRIP_EXPENSES, [Repayment("ben", 3000)], conductor="con")
+
+    assert result == TravelerBalance(
+        total_shares=10000, total_repaid=3000, balance=7000, status=RepaymentStatus.PARTIALLY_PAID
     )
 
 

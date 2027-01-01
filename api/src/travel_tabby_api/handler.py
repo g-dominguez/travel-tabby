@@ -1049,22 +1049,19 @@ def get_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
 def my_balance(event: Event, viewer: Viewer) -> Response:
     """The viewer's own Balance, worked out now from their Shares and Repayments: never stored.
     The Conductor has no Balance, so gets not-found."""
-    if viewer.is_conductor:
+    expenses, repayments = _money_records(viewer.trip.id)
+    mine = money.balance_for(viewer.traveler.id, expenses, repayments, conductor=_conductor_id(viewer.trip))
+    if mine is None:
         return NOT_FOUND
-    me = viewer.traveler
-    shares = [s.amount for e in store.expenses(viewer.trip.id) for s in e.shares if s.traveler_id == me.id]
-    mine = _own_repayments(viewer)
-    repaid = [r.amount for r in mine]
-    status = money.repayment_status(shares, repaid)
     return _json(
         200,
         {
-            "totalShares": sum(shares),
-            "totalRepaid": sum(repaid),
-            "balance": money.balance(shares, repaid),
-            "status": status and status.value,  # None (null) until they have a Share or a Repayment
+            "totalShares": mine.total_shares,
+            "totalRepaid": mine.total_repaid,
+            "balance": mine.balance,
+            "status": mine.status and mine.status.value,  # None (null) until they have a Share or a Repayment
             "howToPay": viewer.trip.how_to_pay,
-            "repayments": [_repayment_view(r) for r in mine],
+            "repayments": [_repayment_view(r) for r in _own_repayments(viewer)],
         },
     )
 
@@ -1073,30 +1070,24 @@ def my_balance(event: Event, viewer: Viewer) -> Response:
 @conductor_only
 def dashboard(event: Event, viewer: Viewer) -> Response:
     """The Trip's overall position, worked out now from every Expense and Repayment: never stored."""
-    expenses = [
-        money.Expense(e.total, [money.Share(s.traveler_id, s.amount) for s in e.shares])
-        for e in store.expenses(viewer.trip.id)
-    ]
-    repayments = [money.Repayment(r.traveler_id, r.amount) for r in store.repayments(viewer.trip.id)]
+    expenses, repayments = _money_records(viewer.trip.id)
     totals = money.dashboard_totals(expenses, repayments, conductor=viewer.traveler.id)
     rows = []
     # Every Traveler but the Conductor, who has no Balance. Deactivated ones still owe or are owed.
     for traveler in sorted(viewer.trip.travelers, key=roster.roster_order):
-        if traveler.is_conductor:
+        position = money.balance_for(traveler.id, expenses, repayments, conductor=viewer.traveler.id)
+        if position is None:
             continue
-        shares = [s.amount for e in expenses for s in e.shares if s.traveler == traveler.id]
-        repaid = [r.amount for r in repayments if r.traveler == traveler.id]
-        status = money.repayment_status(shares, repaid)
         rows.append(
             {
                 "travelerId": traveler.id,
                 "name": traveler.name,
                 "active": traveler.active,
                 "signIn": roster.sign_in(traveler),
-                "shares": sum(shares),
-                "repaid": sum(repaid),
-                "balance": money.balance(shares, repaid),
-                "status": status and status.value,  # None (null) until they have a Share or a Repayment
+                "shares": position.total_shares,
+                "repaid": position.total_repaid,
+                "balance": position.balance,
+                "status": position.status and position.status.value,  # None (null) until a Share or a Repayment
             }
         )
     return _json(
@@ -1186,6 +1177,20 @@ def _forwarding_view(address: str | None) -> dict:
     """The address, and whether email sent to it arrives: only prod receives email (ADR 0007).
     The demo has the same screens, and says so next to the address."""
     return {"address": address, "receivesEmail": os.environ["STAGE"] == "prod"}
+
+
+def _money_records(trip_id: str) -> tuple[list[money.Expense], list[money.Repayment]]:
+    """The Trip's Expenses and Repayments, copied into the money module's own types."""
+    expenses = [
+        money.Expense(e.total, [money.Share(s.traveler_id, s.amount) for s in e.shares])
+        for e in store.expenses(trip_id)
+    ]
+    repayments = [money.Repayment(r.traveler_id, r.amount) for r in store.repayments(trip_id)]
+    return expenses, repayments
+
+
+def _conductor_id(trip: store.Trip) -> str:
+    return next(t.id for t in trip.travelers if t.is_conductor)
 
 
 def _own_repayments(viewer: Viewer) -> list[store.Repayment]:

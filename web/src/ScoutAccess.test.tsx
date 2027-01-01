@@ -4,8 +4,9 @@ import { App } from "./App";
 
 /*
  * Who gets the Trips | Scout switch (#131, ADR 0011): only a Conductor, only on a stage whose config names
- * Scout's API (never the demo), and only if Scout's API lets them in. Scout's allow-list lives in Scout,
- * so the app asks: one GET /briefs, and anything but a 200 hides the switch.
+ * Scout's API, and only if Scout's API lets them in. Scout's allow-list lives in Scout, so the app asks:
+ * one GET /briefs, and anything but a 200 hides the switch. The demo's Conductor gets a sample Scout
+ * instead (#137), and nothing there ever calls Scout.
  */
 
 const SCOUT = "https://scout.example.com";
@@ -79,8 +80,20 @@ test("a Conductor not on Scout's list (Scout answers 403) gets no switch", async
   expect(scoutSwitch()).not.toBeInTheDocument();
 });
 
-test("in the demo nobody gets the switch and nothing calls Scout, even if its config named Scout", async () => {
-  const { toScout } = fakeBackend({ config: { ...CONFIG, demoUsers: DEMO_USERS, scoutApiUrl: SCOUT } });
+const DEMO_CONFIG = { ...CONFIG, demoUsers: DEMO_USERS, scoutDemo: true, scoutApiUrl: SCOUT };
+
+test("the demo Conductor gets the switch to a sample Scout, and nothing calls Scout, even if its config named Scout", async () => {
+  const { toScout } = fakeBackend({ config: DEMO_CONFIG });
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Scout" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Travel Scout" })).toBeInTheDocument();
+  await settle();
+  expect(toScout).toEqual([]);
+});
+
+test("the demo Traveler gets no switch, and nothing calls Scout", async () => {
+  const { toScout } = fakeBackend({ isConductor: false, config: DEMO_CONFIG });
   render(<App />);
 
   await screen.findByText("No Trips yet.");

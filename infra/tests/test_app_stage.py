@@ -675,6 +675,28 @@ def test_the_demo_never_learns_scouts_address(demo: Template):
     assert "scout-api-url" not in json.dumps(demo.to_json())
 
 
+def _served_config_json(config: StageConfig, web_dist: Path) -> dict:
+    """The config.json this stage's site serves, as synthesized (deploy-time values are CDK markers)."""
+    app = cdk.App()
+    AppStack(
+        app,
+        "TravelTabby",
+        env=cdk.Environment(account="111111111111", region="us-east-1"),
+        config=config,
+        domain=DOMAIN,
+        web_dist=web_dist,
+        api_src=API_SRC,
+    )
+    (found,) = Path(app.synth().directory).glob("asset.*/config.json")
+    return json.loads(found.read_text())
+
+
+def test_the_demo_shows_a_sample_scout_and_prod_never_does(web_dist: Path):
+    # The demo's Scout switch opens made-up Briefs bundled with the app (#137, ADR 0011).
+    assert _served_config_json(DEMO, web_dist)["scoutDemo"] is True
+    assert "scoutDemo" not in _served_config_json(PROD, web_dist)
+
+
 def _list(value) -> list:
     return value if isinstance(value, list) else [value]
 

@@ -93,9 +93,12 @@ def check_deletable(traveler: Traveler, expenses: list[Expense], repayments: lis
         raise BadRequest("the Conductor can't be deleted")
     if traveler.active:
         raise BadRequest("Deactivate them first.")
-    shared = sorted((e for e in expenses if any(s.traveler_id == traveler.id for s in e.shares)), key=lambda e: e.date_charged)
-    repaid = sorted((r for r in repayments if r.traveler_id == traveler.id), key=lambda r: r.date)
+    paid = sorted((e for e in expenses if e.payer_id == traveler.id), key=lambda e: e.date_charged)
+    shared = sorted((e for e in expenses if any(s.traveler_id == traveler.id for s in e.shares) and e not in paid), key=lambda e: e.date_charged)
+    repaid = sorted((r for r in repayments if traveler.id in (r.traveler_id, r.recipient_id)), key=lambda r: r.date)
     fixes = []
+    if paid:  # Only its Payer can change an Expense, so nothing the Conductor does can clear these (ADR 0012).
+        fixes.append("They paid for: " + ", ".join(e.description for e in paid) + ", so they stay on the Trip, deactivated.")
     if shared:
         fixes.append("Remove them from: " + ", ".join(e.description for e in shared) + ".")
     if repaid:

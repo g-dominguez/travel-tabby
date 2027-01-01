@@ -70,9 +70,11 @@ def repay(api: Api, trip_id: str, traveler_id: str, amount: int, **fields) -> di
     return response.body
 
 
-def as_traveler_sees(repayment: dict) -> dict:
-    """A Repayment as the Traveler it was from sees it: the Conductor's view without who it was from."""
-    return {k: v for k, v in repayment.items() if k not in {"travelerId", "name"}}
+def as_traveler_sees(repayment: dict, who: dict[str, str]) -> dict:
+    """A Repayment as the Traveler it was from sees it: the Conductor's view with who it went to
+    (the Conductor, Olivia) in place of who it was from."""
+    fields = {k: v for k, v in repayment.items() if k not in {"travelerId", "name"}}
+    return fields | {"sentTo": {"travelerId": who["Olivia"], "name": "Olivia"}}
 
 
 def balance(api: Api, trip_id: str, claims: dict) -> dict:
@@ -101,6 +103,7 @@ def test_a_repayment_counts_against_the_travelers_whole_balance(api: Api, trip_i
                 "method": "Zelle",
                 "note": "Hotel, first half",
                 "lastUpdated": repayment["lastUpdated"],
+                "sentTo": {"travelerId": who["Olivia"], "name": "Olivia"},
             }
         ],
     }
@@ -173,7 +176,7 @@ def test_the_conductor_fixes_a_mistyped_repayment_and_the_balance_follows(api: A
     assert fixed.body["lastUpdated"] > typo["lastUpdated"]
     mine = balance(api, trip_id, THEO)
     assert (mine["totalRepaid"], mine["balance"]) == (133_00, 267_00)
-    assert mine["repayments"] == [as_traveler_sees(fixed.body)]
+    assert mine["repayments"] == [as_traveler_sees(fixed.body, who)]
 
 
 def test_the_conductor_deletes_a_repayment_and_the_balance_follows(api: Api, trip_id: str, who):
@@ -210,7 +213,7 @@ def test_only_the_conductor_can_write_repayments(api: Api, trip_id: str, who):
         response = api(method, url, claims=THEO, body=body)
         assert (response.status, response.body) == (403, {"error": "only the Conductor can do that"}), method
 
-    assert balance(api, trip_id, THEO)["repayments"] == [as_traveler_sees(existing)]
+    assert balance(api, trip_id, THEO)["repayments"] == [as_traveler_sees(existing, who)]
 
 
 def position_of(api: Api, trip_id: str, claims: dict) -> tuple[int, int, int]:
@@ -301,8 +304,8 @@ def test_a_traveler_lists_and_gets_only_their_own_repayments(api: Api, trip_id: 
     not_mine = api("GET", f"{path}/{maxs['id']}", claims=THEO)
     missing = api("GET", f"{path}/no-such-repayment", claims=THEO)
 
-    assert (listed.status, listed.body) == (200, {"repayments": [as_traveler_sees(theirs)]})
-    assert (mine.status, mine.body) == (200, as_traveler_sees(theirs))
+    assert (listed.status, listed.body) == (200, {"repayments": [as_traveler_sees(theirs, who)]})
+    assert (mine.status, mine.body) == (200, as_traveler_sees(theirs, who))
     # Exactly as for a Repayment that doesn't exist, so Theo can't tell whether it does.
     assert (not_mine.status, not_mine.body) == (missing.status, missing.body) == (404, {"error": "not found"})
 
@@ -347,7 +350,7 @@ def test_a_deactivated_traveler_still_reads_their_own_balance_and_repayments(api
     assert deactivated.status == 200, deactivated.body
 
     assert position_of(api, trip_id, THEO) == (200_00, 80_00, 120_00)
-    expected = [as_traveler_sees(later), as_traveler_sees(earlier)]
+    expected = [as_traveler_sees(later, who), as_traveler_sees(earlier, who)]
     assert balance(api, trip_id, THEO)["repayments"] == expected
     assert api("GET", f"/api/trips/{trip_id}/repayments", claims=THEO).body == {"repayments": expected}
 

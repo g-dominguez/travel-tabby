@@ -76,6 +76,8 @@ def test_a_traveler_sees_only_expenses_they_have_a_share_in_with_only_their_own_
             "category": "Lodging",
             "total": 300_00,
             "myShare": 100_00,
+            "shares": [{"travelerId": who["Theo"], "name": "Theo", "amount": 100_00}],  # only his own
+            "paidBy": {"travelerId": who["Olivia"], "name": "Olivia"},
             "bookingRef": "ref for Hotel",
             "lastUpdated": hotel["lastUpdated"],
         }
@@ -146,7 +148,7 @@ def test_no_response_to_a_traveler_carries_another_travelers_share_or_a_private_
 
         assert "Paid with the travel card" not in raw, path
         assert "privateNote" not in raw, path
-        for other in ["Olivia", "Max"]:
-            assert who[other] not in raw, (path, other)
+        # Olivia paid the Hotel, so she appears as its Payer (ADR 0012). Max only has a Share, so he never appears.
+        assert who["Max"] not in raw, path
         for amount in [123_45, 98_76, 450_00]:
             assert str(amount) not in raw, (path, amount)

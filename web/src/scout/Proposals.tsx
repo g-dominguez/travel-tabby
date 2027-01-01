@@ -4,8 +4,7 @@
  * row per hub city for that day, in Scout's order. A hub opens in place to show how to get there and its
  * lines. Opening a line rechecks its seats when the Brief's call budget allows (Scout decides and says why not).
  *
- * Scout's own page also read ?day=&hub= from alert email links; inside Travel Tabby it doesn't, so the
- * app's address stays its own.
+ * Scout's emails link here with a day and hub (?scout=&day=&hub=, #138): that day is chosen and that hub open.
  */
 import { useState } from "react";
 import { card, hint, label, Problem, secondaryButton, smallButton } from "../ui";
@@ -28,10 +27,20 @@ const TOP_LINES = 3;
 
 type Opening = { api: ScoutApi; threadId: string; onCallsUsed: (used: number) => void };
 
-export function Proposals(props: Opening & { days: DayView[]; picks: PicksView; lastBuildShort: boolean }) {
+export function Proposals(
+  props: Opening & {
+    days: DayView[];
+    picks: PicksView;
+    lastBuildShort: boolean;
+    /** From a link in Scout's emails (#138): the day to choose and the hub to open, if that day has them. */
+    startDay?: string;
+    startHub?: string;
+  },
+) {
   const { days } = props;
-  const [day, setDay] = useState(days[0]?.day);
-  const [openHub, setOpenHub] = useState<string>();
+  const startDay = days.find((d) => d.day === props.startDay) ?? days[0];
+  const [day, setDay] = useState(startDay?.day);
+  const [openHub, setOpenHub] = useState(startDay?.hubs.find((h) => h.city === props.startHub)?.city);
 
   // The last build skipped or failed a lookup, so the list may change.
   const shortNote = props.lastBuildShort && (

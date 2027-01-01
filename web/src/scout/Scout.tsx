@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ScoutApi } from "./api";
 import { BriefList } from "./BriefList";
 import { BriefPage } from "./BriefPage";
+import type { ScoutLink } from "./link";
 
 /**
  * Travel Scout inside the app (#131, ADR 0011), behind the header's Trips | Scout switch. It opens on
@@ -9,10 +10,17 @@ import { BriefPage } from "./BriefPage";
  * Everything comes from Scout's API (or, in the demo, the sample), and everything Scout sends is shown as
  * plain text.
  */
-export function Scout({ api, sample = false }: { api: ScoutApi; sample?: boolean }) {
-  const [open, setOpen] = useState<string | null>(null);
+export function Scout({ api, sample = false, link }: { api: ScoutApi; sample?: boolean; link?: ScoutLink }) {
+  // A link from one of Scout's emails opens straight on its Brief (#138).
+  const [open, setOpen] = useState<string | null>(link?.briefId ?? null);
+  // Only the first opening follows the link's day, hub or stretch question; "← All Briefs" forgets it.
+  const [start, setStart] = useState(link);
+  const back = () => {
+    setOpen(null);
+    setStart(undefined);
+  };
   return open ? (
-    <BriefPage key={open} api={api} threadId={open} back={() => setOpen(null)} />
+    <BriefPage key={open} api={api} threadId={open} back={back} start={start} />
   ) : (
     <BriefList api={api} open={setOpen} sample={sample} />
   );

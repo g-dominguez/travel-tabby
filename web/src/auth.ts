@@ -10,7 +10,14 @@
 /** The demo stage's fixed users, behind its "Try as" buttons. Only the demo stage's config lists them. */
 export type DemoUsers = { conductor: string; traveler: string };
 
-export type AuthConfig = { region: string; userPoolId: string; userPoolClientId: string; demoUsers?: DemoUsers };
+/** This stage's /config.json. "scoutApiUrl" is there only on the stage Travel Scout trusts (prod, ADR 0011). */
+export type AuthConfig = {
+  region: string;
+  userPoolId: string;
+  userPoolClientId: string;
+  demoUsers?: DemoUsers;
+  scoutApiUrl?: string;
+};
 
 /** A sign-in in progress: a code was (maybe) emailed and we wait for it. */
 export type PendingSignIn = { email: string; session: string | null };

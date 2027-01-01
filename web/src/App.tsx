@@ -5,7 +5,10 @@ import { Content, Shell } from "./Shell";
 import { SignIn } from "./SignIn";
 import { Loading, Problem } from "./ui";
 
-type State = { kind: "loading" } | { kind: "error" } | { kind: "ready"; auth: Auth; signedIn: boolean };
+type State =
+  | { kind: "loading" }
+  | { kind: "error" }
+  | { kind: "ready"; auth: Auth; scoutApiUrl?: string; signedIn: boolean };
 
 /** Loads this stage's sign-in settings (written to /config.json at deploy), then signs in or shows home. */
 export function App() {
@@ -16,7 +19,9 @@ export function App() {
       .then((response) => (response.ok ? response.json() : Promise.reject(response.status)))
       .then((config: AuthConfig) => {
         const auth = createAuth(config);
-        setState({ kind: "ready", auth, signedIn: auth.isSignedIn() });
+        // Nothing on the demo calls Scout (ADR 0011): its config shouldn't name Scout, and is ignored if it does.
+        const scoutApiUrl = config.demoUsers ? undefined : config.scoutApiUrl;
+        setState({ kind: "ready", auth, scoutApiUrl, signedIn: auth.isSignedIn() });
       })
       .catch(() => setState({ kind: "error" }));
   }, []);
@@ -28,7 +33,7 @@ export function App() {
   const onSignedIn = useCallback(() => setSignedIn(true), [setSignedIn]);
   const onSignedOut = useCallback(() => setSignedIn(false), [setSignedIn]);
 
-  if (state.kind === "ready" && state.signedIn) return <Home auth={state.auth} onSignedOut={onSignedOut} />;
+  if (state.kind === "ready" && state.signedIn) return <Home auth={state.auth} scoutApiUrl={state.scoutApiUrl} onSignedOut={onSignedOut} />;
 
   return (
     <Shell title="Travel Tabby" subtitle="Who owes what, after the trip">

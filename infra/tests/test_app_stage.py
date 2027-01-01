@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import aws_cdk as cdk
@@ -644,6 +645,34 @@ def test_site_config_lists_the_demo_users_only_when_there_are_some():
         **base,
         "demoUsers": {"conductor": "conductor@demo.example.com", "traveler": "traveler@demo.example.com"},
     }
+
+
+def test_site_config_names_scouts_api_only_when_given_one():
+    base = {"region": "us-east-1", "userPoolId": "pool", "userPoolClientId": "client"}
+
+    assert site_config(region="us-east-1", user_pool_id="pool", client_id="client", demo_users=None) == base
+    assert site_config(
+        region="us-east-1", user_pool_id="pool", client_id="client", demo_users=None, scout_api_url="https://scout"
+    ) == {**base, "scoutApiUrl": "https://scout"}
+
+
+def _page_deployment(template: Template) -> dict:
+    """The deployment that writes config.json (and every page but the bundle)."""
+    (pages,) = [
+        r["Properties"]
+        for r in template.find_resources("Custom::CDKBucketDeployment").values()
+        if r["Properties"].get("Exclude") == ["assets/*"]
+    ]
+    return pages
+
+
+def test_prods_config_json_names_scouts_api_read_from_ssm_at_deploy(prod: Template):
+    # The Scout tab (#131) finds Scout's API here. The address is set by hand in SSM, not in the repo.
+    assert "{{resolve:ssm:/travel-tabby/prod/scout-api-url}}" in json.dumps(_page_deployment(prod))
+
+
+def test_the_demo_never_learns_scouts_address(demo: Template):
+    assert "scout-api-url" not in json.dumps(demo.to_json())
 
 
 def _list(value) -> list:

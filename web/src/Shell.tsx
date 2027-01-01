@@ -3,19 +3,22 @@ import { Logo } from "./Cat";
 
 /**
  * Every page: a dark header with the cat logo, the open Trip's name and dates (or the app's
- * name) and, once someone's signed in, who it is, over the page's content.
+ * name) and, once someone's signed in, who it is, over the page's content. `beside` sits next to
+ * Sign out: the Trips | Scout switch, for a Conductor who can use Travel Scout.
  */
 export function Shell({
   title,
   subtitle,
   email,
   onSignOut,
+  beside,
   children,
 }: {
   title: string;
   subtitle?: string;
   email?: string;
   onSignOut?: () => void;
+  beside?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -30,8 +33,9 @@ export function Shell({
             </div>
           </div>
           {email && (
-            <div className="mt-3 flex items-center gap-3 text-xs text-white/70">
+            <div className={`mt-3 flex items-center text-xs text-white/70 ${beside ? "gap-2" : "gap-3"}`}>
               <p className="min-w-0 flex-1 truncate">Signed in as {email}</p>
+              {beside}
               {onSignOut && (
                 <button type="button" onClick={onSignOut} className="shrink-0 rounded-full bg-white/10 px-3 py-1 text-white">
                   Sign out

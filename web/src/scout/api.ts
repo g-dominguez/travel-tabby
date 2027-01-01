@@ -30,7 +30,10 @@ export type Message = {
     | "not approved"
     | "note"
     | "stretch question"
-    | "ended"
+    | "ended" // Booked, or "arrive by" passed: the Brief is over for good
+    | "paused" // Pause went through (#145)
+    | "resumed" // Resume went through
+    | "not resumed" // Resume refused, with the reasons in `reasons`
     | "proposals";
   text: string;
   at: string;
@@ -168,7 +171,8 @@ export type OpenedProposal = {
 export type Thread = {
   thread_id: string;
   title: string;
-  status: "drafting" | "waiting for approval" | "running" | "ended";
+  // Paused: approved, but searching nothing until resumed (#145). Only "ended" is for good.
+  status: "drafting" | "waiting for approval" | "running" | "paused" | "ended";
   messages: Message[];
   approved_version: number | null;
   pending_version: number | null;
@@ -218,7 +222,8 @@ export function scoutApi(auth: Auth, apiUrl: string) {
     say: (id: string, text: string) => call<Thread>("POST", `${brief(id)}/messages`, { text }),
     approve: (id: string, version: number) => call<Thread>("POST", `${brief(id)}/approve`, { version }),
     booked: (id: string) => call<Thread>("POST", `${brief(id)}/booked`),
-    stop: (id: string) => call<Thread>("POST", `${brief(id)}/stop`),
+    pause: (id: string) => call<Thread>("POST", `${brief(id)}/pause`),
+    resume: (id: string) => call<Thread>("POST", `${brief(id)}/resume`),
     answerStretch: (id: string, number: number, answer: "yes" | "no") =>
       call<Thread>("POST", `${brief(id)}/stretch/${number}`, { answer }),
     // A POST: opening a Proposal may spend a seats.aero call on a recheck.

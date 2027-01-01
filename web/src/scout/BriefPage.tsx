@@ -70,14 +70,17 @@ export function BriefPage({
       setBusy(false);
     }
   };
-  const end = (how: "booked" | "stop") => {
-    const question =
-      how === "booked"
-        ? "Mark this Brief as booked? It stops searching for good."
-        : "Stop this Brief? It stops searching for good.";
-    if (window.confirm(question)) void act(() => (how === "booked" ? api.booked(threadId) : api.stop(threadId)));
+  const booked = () => {
+    if (window.confirm("Mark this Brief as booked? It stops searching for good.")) void act(() => api.booked(threadId));
+  };
+  // Pause is undone with Resume, so only Booked is for good (#145). Resume needs no question: at worst
+  // Scout refuses it, with the reasons in the chat.
+  const pause = () => {
+    if (window.confirm("Pause this Brief? It stops searching until you resume it.")) void act(() => api.pause(threadId));
   };
 
+  // Only an ended Brief locks the chat. A paused one can still be changed, and approving a new version
+  // resumes it.
   const ended = thread.status === "ended";
   const hasBrief = thread.approved_version !== null || thread.pending_version !== null;
   const chat = (
@@ -123,12 +126,19 @@ export function BriefPage({
       </p>
       {!ended && hasBrief && (
         <div className="mt-3 flex gap-2">
-          <button type="button" disabled={busy} onClick={() => end("booked")} className={smallButton}>
+          <button type="button" disabled={busy} onClick={booked} className={smallButton}>
             Booked
           </button>
-          <button type="button" disabled={busy} onClick={() => end("stop")} className={smallButton}>
-            Stop
-          </button>
+          {thread.status === "running" && (
+            <button type="button" disabled={busy} onClick={pause} className={smallButton}>
+              Pause
+            </button>
+          )}
+          {thread.status === "paused" && (
+            <button type="button" disabled={busy} onClick={() => act(() => api.resume(threadId))} className={smallButton}>
+              Resume
+            </button>
+          )}
         </div>
       )}
       {error && <Problem>{error}</Problem>}

@@ -24,7 +24,7 @@ async function shoot(page, name, ready) {
 async function tryAs(role) {
   const page = await context.newPage();
   await page.goto(base);
-  await page.getByRole("button", { name: `Try as ${role}` }).click();
+  await page.getByRole("button", { name: `Try as ${role}`, exact: true }).click();
   await page.getByText(/^Signed in as /).waitFor();
   return page;
 }
@@ -73,8 +73,12 @@ const checklist = traveler.getByRole("region", { name: "Your checklist" });
 await checklist.getByRole("list", { name: "Group Items" }).waitFor();
 await checklist.evaluate((list) => list.scrollIntoView({ block: "start" }));
 await shoot(traveler, "traveler-checklist", checklist);
+// The Traveler's Expenses tab (ADR 0012): People first, a card per person they owe or who owes them
+// (the seed has both ways, and one settled up), then the Expenses view with one they paid.
 await openTab(traveler, "Expenses");
 await traveler.evaluate(() => window.scrollTo(0, 0));
-await shoot(traveler, "traveler-expenses", traveler.getByText(/^\d+ Expenses$/));
+await shoot(traveler, "traveler-people", traveler.getByRole("region", { name: "Who owes whom" }).getByText(/owes you/));
+await traveler.getByRole("tab", { name: "Expenses" }).click();
+await shoot(traveler, "traveler-expenses", traveler.getByText("You paid", { exact: true }));
 
 await browser.close();

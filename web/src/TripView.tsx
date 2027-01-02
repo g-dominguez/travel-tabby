@@ -8,6 +8,10 @@ import { Forwarding } from "./Forwarding";
 import { Itinerary } from "./Itinerary";
 import { MyExpenses } from "./MyExpenses";
 import { MyBalance } from "./MyBalance";
+import { TravelerExpensesPrototype } from "./prototype155/Variants";
+
+/** PROTOTYPE #155: on in development with ?variant= in the address. */
+const PROTOTYPE_155 = import.meta.env.DEV && new URLSearchParams(window.location.search).has("variant");
 import { Overview } from "./Overview";
 import { Repayments } from "./RepaymentList";
 import { Roster } from "./Roster";
@@ -98,7 +102,7 @@ function TripContent({
    * The open tab (null for the first), the Traveler chip on the Conductor's Repayments tab (null for All) and the Stop
    * page open on the Itinerary tab (null for the list): kept here so Home and the Dashboard can open them.
    */
-  const [tab, setTab] = useState<string | null>(null);
+  const [tab, setTab] = useState<string | null>(PROTOTYPE_155 ? "Expenses" : null);
   const [repaymentsOf, setRepaymentsOf] = useState<string | null>(null);
   const [stopShown, setStopShown] = useState<string | null>(null);
   const openStop = (stopId: string) => {
@@ -146,7 +150,10 @@ function TripContent({
             },
             {
               name: "Expenses",
-              content: (
+              // PROTOTYPE #155 (throwaway branch): ?variant= swaps this tab for the prototype's layouts.
+              content: PROTOTYPE_155 ? (
+                <TravelerExpensesPrototype />
+              ) : (
                 <>
                   <MyBalance api={api} trip={trip} onSignedOut={onSignedOut} />
                   <p className={`mt-6 ${hint}`}>Every amount is in {trip.currency}.</p>

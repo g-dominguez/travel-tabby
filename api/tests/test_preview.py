@@ -51,7 +51,10 @@ def test_previewing_a_traveler_shows_the_trip_exactly_as_they_see_it(api: Api, t
     signed_in = api("GET", f"/api/trips/{trip_id}", claims=THEO)
 
     assert previewed.status == 200
-    assert previewed.body == signed_in.body
+    # The same Trip, except that a preview is read-only, so it offers no write buttons.
+    assert previewed.body["viewer"] == {"isConductor": False, "travelerId": who["Theo"], "canWrite": False}
+    assert signed_in.body["viewer"] == {"isConductor": False, "travelerId": who["Theo"], "canWrite": True}
+    assert {**previewed.body, "viewer": None} == {**signed_in.body, "viewer": None}
     assert "travelers" not in previewed.body
 
 

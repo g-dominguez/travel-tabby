@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { formatAmount, parseAmount, type TravelerExpense } from "./expenses";
+import { formatAmount, parseAmount, type TravelerExpense, type TravelerExpenseRequest } from "./expenses";
 import { MyExpenses } from "./MyExpenses";
+import { TravelerExpenseForm } from "./TravelerExpenseForm";
 import type { Line, ListedRepayment } from "./repayments";
 import { localToday } from "./today";
 import { Refused, SignedOut, type TripCalls } from "./tripApi";
@@ -18,8 +19,30 @@ export function TravelerMoney({ api, trip, onSignedOut }: { api: TripCalls; trip
   const [view, setView] = useState<View>("People");
   /** The person whose page is open, if any. */
   const [person, setPerson] = useState<Line | null>(null);
-  /** Counts Repayments recorded here: People loads its lines again after each. */
-  const [recorded, setRecorded] = useState(0);
+  /** Counts money changes made here (an Expense or a Repayment): both views load again after each. */
+  const [changes, setChanges] = useState(0);
+  const changed = () => setChanges((n) => n + 1);
+  /** The Add Expense form, or the Edit form for one the Traveler paid. */
+  const [form, setForm] = useState<{ kind: "add" } | { kind: "edit"; expense: TravelerExpense } | null>(null);
+  const canWrite = trip.viewer.canWrite;
+
+  if (form) {
+    const save = async (request: TravelerExpenseRequest) => {
+      if (form.kind === "add") await api.addExpense(request);
+      else await api.editExpense(form.expense.id, request);
+      setForm(null);
+      changed();
+    };
+    return (
+      <TravelerExpenseForm
+        trip={trip}
+        initial={form.kind === "edit" ? form.expense : undefined}
+        splitOf={api.splitExpense}
+        onSubmit={save}
+        onCancel={() => setForm(null)}
+      />
+    );
+  }
 
   if (person) {
     return (
@@ -29,7 +52,7 @@ export function TravelerMoney({ api, trip, onSignedOut }: { api: TripCalls; trip
         line={person}
         onBack={() => setPerson(null)}
         onRecorded={() => {
-          setRecorded((n) => n + 1);
+          changed();
           setPerson(null);
         }}
         onSignedOut={onSignedOut}
@@ -55,9 +78,21 @@ export function TravelerMoney({ api, trip, onSignedOut }: { api: TripCalls; trip
       </div>
       <p className={`mt-3 ${hint}`}>Every amount is in {trip.currency}.</p>
       {view === "People" ? (
-        <People key={recorded} api={api} trip={trip} onOpen={setPerson} onSignedOut={onSignedOut} />
+        <People key={changes} api={api} trip={trip} onOpen={setPerson} onSignedOut={onSignedOut} />
       ) : (
-        <MyExpenses api={api} you={trip.viewer.travelerId} onSignedOut={onSignedOut} />
+        <MyExpenses
+          key={changes}
+          api={api}
+          you={trip.viewer.travelerId}
+          onEdit={canWrite ? (expense) => setForm({ kind: "edit", expense }) : undefined}
+          onDeleted={canWrite ? changed : undefined}
+          onSignedOut={onSignedOut}
+        />
+      )}
+      {canWrite && (
+        <button type="button" onClick={() => setForm({ kind: "add" })} className={`mt-6 w-full ${primaryButton}`}>
+          + Add an Expense you paid
+        </button>
       )}
     </>
   );

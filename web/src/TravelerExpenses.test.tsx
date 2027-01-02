@@ -84,8 +84,7 @@ test("a Traveler sees each Expense they're in with its total, their Share, booki
   expect(hotel).toHaveTextContent(/Updated/);
   expect(screen.getByRole("listitem", { name: "Train to Porto" })).toHaveTextContent("Your Share 40.50");
 
-  // Nothing for managing Expenses: that's the Conductor's job.
-  expect(screen.queryByRole("button", { name: "Add an Expense" })).not.toBeInTheDocument();
+  // Olivia paid both: only an Expense's Payer edits or deletes it (ADR 0012).
   expect(screen.queryByRole("button", { name: /Edit|Delete/ })).not.toBeInTheDocument();
 });
 

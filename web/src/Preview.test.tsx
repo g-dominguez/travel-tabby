@@ -68,6 +68,8 @@ test("the Conductor can preview the Trip as any Traveler, and sees exactly what 
   // On any tab, shown or not.
   expect(screen.queryByRole("region", { name: "Dashboard", hidden: true })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Edit Trip", hidden: true })).not.toBeInTheDocument();
+  // A preview is read-only: nothing to log.
+  expect(screen.queryByRole("button", { name: /Add an Expense/, hidden: true })).not.toBeInTheDocument();
 
   // Every screen asked as Theo, and none as the Conductor.
   expect(theo.calls.length).toBeGreaterThan(0);

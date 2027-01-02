@@ -26,16 +26,26 @@ export type Expense = {
  * The API sends it only to the Conductor and to Travelers with a Share in the Expense. */
 export type LinkedPrice = { id: string; description: string; total: number; myShare?: number };
 
-/** An Expense as a Traveler who isn't the Conductor sees it: the total and their own Share only.
- * The API has no field for anyone else's Share or the private note. */
+/** Who paid an Expense: its Payer (ADR 0012). */
+export type PaidBy = { travelerId: string; name: string };
+
+/** An Expense as a Traveler who isn't the Conductor sees it (ADR 0012). On one they paid: every Share and
+ * the private note. On any other: only their own Share in `shares`, and no private note. */
 export type TravelerExpense = Pick<Expense, "id" | "description" | "dateCharged" | "total" | "category" | "bookingRef" | "lastUpdated"> & {
+  shares: Share[];
+  paidBy: PaidBy;
+  /** Their own Share, or 0 if they paid it and left themselves out. */
   myShare: number;
+  /** Only on an Expense they paid. */
+  privateNote?: string;
 };
 
 /** What a Traveler gets from GET .../expenses: their Expenses, and their own Shares added up per Category. */
 export type MyExpenses = {
   expenses: TravelerExpense[];
   byCategory: { category: string; amount: number }[];
+  /** In a preview: some of the Traveler's Expenses are left out, those the Conductor isn't part of (ADR 0012). */
+  someHiddenInPreview?: boolean;
 };
 
 /** How an Expense is split into Shares: evenly among some Travelers, or the amount for each. */

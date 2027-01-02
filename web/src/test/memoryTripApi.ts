@@ -357,7 +357,7 @@ export function memoryTripApi({ me = { email: "olivia@example.com", isConductor:
           ? [{ id: newId("traveler"), name: conductorName, email: me.email, isConductor: true, active: true, signIn: "signedIn" as const }]
           : [];
         const roster = travelers.map(({ id, name }) => ({ id, name }));
-        const created: Trip = { id: newId("trip"), name, startDate, endDate, howToPay, currency, roster, viewer: { isConductor: true }, travelers };
+        const created: Trip = { id: newId("trip"), name, startDate, endDate, howToPay, currency, roster, viewer: { isConductor: true, travelerId: travelers[0]?.id ?? "", canWrite: true }, travelers };
         // Newest first, as the API lists them.
         const before = [...held];
         held.clear();

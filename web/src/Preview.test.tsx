@@ -15,15 +15,15 @@ const TRIP = {
 };
 const CONDUCTORS_TRIP = {
   ...TRIP,
-  viewer: { isConductor: true },
+  viewer: { isConductor: true, travelerId: "olivia", canWrite: true },
   travelers: [
     { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true, signIn: "signedIn" as const },
     { id: "max", name: "Max", email: "max@example.com", isConductor: false, active: false, signIn: "signedIn" as const },
     { id: "theo", name: "Theo", email: "theo@example.com", isConductor: false, active: true, signIn: "signedIn" as const },
   ],
 };
-const THEOS_TRIP = { ...TRIP, viewer: { isConductor: false } };
-const THEOS_BALANCE = { totalShares: 100_00, totalRepaid: 60_00, conductorShares: 0, conductorRepaid: 0, balance: 40_00, howToPay: "Venmo @olivia", repayments: [] };
+const THEOS_TRIP = { ...TRIP, viewer: { isConductor: false, travelerId: "theo", canWrite: true } };
+const THEOS_LINES = [{ travelerId: "olivia", name: "Olivia", balance: 40_00 }];
 const DASHBOARD = {
   totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 },
   travelers: [],
@@ -34,12 +34,14 @@ const DASHBOARD = {
  * Theo's own client, answering what the API would answer Theo: each side's calls show who was asked.
  */
 function fakeApi({ isConductor = true } = {}) {
-  const theosView = { trip: THEOS_TRIP, derived: { balance: THEOS_BALANCE } };
+  const theosView = { trip: THEOS_TRIP, derived: { lines: THEOS_LINES } };
   const own = memoryTripApi({
     me: { email: "olivia@example.com", isConductor },
     trips: [isConductor ? { trip: CONDUCTORS_TRIP, derived: { dashboard: DASHBOARD } } : theosView],
   });
-  const theo = memoryTripApi({ me: { email: "olivia@example.com", isConductor }, trips: [theosView] });
+  // A preview is read-only: the API tells it it can't write.
+  const previewed = { ...theosView, trip: { ...THEOS_TRIP, viewer: { ...THEOS_TRIP.viewer, canWrite: false } } };
+  const theo = memoryTripApi({ me: { email: "olivia@example.com", isConductor }, trips: [previewed] });
   renderHome(own, { previews: { theo } });
   return { own, theo };
 }
@@ -61,8 +63,8 @@ test("the Conductor can preview the Trip as any Traveler, and sees exactly what 
   const banner = await screen.findByRole("region", { name: "Preview" });
   expect(banner).toHaveTextContent("Previewing as Theo");
   expect(banner).toHaveTextContent("Read-only");
-  // Theo's Balance, on their Expenses tab (hidden until it's opened).
-  expect(await screen.findByRole("list", { name: "Your Balance", hidden: true })).toHaveTextContent("40.00");
+  // Theo's line with Olivia, on their Expenses tab (hidden until it's opened).
+  expect(await screen.findByRole("list", { name: "People", hidden: true })).toHaveTextContent("You owe Olivia40.00");
   // On any tab, shown or not.
   expect(screen.queryByRole("region", { name: "Dashboard", hidden: true })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Edit Trip", hidden: true })).not.toBeInTheDocument();
@@ -77,7 +79,7 @@ test("leaving the preview goes back to the Conductor's own view", async () => {
   await openTab("Trip");
   fireEvent.change(await screen.findByRole("combobox", { name: "Preview as" }), { target: { value: "theo" } });
   const banner = await screen.findByRole("region", { name: "Preview" });
-  await screen.findByRole("list", { name: "Your Balance", hidden: true });
+  await screen.findByRole("list", { name: "People", hidden: true });
   // The other tabs load too, while hidden: let them finish so only requests after the exit are counted.
   await waitFor(() => expect(screen.queryAllByRole("status", { hidden: true })).toHaveLength(0));
 
@@ -107,7 +109,7 @@ test("a preview has no Sign out button, so a stray tap can't sign the Conductor 
 test("a Traveler has no way to preview", async () => {
   fakeApi({ isConductor: false });
 
-  await screen.findByRole("list", { name: "Your Balance", hidden: true });
+  await screen.findByRole("list", { name: "People", hidden: true });
   expect(screen.queryByRole("combobox", { name: "Preview as", hidden: true })).not.toBeInTheDocument();
 });
 
@@ -115,7 +117,7 @@ test("a preview shows the Traveler's tabs, with the banner on every one", async 
   fakeApi();
   await openTab("Trip");
   fireEvent.change(await screen.findByRole("combobox", { name: "Preview as" }), { target: { value: "theo" } });
-  await screen.findByRole("list", { name: "Your Balance", hidden: true });
+  await screen.findByRole("list", { name: "People", hidden: true });
 
   const tabs = screen.getByRole("navigation", { name: "Screens" });
   expect(within(tabs).getAllByRole("button").map((b) => b.textContent)).toEqual(["Home", "Itinerary", "Expenses"]);

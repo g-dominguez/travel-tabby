@@ -21,13 +21,13 @@ const TRIP = {
 };
 const CONDUCTORS_TRIP = {
   ...TRIP,
-  viewer: { isConductor: true },
+  viewer: { isConductor: true, travelerId: "olivia", canWrite: true },
   travelers: [
     { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true, signIn: "signedIn" as const },
     { id: "theo", name: "Theo", email: "theo@example.com", isConductor: false, active: true, signIn: "signedIn" as const },
   ],
 };
-const THEOS_TRIP = { ...TRIP, viewer: { isConductor: false } };
+const THEOS_TRIP = { ...TRIP, viewer: { isConductor: false, travelerId: "theo", canWrite: true } };
 
 const LISBON: Stop = {
   id: "lisbon",

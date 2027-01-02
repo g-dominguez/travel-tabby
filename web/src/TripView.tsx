@@ -6,8 +6,7 @@ import { Dashboard } from "./Dashboard";
 import { Expenses } from "./ExpenseList";
 import { Forwarding } from "./Forwarding";
 import { Itinerary } from "./Itinerary";
-import { MyExpenses } from "./MyExpenses";
-import { MyBalance } from "./MyBalance";
+import { TravelerMoney } from "./TravelerMoney";
 import { Overview } from "./Overview";
 import { Repayments } from "./RepaymentList";
 import { Roster } from "./Roster";
@@ -146,13 +145,7 @@ function TripContent({
             },
             {
               name: "Expenses",
-              content: (
-                <>
-                  <MyBalance api={api} trip={trip} onSignedOut={onSignedOut} />
-                  <p className={`mt-6 ${hint}`}>Every amount is in {trip.currency}.</p>
-                  <MyExpenses api={api} onSignedOut={onSignedOut} />
-                </>
-              ),
+              content: <TravelerMoney api={api} trip={trip} onSignedOut={onSignedOut} />,
             },
           ]}
         />

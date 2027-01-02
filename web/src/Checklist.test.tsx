@@ -35,7 +35,7 @@ function fakeApi({
     currency: "USD",
     howToPay: "Venmo @olivia",
     roster: [{ id: "olivia", name: "Olivia" }, { id: "theo", name: "Theo" }, { id: "max", name: "Max" }],
-    viewer: { isConductor },
+    viewer: { isConductor, travelerId: isConductor ? "olivia" : "theo", canWrite: true },
     ...(isConductor && {
       travelers: [
         { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true, signIn: "signedIn" as const },

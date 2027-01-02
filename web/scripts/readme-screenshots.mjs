@@ -79,6 +79,10 @@ await openTab(traveler, "Expenses");
 await traveler.evaluate(() => window.scrollTo(0, 0));
 await shoot(traveler, "traveler-people", traveler.getByRole("region", { name: "Who owes whom" }).getByText(/owes you/));
 await traveler.getByRole("tab", { name: "Expenses" }).click();
-await shoot(traveler, "traveler-expenses", traveler.getByText("You paid", { exact: true }));
+// Scrolled to the dinner Jamie paid: "You paid", with everyone's Share, among Expenses others paid.
+const paid = traveler.getByRole("listitem").filter({ hasText: "You paid" });
+await paid.first().waitFor();
+await paid.first().evaluate((card) => card.scrollIntoView({ block: "center" }));
+await shoot(traveler, "traveler-expenses", paid);
 
 await browser.close();

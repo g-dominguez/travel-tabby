@@ -14,10 +14,11 @@ A phone-first web app for the person who books a group trip on their own card an
   <img src="docs/screenshots/traveler-stop.png" width="200" alt="A Stop page: the lodging, address, check-in times and Wi-Fi, with a button to copy the password">
   <img src="docs/screenshots/traveler-notes.png" width="200" alt="Further down the Stop page, its Notes timeline: notes from several Travelers grouped by day, one of the Traveler's own marked Private, and a button to show earlier notes">
   <img src="docs/screenshots/traveler-checklist.png" width="200" alt="Further down a Traveler's Home: their Checklist, with the Group Items and their own Private and Shared items">
-  <img src="docs/screenshots/traveler-expenses.png" width="200" alt="A Traveler's Expenses: what they owe and how to pay, then only the bookings they're in, with only their own Share">
+  <img src="docs/screenshots/traveler-people.png" width="200" alt="A Traveler's Expenses tab on People: a card for each person they owe or who owes them, and who they're settled up with">
+  <img src="docs/screenshots/traveler-expenses.png" width="200" alt="A Traveler's Expenses view: a dinner they paid with everyone's Share and their private note, among Expenses others paid with only their own Share">
 </p>
 
-*Left to right: the Conductor's Expenses tab (the Trip's totals, then every booking), Travel Scout behind the Trips | Scout switch (the demo's sample Briefs, and a Brief's Proposals), then a Traveler's Home, the Itinerary, a Stop page and its Notes timeline, their Checklist further down Home, and their Expenses with what they owe. The Traveler sees only the bookings they're part of, and only their own Share of each.*
+*Left to right: the Conductor's Expenses tab (the Trip's totals, then every booking), Travel Scout behind the Trips | Scout switch (the demo's sample Briefs, and a Brief's Proposals), then a Traveler's Home, the Itinerary, a Stop page and its Notes timeline, their Checklist further down Home, then their Expenses tab: who they owe and who owes them, and the Expenses they paid or are in. A Traveler sees only the Expenses they're part of, and only their own Share of each unless they paid it.*
 
 ## The problem
 

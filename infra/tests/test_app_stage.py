@@ -566,7 +566,9 @@ def test_api_function_knows_its_user_pool(prod: Template):
 
 # Demo sign-in ("Try as" buttons): demo stage only.
 
-DEMO_USERS = DemoUsers(conductor="conductor@demo.example.com", traveler="traveler@demo.example.com")
+DEMO_USERS = DemoUsers(
+    conductor="conductor@demo.example.com", traveler="traveler@demo.example.com", second_traveler="traveler2@demo.example.com"
+)
 
 
 def test_only_demo_has_demo_users():
@@ -575,7 +577,8 @@ def test_only_demo_has_demo_users():
 
 
 def test_demo_users_exist_with_verified_emails_and_no_invite(demo: Template):
-    for email in (DEMO_USERS.conductor, DEMO_USERS.traveler):
+    assert len(demo.find_resources("AWS::Cognito::UserPoolUser")) == 3
+    for email in DEMO_USERS.emails:
         demo.has_resource_properties(
             "AWS::Cognito::UserPoolUser",
             {
@@ -593,7 +596,7 @@ def test_demo_pool_runs_the_demo_sign_in_steps_for_the_demo_users_only(demo: Tem
     )
     ((function_id, function),) = functions.items()
     assert function["Properties"]["Environment"]["Variables"]["DEMO_EMAILS"] == (
-        "conductor@demo.example.com,traveler@demo.example.com"
+        "conductor@demo.example.com,traveler@demo.example.com,traveler2@demo.example.com"
     )
     arn = {"Fn::GetAtt": [function_id, "Arn"]}
     demo.has_resource_properties(
@@ -643,7 +646,11 @@ def test_site_config_lists_the_demo_users_only_when_there_are_some():
     assert site_config(region="us-east-1", user_pool_id="pool", client_id="client", demo_users=None) == base
     assert site_config(region="us-east-1", user_pool_id="pool", client_id="client", demo_users=DEMO_USERS) == {
         **base,
-        "demoUsers": {"conductor": "conductor@demo.example.com", "traveler": "traveler@demo.example.com"},
+        "demoUsers": {
+            "conductor": "conductor@demo.example.com",
+            "traveler": "traveler@demo.example.com",
+            "secondTraveler": "traveler2@demo.example.com",
+        },
     }
 
 
@@ -722,6 +729,7 @@ def test_demo_reset_runs_the_seed_code_on_the_demo_table_as_the_demo(demo: Templ
         "USER_POOL_ID": {"Ref": pool_id},
         "DEMO_CONDUCTOR_EMAIL": "conductor@demo.example.com",
         "DEMO_TRAVELER_EMAIL": "traveler@demo.example.com",
+        "DEMO_SECOND_TRAVELER_EMAIL": "traveler2@demo.example.com",
     }
 
 

@@ -7,8 +7,11 @@
  * refresh token expires (365 days).
  */
 
-/** The demo stage's fixed users, behind its "Try as" buttons. Only the demo stage's config lists them. */
-export type DemoUsers = { conductor: string; traveler: string };
+/**
+ * The demo stage's fixed users, behind its "Try as" buttons. Only the demo stage's config lists them.
+ * The second Traveler is the other side of a debt with the first (ADR 0012, #156).
+ */
+export type DemoUsers = { conductor: string; traveler: string; secondTraveler: string };
 
 /**
  * This stage's /config.json. "scoutApiUrl" is there only on the stage Travel Scout trusts (prod, ADR 0011),

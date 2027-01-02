@@ -13,7 +13,7 @@ const CONFIG = {
   region: "us-east-1",
   userPoolId: "us-east-1_test",
   userPoolClientId: "client-1",
-  demoUsers: { conductor: "conductor@demo.example.com", traveler: "traveler@demo.example.com" },
+  demoUsers: { conductor: "conductor@demo.example.com", traveler: "traveler@demo.example.com", secondTraveler: "traveler2@demo.example.com" },
   scoutDemo: true,
 };
 

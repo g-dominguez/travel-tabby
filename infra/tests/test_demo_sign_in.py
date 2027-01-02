@@ -8,11 +8,12 @@ import pytest
 SOURCE = Path(__file__).resolve().parents[1] / "stacks" / "demo_sign_in" / "index.py"
 DEMO_CONDUCTOR = "conductor@demo.travel-tabby.com"
 DEMO_TRAVELER = "traveler@demo.travel-tabby.com"
+DEMO_SECOND_TRAVELER = "traveler2@demo.travel-tabby.com"
 
 
 @pytest.fixture
 def trigger(monkeypatch):
-    monkeypatch.setenv("DEMO_EMAILS", f"{DEMO_CONDUCTOR},{DEMO_TRAVELER}")
+    monkeypatch.setenv("DEMO_EMAILS", f"{DEMO_CONDUCTOR},{DEMO_TRAVELER},{DEMO_SECOND_TRAVELER}")
     spec = importlib.util.spec_from_file_location("demo_sign_in", SOURCE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -36,7 +37,7 @@ def passed(result: bool) -> dict:
 # Define: the steps of the sign-in.
 
 
-@pytest.mark.parametrize("email", [DEMO_CONDUCTOR, DEMO_TRAVELER, DEMO_TRAVELER.upper()])
+@pytest.mark.parametrize("email", [DEMO_CONDUCTOR, DEMO_TRAVELER, DEMO_SECOND_TRAVELER, DEMO_TRAVELER.upper()])
 def test_a_demo_user_is_asked_the_one_custom_challenge(trigger, email):
     response = trigger.handler(event("DefineAuthChallenge", email=email), None)["response"]
 

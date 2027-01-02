@@ -6,7 +6,11 @@ const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClie
 const COGNITO = "https://cognito-idp.us-east-1.amazonaws.com/";
 const OWNER = "owner@example.com";
 const CODE = "123456";
-const DEMO_USERS = { conductor: "conductor@demo.example.com", traveler: "traveler@demo.example.com" };
+const DEMO_USERS = {
+  conductor: "conductor@demo.example.com",
+  traveler: "traveler@demo.example.com",
+  secondTraveler: "traveler2@demo.example.com",
+};
 
 /** A JWT with only an expiry: the app reads `exp` and nothing else. */
 function idToken(secondsFromNow: number, label = "id") {
@@ -70,7 +74,7 @@ function fakeBackend({ refreshWorks = true, demo = false } = {}) {
     }
     if (headers.authorization !== `Bearer ${issued}`) return Response.json({ message: "Unauthorized" }, { status: 401 });
     if (url === "/api/me") {
-      return Response.json({ email: signedInAs, isConductor: signedInAs !== DEMO_USERS.traveler });
+      return Response.json({ email: signedInAs, isConductor: signedInAs === DEMO_USERS.conductor || !demo });
     }
     if (url === "/api/trips") return Response.json({ trips: [] });
     return Response.json({ error: "not found" }, { status: 404 });
@@ -252,6 +256,15 @@ test("'Try as Traveler' signs in as the demo Traveler", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Try as Traveler" }));
 
   expect(await screen.findByText(`Signed in as ${DEMO_USERS.traveler}`)).toBeInTheDocument();
+});
+
+test("'Try as another Traveler' signs in as the second demo Traveler", async () => {
+  fakeBackend({ demo: true });
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Try as another Traveler" }));
+
+  expect(await screen.findByText(`Signed in as ${DEMO_USERS.secondTraveler}`)).toBeInTheDocument();
 });
 
 test("the demo stage offers no emailed code: the demo pool can't send one", async () => {

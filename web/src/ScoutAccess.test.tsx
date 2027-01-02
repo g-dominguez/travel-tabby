@@ -11,7 +11,11 @@ import { App } from "./App";
 
 const SCOUT = "https://scout.example.com";
 const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
-const DEMO_USERS = { conductor: "conductor@demo.example.com", traveler: "traveler@demo.example.com" };
+const DEMO_USERS = {
+  conductor: "conductor@demo.example.com",
+  traveler: "traveler@demo.example.com",
+  secondTraveler: "traveler2@demo.example.com",
+};
 
 function signedIn() {
   const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));

@@ -1,6 +1,6 @@
 import { type FormEvent, useState } from "react";
 import type { Auth, PendingSignIn } from "./auth";
-import { card, fieldLabel, input, primaryButton, Problem, secondaryButton, textButton } from "./ui";
+import { card, fieldLabel, hint, input, primaryButton, Problem, secondaryButton, textButton } from "./ui";
 
 const button = `mt-4 w-full ${primaryButton}`;
 
@@ -68,6 +68,10 @@ export function SignIn({ auth, onSignedIn }: { auth: Auth; onSignedIn: () => voi
                 Try as Traveler
               </button>
             </div>
+            <button type="button" disabled={busy} onClick={() => tryAs(demo.secondTraveler)} className={`mt-2 ${textButton}`}>
+              Try as another Traveler
+            </button>
+            <p className={hint}>Another Traveler sees the other side of what they and the first one owe each other.</p>
             {demoProblem && <Problem>{demoProblem}</Problem>}
           </section>
         )}

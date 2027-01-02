@@ -264,7 +264,7 @@ test("a Conductor Scout doesn't let in (403) gets Tabby's home as usual, with no
 
 test("on the demo, a link gets the demo's home as usual, and the sample Scout opens on its Briefs list", async () => {
   signIn();
-  fakeBackend({ config: { ...CONFIG, demoUsers: { conductor: "c@demo.example.com", traveler: "t@demo.example.com" }, scoutDemo: true } });
+  fakeBackend({ config: { ...CONFIG, demoUsers: { conductor: "c@demo.example.com", traveler: "t@demo.example.com", secondTraveler: "t2@demo.example.com" }, scoutDemo: true } });
   // One of the sample's own Briefs: even that isn't opened from a link.
   open("/?scout=sample-lisbon");
   render(<App />);

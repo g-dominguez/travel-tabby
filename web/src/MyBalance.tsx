@@ -1,27 +1,25 @@
 import { useEffect, useState } from "react";
-import { apiGet, SignedOut } from "./api";
-import type { Auth } from "./auth";
 import { formatAmount } from "./expenses";
 import type { BalanceRepayment, MyBalance as MyBalanceData } from "./repayments";
 import { StubItem, Ticket } from "./Ticket";
 import { label, Loading, Problem } from "./ui";
 import { formatDate, formatMoment, type Trip } from "./trips";
+import { SignedOut, type TripCalls } from "./tripApi";
 
 /**
  * A Traveler's Balance, at the top of their Expenses tab: a ticket with their line with the Conductor, how to
  * pay, and the Repayments they've made. Read-only.
  */
-export function MyBalance({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; onSignedOut: () => void }) {
+export function MyBalance({ api, trip, onSignedOut }: { api: TripCalls; trip: Trip; onSignedOut: () => void }) {
   const [state, setState] = useState<{ kind: "loading" } | { kind: "error" } | { kind: "ok"; data: MyBalanceData }>({
     kind: "loading",
   });
-  const path = `/api/trips/${trip.id}/balance`;
-
   useEffect(() => {
-    apiGet<MyBalanceData>(auth, path)
+    api
+      .myBalance()
       .then((data) => setState({ kind: "ok", data }))
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
-  }, [auth, path, onSignedOut]);
+  }, [api, onSignedOut]);
 
   return (
     <section aria-labelledby="my-balance">

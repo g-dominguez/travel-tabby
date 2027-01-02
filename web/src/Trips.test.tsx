@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { openTab } from "./testing";
@@ -26,20 +26,6 @@ type RosterTraveler = {
   signIn: "noEmail" | "notSignedIn" | "signedIn";
 };
 
-/** Like the real API: with no email they can't sign in yet; the Conductor always has. */
-function signInOf(t: Pick<RosterTraveler, "email" | "isConductor">): RosterTraveler["signIn"] {
-  return t.isConductor ? "signedIn" : t.email ? "notSignedIn" : "noEmail";
-}
-
-/** What the Conductor sees: everyone's details, deactivated Travelers included. */
-function managed(id: string, name: string, travelers: Partial<RosterTraveler>[]): Trip {
-  const full = travelers.map((t, i) => {
-    const traveler = { id: `t${i}`, name: "", email: `${t.name?.toLowerCase()}@example.com`, isConductor: i === 0, active: true, ...t };
-    return { signIn: signInOf(traveler), ...traveler };
-  });
-  return trip(id, name, { travelers: full, roster: full.filter((t) => t.active).map((t) => ({ name: t.name })) });
-}
-
 function trip(id: string, name: string, overrides: Partial<Trip> = {}): Trip {
   return {
     id,
@@ -61,7 +47,7 @@ function signedIn() {
 }
 
 /** Stands in for our API. `trips` is newest first, as the API lists them. */
-function fakeApi({ trips = [] as Trip[], isConductor = true, refuseDelete = null as string | null } = {}) {
+function fakeApi({ trips = [] as Trip[], isConductor = true } = {}) {
   const sent: { method: string; url: string; body: any }[] = [];
   vi.stubGlobal(
     "fetch",
@@ -94,26 +80,6 @@ function fakeApi({ trips = [] as Trip[], isConductor = true, refuseDelete = null
       if (url.endsWith("/dashboard") && method === "GET") return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 }, travelers: [] });
       if (url.endsWith("/balance") && method === "GET") {
         return Response.json({ totalShares: 0, totalRepaid: 0, balance: 0, howToPay: "", repayments: [] });
-      }
-      const onTrip = trips.find((t) => url.startsWith(`/api/trips/${t.id}/travelers`));
-      if (onTrip) {
-        const travelers = onTrip.travelers!;
-        if (method === "POST") {
-          if (travelers.some((t) => t.email === body.email.toLowerCase())) {
-            return Response.json({ error: "someone with that email is already on this Trip" }, { status: 400 });
-          }
-          // Like the real API: a blank email means none yet.
-          const email = body.email?.trim() ? body.email.toLowerCase() : null;
-          travelers.push({ id: `t${travelers.length}`, isConductor: false, active: true, ...body, email, signIn: signInOf({ email, isConductor: false }) });
-        } else if (method === "DELETE") {
-          if (refuseDelete) return Response.json({ error: refuseDelete }, { status: 400 });
-          travelers.splice(travelers.findIndex((t) => url.endsWith(`/travelers/${t.id}`)), 1);
-        } else {
-          const changed = Object.assign(travelers.find((t) => url.endsWith(`/travelers/${t.id}`))!, body);
-          changed.signIn = changed.signIn === "noEmail" ? signInOf(changed) : changed.signIn;
-        }
-        onTrip.roster = travelers.filter((t) => t.active).map((t) => ({ name: t.name }));
-        return Response.json(onTrip, { status: method === "POST" ? 201 : 200 });
       }
       const found = trips.find((t) => url === `/api/trips/${t.id}`);
       if (found && method === "GET") return Response.json(found);
@@ -254,224 +220,7 @@ test("a Traveler who isn't the Conductor sees no way to edit the Trip", async ()
   expect(screen.queryByRole("button", { name: "Edit Trip", hidden: true })).not.toBeInTheDocument();
 });
 
-function rosterRows() {
-  return within(screen.getByRole("list", { name: "Travelers" }))
-    .getAllByRole("listitem")
-    .map((li) => li.querySelector("[data-name]")?.textContent + " | " + li.querySelector("[data-detail]")?.textContent);
-}
-
-test("the Conductor sees each Traveler's email and status", async () => {
-  fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Theo" }, { name: "Max", active: false }])] });
-  render(<App />);
-
-  await tripOpened("Europe 2027");
-  await openTab("Trip");
-
-  expect(rosterRows()).toEqual([
-    "Olivia | olivia@example.com · Conductor",
-    "Theo | theo@example.com · Not signed in yet",
-    "Max | max@example.com · Not signed in yet · Deactivated",
-  ]);
-  expect(screen.queryByRole("button", { name: "Deactivate Olivia" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Reactivate Max" })).toBeInTheDocument();
-});
-
-test("the Conductor adds a Traveler by name and email", async () => {
-  const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }])] });
-  render(<App />);
-  await tripOpened("Europe 2027");
-  await openTab("Trip");
-
-  expect(screen.getByText(/No email is sent/)).toBeInTheDocument();
-  fill("Name", "Theo");
-  fill("Email", "theo@example.com");
-  fireEvent.click(screen.getByRole("button", { name: "Add Traveler" }));
-
-  expect(await screen.findByText(/^theo@example\.com/)).toBeInTheDocument();
-  expect(sent.find((c) => c.method === "POST")).toEqual({
-    method: "POST",
-    url: "/api/trips/europe/travelers",
-    body: { name: "Theo", email: "theo@example.com" },
-  });
-  expect(screen.getByLabelText("Name")).toHaveValue("");
-  expect(screen.getByLabelText("Email")).toHaveValue("");
-});
-
-test("the Conductor adds a Traveler by name only, shown as having no email yet", async () => {
-  const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }])] });
-  render(<App />);
-  await tripOpened("Europe 2027");
-  await openTab("Trip");
-
-  fill("Name", "Sam");
-  fireEvent.click(screen.getByRole("button", { name: "Add Traveler" }));
-
-  await waitFor(() => expect(rosterRows()).toEqual(["Olivia | olivia@example.com · Conductor", "Sam | No email yet"]));
-  expect(sent.find((c) => c.method === "POST")?.body).toEqual({ name: "Sam", email: "" });
-});
-
-test("the Conductor sees who has signed in, and can't change a signed-in Traveler's email", async () => {
-  const travelers = [{ name: "Olivia" }, { name: "Theo", signIn: "signedIn" as const }, { name: "Uma" }, { name: "Sam", email: null }];
-  fakeApi({ trips: [managed("europe", "Europe 2027", travelers)] });
-  render(<App />);
-  await tripOpened("Europe 2027");
-  await openTab("Trip");
-
-  expect(rosterRows()).toEqual([
-    "Olivia | olivia@example.com · Conductor",
-    "Theo | theo@example.com · Signed in",
-    "Uma | uma@example.com · Not signed in yet",
-    "Sam | No email yet",
-  ]);
-  // It's how they sign in, so changing it would cut them off.
-  expect(screen.queryByRole("button", { name: /email for Theo/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Change email for Uma" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Add email for Sam" })).toBeInTheDocument();
-});
-
-test("the Conductor adds an email to a Traveler who has none, and changes one that's wrong", async () => {
-  const { sent } = fakeApi({
-    trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Sam", email: null }, { name: "Theo", email: "theo@exmaple.com" }])],
-  });
-  render(<App />);
-  await openTab("Trip");
-  expect(screen.queryByRole("button", { name: /email for Olivia/ })).not.toBeInTheDocument();
-
-  fireEvent.click(await screen.findByRole("button", { name: "Add email for Sam" }));
-  fill("Email for Sam", "sam@example.com");
-  fireEvent.click(screen.getByRole("button", { name: "Save email" }));
-  await screen.findByText(/^sam@example\.com/);
-
-  fireEvent.click(screen.getByRole("button", { name: "Change email for Theo" }));
-  expect(screen.getByLabelText("Email for Theo")).toHaveValue("theo@exmaple.com");
-  fill("Email for Theo", "theo@example.com");
-  fireEvent.click(screen.getByRole("button", { name: "Save email" }));
-
-  await waitFor(() =>
-    expect(rosterRows()).toEqual([
-      "Olivia | olivia@example.com · Conductor",
-      "Sam | sam@example.com · Not signed in yet",
-      "Theo | theo@example.com · Not signed in yet",
-    ]),
-  );
-  expect(sent.filter((c) => c.method === "PATCH")).toEqual([
-    { method: "PATCH", url: "/api/trips/europe/travelers/t1", body: { email: "sam@example.com" } },
-    { method: "PATCH", url: "/api/trips/europe/travelers/t2", body: { email: "theo@example.com" } },
-  ]);
-});
-
-test("the API's reason is shown when a Traveler can't be added", async () => {
-  fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Theo" }])] });
-  render(<App />);
-  await tripOpened("Europe 2027");
-  await openTab("Trip");
-
-  fill("Name", "Theodore");
-  fill("Email", "theo@example.com");
-  fireEvent.click(screen.getByRole("button", { name: "Add Traveler" }));
-
-  expect(await screen.findByRole("alert")).toHaveTextContent("someone with that email is already on this Trip");
-  expect(screen.getByLabelText("Name")).toHaveValue("Theodore");
-});
-
-test("the Conductor renames a Traveler", async () => {
-  const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Theo" }])] });
-  render(<App />);
-  await openTab("Trip");
-  fireEvent.click(await screen.findByRole("button", { name: "Rename Theo" }));
-
-  fill("New name for Theo", "Theodore");
-  fireEvent.click(screen.getByRole("button", { name: "Save name" }));
-
-  expect(await screen.findByRole("button", { name: "Rename Theodore" })).toBeInTheDocument();
-  expect(sent.find((c) => c.method === "PATCH")).toEqual({
-    method: "PATCH",
-    url: "/api/trips/europe/travelers/t1",
-    body: { name: "Theodore" },
-  });
-});
-
-test("the Conductor deactivates a Traveler once they confirm, and reactivates them without asking", async () => {
-  const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Theo" }])] });
-  const confirm = vi.fn(() => true);
-  vi.stubGlobal("confirm", confirm);
-  render(<App />);
-  await openTab("Trip");
-  fireEvent.click(await screen.findByRole("button", { name: "Deactivate Theo" }));
-  expect(confirm).toHaveBeenCalledOnce();
-  expect(confirm.mock.calls[0]).toEqual([
-    "Deactivate Theo? They keep their Shares and can still sign in, but can't be added to new Expenses or get new Repayments. You can reactivate them later.",
-  ]);
-
-  fireEvent.click(await screen.findByRole("button", { name: "Reactivate Theo" }));
-
-  expect(await screen.findByRole("button", { name: "Deactivate Theo" })).toBeInTheDocument();
-  expect(confirm).toHaveBeenCalledOnce(); // reactivating didn't ask
-  expect(sent.filter((c) => c.method === "PATCH").map((c) => c.body)).toEqual([{ active: false }, { active: true }]);
-});
-
-test("cancelling a deactivation keeps the Traveler active and sends nothing", async () => {
-  const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", [{ name: "Olivia" }, { name: "Theo" }])] });
-  vi.stubGlobal("confirm", vi.fn(() => false));
-  render(<App />);
-  await openTab("Trip");
-
-  fireEvent.click(await screen.findByRole("button", { name: "Deactivate Theo" }));
-  // Give a request, had one been started, time to go out and come back.
-  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-
-  expect(screen.getByRole("button", { name: "Deactivate Theo" })).toBeInTheDocument();
-  expect(sent.some((c) => c.method === "PATCH")).toBe(false);
-});
-
-test("the Conductor deletes a deactivated Traveler once they confirm", async () => {
-  const travelers = [{ name: "Olivia" }, { name: "Theo" }, { name: "Max", active: false }];
-  const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", travelers)] });
-  const confirm = vi.fn(() => true);
-  vi.stubGlobal("confirm", confirm);
-  render(<App />);
-  await openTab("Trip");
-  await screen.findByRole("button", { name: "Delete Max" });
-  expect(screen.queryByRole("button", { name: "Delete Theo" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Delete Olivia" })).not.toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole("button", { name: "Delete Max" }));
-
-  await waitFor(() => expect(screen.queryByText("Max")).not.toBeInTheDocument());
-  expect(confirm.mock.calls[0]).toEqual([
-    "Delete Max? They'll be gone from this Trip for good. Only someone added by mistake, with no Shares or Repayments, can be deleted.",
-  ]);
-  expect(sent.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual(["/api/trips/europe/travelers/t2"]);
-});
-
-test("a refused delete shows the API's reason and keeps the Traveler", async () => {
-  const travelers = [{ name: "Olivia" }, { name: "Max", active: false }];
-  const refuseDelete = "Remove them from: Hotel. Delete their Repayments: 50.00 USD on Mar 3, 2027.";
-  fakeApi({ trips: [managed("europe", "Europe 2027", travelers)], refuseDelete });
-  vi.stubGlobal("confirm", vi.fn(() => true));
-  render(<App />);
-  await openTab("Trip");
-
-  fireEvent.click(await screen.findByRole("button", { name: "Delete Max" }));
-
-  expect(await screen.findByText(refuseDelete)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Delete Max" })).toBeInTheDocument();
-});
-
-test("cancelling a delete keeps the Traveler and sends nothing", async () => {
-  const travelers = [{ name: "Olivia" }, { name: "Max", active: false }];
-  const { sent } = fakeApi({ trips: [managed("europe", "Europe 2027", travelers)] });
-  vi.stubGlobal("confirm", vi.fn(() => false));
-  render(<App />);
-  await openTab("Trip");
-
-  fireEvent.click(await screen.findByRole("button", { name: "Delete Max" }));
-  // Give a request, had one been started, time to go out and come back.
-  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-
-  expect(screen.getByRole("button", { name: "Delete Max" })).toBeInTheDocument();
-  expect(sent.some((c) => c.method === "DELETE")).toBe(false);
-});
+// The Conductor's roster (adding, renaming, deactivating and deleting Travelers) is tested in Roster.test.tsx.
 
 test("a Traveler has no Trip tab, so no roster and no way to change it", async () => {
   fakeApi({ trips: [trip("europe", "Europe 2027", { viewer: { isConductor: false } })], isConductor: false });

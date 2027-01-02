@@ -1,8 +1,7 @@
 import { type FormEvent, useEffect, useId, useState } from "react";
-import { apiDelete, apiGet, apiSend, Refused, SignedOut } from "./api";
-import type { Auth } from "./auth";
 import { formatAmount, parseAmount } from "./expenses";
-import type { ConductorRepayment, RepaymentRequest } from "./repayments";
+import type { ConductorRepayment, ListedRepayment, RepaymentRequest } from "./repayments";
+import { Refused, SignedOut, type TripCalls } from "./tripApi";
 import { ChipGroups } from "./ChipGroups";
 import { BalanceAmount, type DashboardData, Yours } from "./Dashboard";
 import { formatDate, formatMoment, type RosterTraveler, type Trip } from "./trips";
@@ -21,14 +20,14 @@ type State =
  * then their Repayments. Recording or editing one shows its form in place of the list.
  */
 export function Repayments({
-  auth,
+  api,
   trip,
   onSignedOut,
   onChanged,
   travelerShown,
   onShowTraveler,
 }: {
-  auth: Auth;
+  api: TripCalls;
   trip: Trip;
   onSignedOut: () => void;
   /** After a Repayment is recorded, edited or deleted: the Dashboard's figures have changed. */
@@ -40,18 +39,13 @@ export function Repayments({
   const [state, setState] = useState<State>({ kind: "loading" });
   const headingId = useId();
   const [problem, setProblem] = useState<string | null>(null);
-  const path = `/api/trips/${trip.id}/repayments`;
-
-  const dashboardPath = `/api/trips/${trip.id}/dashboard`;
-
   useEffect(() => {
-    Promise.all([
-      apiGet<{ repayments: ConductorRepayment[] }>(auth, path),
-      apiGet<DashboardData>(auth, dashboardPath),
-    ])
-      .then(([{ repayments }, { travelers }]) => setState({ kind: "ok", repayments, balances: travelers, editing: null }))
+    Promise.all([api.repayments(), api.dashboard()])
+      .then(([repayments, { travelers }]) =>
+        setState({ kind: "ok", repayments: repayments.filter(received), balances: travelers, editing: null }),
+      )
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
-  }, [auth, path, dashboardPath, onSignedOut]);
+  }, [api, onSignedOut]);
 
   if (state.kind === "loading") return <Loading>Loading Repayments…</Loading>;
   if (state.kind === "error") return <Problem>Couldn't load the Repayments.</Problem>;
@@ -62,7 +56,8 @@ export function Repayments({
     setState({ kind: "ok", repayments: sorted, balances, editing: null });
     onChanged();
     // The summary card's figures have changed too. Until they're back, the old ones show.
-    apiGet<DashboardData>(auth, dashboardPath)
+    api
+      .dashboard()
       .then(({ travelers }) => setState((now) => (now.kind === "ok" ? { ...now, balances: travelers } : now)))
       .catch((error) => {
         if (error instanceof SignedOut) onSignedOut();
@@ -82,10 +77,10 @@ export function Repayments({
 
   async function save(request: RepaymentRequest) {
     if (editingRepayment) {
-      const saved = await apiSend<ConductorRepayment>(auth, "PUT", `${path}/${editingRepayment.id}`, request);
-      show(repayments.map((r) => (r.id === saved.id ? saved : r)));
+      const saved = await api.editRepayment(editingRepayment.id, request);
+      show(repayments.map((r) => (r.id === saved.id && received(saved) ? saved : r)));
     } else {
-      show([await apiSend<ConductorRepayment>(auth, "POST", path, request), ...repayments]);
+      show([await api.addRepayment(request), ...repayments].filter(received));
     }
   }
 
@@ -93,7 +88,7 @@ export function Repayments({
     if (!window.confirm(`Delete ${label(repayment)}?`)) return;
     setProblem(null);
     try {
-      await apiDelete(auth, `${path}/${repayment.id}`);
+      await api.deleteRepayment(repayment.id);
       show(repayments.filter((r) => r.id !== repayment.id));
     } catch (error) {
       if (error instanceof SignedOut) return onSignedOut();
@@ -330,4 +325,9 @@ function RepaymentForm({
       </div>
     </form>
   );
+}
+
+/** One the Conductor received, with who it was from: the ones this tab lists. One they sent has sentTo instead (ADR 0012). */
+function received(repayment: ListedRepayment): repayment is ConductorRepayment {
+  return "travelerId" in repayment;
 }

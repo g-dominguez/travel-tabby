@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { apiGet, apiSend, previewing, SignedOut } from "./api";
+import { previewing } from "./api";
 import type { Auth } from "./auth";
 import { PartyCats } from "./Cat";
 import { TripForm, type TripFields } from "./TripForm";
@@ -15,6 +15,7 @@ import { Roster } from "./Roster";
 import { Content, Tabs } from "./Shell";
 import { Checklist } from "./Checklist";
 import { PersonalNotes } from "./PersonalNotes";
+import { SignedOut, tripApi, type TripApi, type TripCalls } from "./tripApi";
 import { dateRange, type Trip } from "./trips";
 import { card, fieldLabel, hint, input, label, Loading, Problem, secondaryButton } from "./ui";
 
@@ -32,6 +33,8 @@ type TripViewProps = {
   onPreviewing: (previewing: boolean) => void;
   /** Switching Trips and starting a new one, from Home. */
   tripControls: ReactNode;
+  /** Makes the Trip client from a sign-in: tripApi, or in tests the in-memory one (test/memoryTripApi.ts). */
+  client?: (auth: Auth) => TripApi;
 };
 
 /**
@@ -78,12 +81,15 @@ function TripContent({
   onChanged,
   tripControls,
   onPreview,
+  client = tripApi,
 }: TripViewProps & {
   /** During a preview, the previewed Traveler's: see previewing in api.ts. */
   auth: Auth;
   onPreview: (preview: Preview) => void;
 }) {
   const [state, setState] = useState<State>({ kind: "loading" });
+  // Built once, and handed to the screens that have moved onto it (#164). The rest still take auth until #165.
+  const api = useMemo(() => client(auth).trip(tripId), [client, auth, tripId]);
   /** Counts changes to Expenses and Repayments: the Dashboard loads again after each. */
   const [moneyChanges, setMoneyChanges] = useState(0);
   const moneyChanged = useCallback(() => setMoneyChanges((n) => n + 1), []);
@@ -103,10 +109,11 @@ function TripContent({
 
   useEffect(() => {
     setState({ kind: "loading" });
-    apiGet<Trip>(auth, `/api/trips/${tripId}`)
+    api
+      .getTrip()
       .then((trip) => setState({ kind: "ok", trip }))
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
-  }, [auth, tripId, onSignedOut]);
+  }, [api, onSignedOut]);
 
   if (state.kind === "loading") return <Content><Loading>Loading…</Loading></Content>;
   if (state.kind === "error") return <Content><Problem className="mt-0">Couldn't load this Trip.</Problem></Content>;
@@ -142,9 +149,9 @@ function TripContent({
               name: "Expenses",
               content: (
                 <>
-                  <MyBalance auth={auth} trip={trip} onSignedOut={onSignedOut} />
+                  <MyBalance api={api} trip={trip} onSignedOut={onSignedOut} />
                   <p className={`mt-6 ${hint}`}>Every amount is in {trip.currency}.</p>
-                  <MyExpenses auth={auth} trip={trip} onSignedOut={onSignedOut} />
+                  <MyExpenses api={api} onSignedOut={onSignedOut} />
                 </>
               ),
             },
@@ -193,7 +200,7 @@ function TripContent({
               <>
                 <Dashboard
                   key={`money-${moneyChanges}`}
-                  auth={auth}
+                  api={api}
                   trip={trip}
                   onSignedOut={onSignedOut}
                   onOpenTraveler={(travelerId) => {
@@ -202,7 +209,7 @@ function TripContent({
                   }}
                 />
                 <div className="mt-6">
-                  <Expenses auth={auth} trip={trip} onSignedOut={onSignedOut} onChanged={moneyChanged} />
+                  <Expenses api={api} trip={trip} demo={Boolean(auth.demoUsers)} onSignedOut={onSignedOut} onChanged={moneyChanged} />
                 </div>
               </>
             ),
@@ -211,7 +218,7 @@ function TripContent({
             name: "Repayments",
             content: (
               <Repayments
-                auth={auth}
+                api={api}
                 trip={trip}
                 onSignedOut={onSignedOut}
                 onChanged={moneyChanged}
@@ -225,6 +232,7 @@ function TripContent({
             content: (
               <ConductorTrip
                 auth={auth}
+                api={api}
                 trip={trip}
                 onChanged={(saved) => {
                   changed(saved);
@@ -250,6 +258,7 @@ function TripContent({
  */
 function ConductorTrip({
   auth,
+  api,
   trip,
   onChanged,
   onRosterChanged,
@@ -257,7 +266,9 @@ function ConductorTrip({
   onSignedOut,
   tripControls,
 }: {
+  /** For the Forwarding card, until #165 moves it onto the client. */
   auth: Auth;
+  api: TripCalls;
   trip: Trip;
   /** After an edit: the Trip's name and dates are in the header too. */
   onChanged: (trip: Trip) => void;
@@ -270,7 +281,7 @@ function ConductorTrip({
 
   if (editing) {
     async function save({ name, startDate, endDate, howToPay }: TripFields) {
-      const saved = await apiSend<Trip>(auth, "PATCH", `/api/trips/${trip.id}`, { name, startDate, endDate, howToPay });
+      const saved = await api.editTrip({ name, startDate, endDate, howToPay });
       setEditing(false);
       onChanged(saved);
     }
@@ -282,7 +293,7 @@ function ConductorTrip({
 
   return (
     <>
-      <Roster auth={auth} trip={trip} onChanged={onRosterChanged} />
+      <Roster api={api} trip={trip} onChanged={onRosterChanged} />
 
       <HowToPay howToPay={trip.howToPay} />
 

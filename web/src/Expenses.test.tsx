@@ -1,25 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { App } from "./App";
-import { openTab } from "./testing";
+import { afterEach, expect, test, vi } from "vitest";
+import { Expenses } from "./ExpenseList";
+import type { Draft, Expense, ExpenseDraft, Share } from "./expenses";
+import type { Plan } from "./plans";
+import type { Stop } from "./stops";
+import { memoryTripApi, NOW, tripFor } from "./test/memoryTripApi";
+import { Refused } from "./tripApi";
+import type { RosterTraveler, Trip } from "./trips";
 
-const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
-
-type Traveler = { id: string; name: string; email: string; isConductor: boolean; active: boolean };
-type Share = { travelerId: string; name: string; amount: number };
-type Expense = {
-  id: string;
-  description: string;
-  dateCharged: string;
-  total: number;
-  category: string;
-  bookingRef: string;
-  privateNote: string;
-  lastUpdated: string;
-  shares: Share[];
-  stopId?: string;
-  planId?: string;
-};
+type Traveler = Omit<RosterTraveler, "signIn">;
 
 const OLIVIA = { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true };
 const MAX = { id: "max", name: "Max", email: "max@example.com", isConductor: false, active: true };
@@ -44,10 +33,8 @@ function expense(overrides: Partial<Expense> = {}): Expense {
   };
 }
 
-const DEMO_USERS = { conductor: "conductor@demo.example.com", traveler: "traveler@demo.example.com" };
-
 /** What POST .../expenses/extract answers for a pasted Booking Confirmation: each value, the line it came from, any flag. */
-const HARBOR_VIEW = {
+const HARBOR_VIEW: Draft = {
   description: { value: "Harbor View Inn", source: "Harbor View Inn, 12 Example Quay, Port Imaginary", flag: null },
   dateCharged: { value: "2027-02-14", source: "Payment date: February 14, 2027", flag: null },
   total: { value: 1_234_50, source: "Total charged to Visa ending 4242: $1,234.50", flag: null },
@@ -58,111 +45,51 @@ const HARBOR_VIEW = {
   flags: [],
 };
 
-type ExpenseDraft = typeof HARBOR_VIEW_DRAFT;
-
 /** What GET .../drafts lists for an Expense Draft made from a forwarded email (ADR 0007). */
-const HARBOR_VIEW_DRAFT = {
+const HARBOR_VIEW_DRAFT: ExpenseDraft = {
   id: "msg-1",
   subject: "Fwd: Your stay is confirmed",
   receivedAt: "2027-02-14T18:30:00.000Z",
-  fields: (({ flags, ...fields }) => fields)(HARBOR_VIEW),
-  flags: [] as string[],
-  duplicateOf: null as { kind: string; description: string } | null,
+  fields: (({ flags: _, ...fields }) => fields)(HARBOR_VIEW),
+  flags: [],
+  duplicateOf: null,
 };
 
 function draft(overrides: Partial<ExpenseDraft> = {}): ExpenseDraft {
   return { ...HARBOR_VIEW_DRAFT, ...overrides };
 }
 
-/** Signed in as the Conductor of one Trip. Stands in for our API, Expenses and Expense Drafts included. */
+/** The Conductor of one Trip, its Expenses tab on its own, over the in-memory client (ADR 0013). */
 function fakeApi({
   travelers = [OLIVIA, MAX, THEO] as Traveler[],
   expenses = [] as Expense[],
   drafts = [] as ExpenseDraft[],
-  extracted = HARBOR_VIEW as object,
-  extractStatus = 200,
+  extracted = HARBOR_VIEW as Draft,
+  split = [] as Share[],
   demo = false,
-  stops = [] as { id: string; name: string; arrivalDate: string; departureDate: string; groupDetails: object }[],
-  plans = [] as { id: string; title: string; date: string; travel: boolean }[],
+  stops = [] as Stop[],
+  plans = [] as Plan[],
 } = {}) {
-  const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
-  localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
-  const trip = {
+  const trip: Trip = {
     id: "europe",
     name: "Europe 2027",
     startDate: "2027-06-01",
     endDate: "2027-06-15",
     currency: "USD",
     howToPay: "",
-    roster: travelers.filter((t) => t.active).map((t) => ({ name: t.name })),
+    roster: travelers.filter((t) => t.active).map((t) => ({ id: t.id, name: t.name })),
     viewer: { isConductor: true },
-    travelers,
+    travelers: travelers.map((t) => ({ ...t, signIn: "signedIn" as const })),
   };
-  const named = (id: string) => travelers.find((t) => t.id === id)!.name;
-  /** Like the real API's even split, close enough for these tests: the first included gets the leftover. */
-  function sharesFor(body: any): Share[] {
-    if (body.shares) return body.shares.map((s: any) => ({ ...s, name: named(s.travelerId) }));
-    const each = Math.floor(body.total / body.evenAmong.length);
-    return body.evenAmong.map((id: string, i: number) => ({
-      travelerId: id,
-      name: named(id),
-      amount: i === 0 ? body.total - each * (body.evenAmong.length - 1) : each,
-    }));
-  }
+  const api = memoryTripApi({ trips: [{ trip, expenses, drafts, stops, plans, derived: { extracted, split } }] });
+  render(<Expenses api={tripFor(api, "europe")} trip={trip} demo={demo} onSignedOut={() => {}} onChanged={() => {}} />);
+  return { api, stored: api.records("europe") };
+}
 
-  const sent: { method: string; url: string; body: any }[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init: RequestInit = {}) => {
-      const method = init.method ?? "GET";
-      const body = init.body ? JSON.parse(String(init.body)) : undefined;
-      if (url === "/config.json") return Response.json(demo ? { ...CONFIG, demoUsers: DEMO_USERS } : CONFIG);
-      sent.push({ method, url, body });
-      if (url === "/api/me") return Response.json({ email: "olivia@example.com", isConductor: true });
-      if (url === "/api/trips") return Response.json({ trips: [trip] });
-      if (url === "/api/trips/europe") return Response.json(trip);
-      if (url === "/api/trips/europe/expenses" && method === "GET") return Response.json({ expenses });
-      if (url === "/api/trips/europe/repayments") return Response.json({ repayments: [] });
-      if (url === "/api/trips/europe/stops") return Response.json({ stops });
-      if (url === "/api/trips/europe/plans") return Response.json({ plans });
-      if (url === "/api/trips/europe/dashboard") return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 }, travelers: [] });
-      if (url === "/api/trips/europe/drafts" && method === "GET") return Response.json({ drafts });
-      const reviewed = drafts.findIndex((d) => url.startsWith(`/api/trips/europe/drafts/${d.id}`));
-      if (reviewed >= 0 && method === "POST" && url.endsWith("/save")) {
-        const [saved] = drafts.splice(reviewed, 1);
-        const { evenAmong, shares, ...details } = body;
-        const added = { ...details, id: `from-${saved.id}`, lastUpdated: "2027-02-15T09:00:00+00:00", shares: sharesFor(body) };
-        expenses.unshift(added);
-        return Response.json(added, { status: 201 });
-      }
-      if (reviewed >= 0 && method === "DELETE") {
-        const [discarded] = drafts.splice(reviewed, 1);
-        return Response.json({ deleted: discarded.id });
-      }
-      if (url === "/api/trips/europe/expenses/extract" && method === "POST")
-        return Response.json(extracted, { status: extractStatus });
-      if (url === "/api/trips/europe/expenses/split" && method === "POST") return Response.json({ shares: sharesFor(body) });
-      if (url === "/api/trips/europe/expenses" && method === "POST") {
-        if (body.total <= 0) return Response.json({ error: "total must be a positive whole number of cents" }, { status: 400 });
-        const { evenAmong, shares, ...details } = body;
-        const added = { ...details, id: `e${expenses.length + 1}`, lastUpdated: "2027-01-11T09:00:00+00:00", shares: sharesFor(body) };
-        expenses.unshift(added);
-        return Response.json(added, { status: 201 });
-      }
-      const existing = expenses.findIndex((e) => url === `/api/trips/europe/expenses/${e.id}`);
-      if (existing >= 0 && method === "PUT") {
-        const { evenAmong, shares, ...details } = body;
-        expenses[existing] = { ...details, id: expenses[existing].id, lastUpdated: "2027-02-01T09:00:00+00:00", shares: sharesFor(body) };
-        return Response.json(expenses[existing]);
-      }
-      if (existing >= 0 && method === "DELETE") {
-        const [deleted] = expenses.splice(existing, 1);
-        return Response.json({ deleted: deleted.id });
-      }
-      return Response.json({ error: "not found" }, { status: 404 });
-    }),
-  );
-  return { sent };
+/** Shares as the API names them: [travelerId, amount] pairs. */
+function shares(...pairs: [string, number][]): Share[] {
+  const names: Record<string, string> = { olivia: "Olivia", max: "Max", theo: "Theo" };
+  return pairs.map(([travelerId, amount]) => ({ travelerId, name: names[travelerId], amount }));
 }
 
 function fill(label: string, value: string) {
@@ -176,13 +103,11 @@ function listed() {
     .map((li) => li.textContent);
 }
 
-beforeEach(() => localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
 
 test("the Conductor adds an Expense split evenly among everyone in one step", async () => {
-  const { sent } = fakeApi();
-  render(<App />);
-  await openTab("Expenses");
+  // What the API would split 1,240.50 into.
+  const { stored } = fakeApi({ split: shares(["olivia", 413_50], ["max", 413_50], ["theo", 413_50]) });
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
 
   fill("Description", "Hotel in Lisbon");
@@ -192,10 +117,8 @@ test("the Conductor adds an Expense split evenly among everyone in one step", as
   fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
 
   expect(await screen.findByRole("listitem", { name: "Hotel in Lisbon" })).toBeInTheDocument();
-  expect(sent.find((c) => c.method === "POST")).toEqual({
-    method: "POST",
-    url: "/api/trips/europe/expenses",
-    body: {
+  expect(stored.expenses).toEqual([
+    expect.objectContaining({
       description: "Hotel in Lisbon",
       dateCharged: "2027-01-10",
       total: 1_240_50,
@@ -203,8 +126,8 @@ test("the Conductor adds an Expense split evenly among everyone in one step", as
       bookingRef: "",
       privateNote: "",
       evenAmong: ["olivia", "max", "theo"],
-    },
-  });
+    }),
+  ]);
   expect(listed()).toEqual([expect.stringContaining("Olivia413.50")]);
 });
 
@@ -217,13 +140,14 @@ async function startAdding() {
   fill("Category", "Flights");
 }
 
-/** The requests the form made to work out what each Traveler will owe. */
-const splits = (sent: { url: string; body: any }[]) => sent.filter((c) => c.url === "/api/trips/europe/expenses/split");
+/** What the form asked the API to split, to show what each Traveler will owe. */
+const splits = (api: ReturnType<typeof fakeApi>["api"]) => api.calls.filter((c) => c.name === "splitExpense").map((c) => c.args[0]);
+
+/** What the API splits 250.00 into, evenly among all three. */
+const AMONG_THREE = shares(["olivia", 83_34], ["max", 83_33], ["theo", 83_33]);
 
 test("before saving, the Conductor sees what each Traveler will owe, asked once typing pauses", async () => {
-  const { sent } = fakeApi();
-  render(<App />);
-  await openTab("Expenses");
+  const { api } = fakeApi({ split: AMONG_THREE });
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
 
   fill("Total", "2");
@@ -231,16 +155,16 @@ test("before saving, the Conductor sees what each Traveler will owe, asked once 
   fill("Total", "250");
 
   expect(await screen.findByText("You 83.34 · Max 83.33 · Theo 83.33")).toBeInTheDocument();
-  expect(splits(sent).map((c) => c.body)).toEqual([{ total: 250_00, evenAmong: ["olivia", "max", "theo"] }]);
+  expect(splits(api)).toEqual([{ total: 250_00, evenAmong: ["olivia", "max", "theo"] }]);
 });
 
 test("what each Traveler will owe follows the ticks and custom amounts, but not amounts that don't add up", async () => {
-  const { sent } = fakeApi();
-  render(<App />);
-  await openTab("Expenses");
+  const { api, stored } = fakeApi({ split: AMONG_THREE });
   await startAdding();
   await screen.findByText("You 83.34 · Max 83.33 · Theo 83.33");
 
+  // Each step seeds what the API would answer for it.
+  stored.derived.split = shares(["olivia", 125_00], ["theo", 125_00]);
   fireEvent.click(screen.getByRole("checkbox", { name: "Max" }));
   expect(await screen.findByText("You 125.00 · Theo 125.00")).toBeInTheDocument();
 
@@ -250,11 +174,12 @@ test("what each Traveler will owe follows the ticks and custom amounts, but not 
   expect(screen.getByText("These add up to 240.00, but the total is 250.00.")).toBeInTheDocument();
   await act(() => new Promise((resolve) => setTimeout(resolve, 600))); // longer than the form's pause
   expect(screen.queryByText(/^You /)).not.toBeInTheDocument();
-  expect(splits(sent).some((c) => c.body.shares?.[0].amount === 40_00)).toBe(false);
+  expect(splits(api).some((split: any) => split.shares?.[0].amount === 40_00)).toBe(false);
 
+  stored.derived.split = shares(["olivia", 50_00], ["theo", 200_00]);
   fill("Amount for Olivia", "50");
   expect(await screen.findByText("You 50.00 · Theo 200.00")).toBeInTheDocument();
-  expect(splits(sent).at(-1)?.body).toEqual({
+  expect(splits(api).at(-1)).toEqual({
     total: 250_00,
     shares: [
       { travelerId: "olivia", amount: 50_00 },
@@ -264,22 +189,18 @@ test("what each Traveler will owe follows the ticks and custom amounts, but not 
 });
 
 test("unticking a Traveler splits evenly among the rest", async () => {
-  const { sent } = fakeApi();
-  render(<App />);
-  await openTab("Expenses");
+  const { stored } = fakeApi();
   await startAdding();
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Max" }));
   fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
 
   await screen.findByRole("listitem", { name: "Flights" });
-  expect(sent.find((c) => c.method === "POST")?.body.evenAmong).toEqual(["olivia", "theo"]);
+  expect(stored.expenses[0].evenAmong).toEqual(["olivia", "theo"]);
 });
 
 test("custom amounts that don't add up are explained and not sent; once they do, they're sent", async () => {
-  const { sent } = fakeApi();
-  render(<App />);
-  await openTab("Expenses");
+  const { stored } = fakeApi();
   await startAdding();
   fireEvent.click(screen.getByRole("checkbox", { name: "Max" }));
 
@@ -291,27 +212,23 @@ test("custom amounts that don't add up are explained and not sent; once they do,
   expect(screen.getByText("These add up to 240.00, but the total is 250.00.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("These add up to 240.00, but the total is 250.00.");
-  expect(sent.filter((c) => c.method === "POST")).toEqual([]);
+  expect(stored.expenses).toEqual([]);
 
   fill("Amount for Olivia", "50");
   expect(screen.queryByText(/These add up to/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
 
   await screen.findByRole("listitem", { name: "Flights" });
-  const body = sent.find((c) => c.method === "POST")?.body;
-  expect(body.shares).toEqual([
-    { travelerId: "olivia", amount: 50_00 },
-    { travelerId: "theo", amount: 200_00 },
-  ]);
-  expect(body).not.toHaveProperty("evenAmong");
+  // Saved with the Shares sent, each named by the Trip's roster.
+  expect(stored.expenses[0].shares).toEqual(shares(["olivia", 50_00], ["theo", 200_00]));
+  expect(stored.expenses[0]).not.toHaveProperty("evenAmong");
 });
 
 test("the API's reason is shown when an Expense can't be saved", async () => {
-  fakeApi();
-  render(<App />);
-  await openTab("Expenses");
+  const { api } = fakeApi();
   await startAdding();
   fill("Total", "0");
+  api.fail("addExpense", new Refused("total must be a positive whole number of cents"));
 
   fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
 
@@ -323,8 +240,6 @@ test("the Conductor's list shows every Share, the booking reference, the private
     travelers: [OLIVIA, { ...MAX, active: false }, THEO],
     expenses: [expense({ bookingRef: "https://example.com/b/123", privateNote: "Travel card", lastUpdated: "2027-01-11T09:00:00+00:00" })],
   });
-  render(<App />);
-  await openTab("Expenses");
 
   const row = await screen.findByRole("listitem", { name: "Hotel in Lisbon" });
 
@@ -342,8 +257,6 @@ test("the Conductor's list shows every Share, the booking reference, the private
 
 test("a booking reference that isn't a web address is shown as text, not a link", async () => {
   fakeApi({ expenses: [expense({ bookingRef: "Conf. ABC123" })] });
-  render(<App />);
-  await openTab("Expenses");
 
   const row = await screen.findByRole("listitem", { name: "Hotel in Lisbon" });
 
@@ -352,22 +265,18 @@ test("a booking reference that isn't a web address is shown as text, not a link"
 });
 
 test("when editing, the form asks about the Shares for that Expense", async () => {
-  const { sent } = fakeApi({ expenses: [expense()] });
-  render(<App />);
-  await openTab("Expenses");
+  const { api } = fakeApi({ expenses: [expense()], split: shares(["olivia", 30_00], ["max", 30_00], ["theo", 30_00]) });
   fireEvent.click(await screen.findByRole("button", { name: "Edit Hotel in Lisbon" }));
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Custom amounts" }));
   fill("Total", "90");
 
   expect(await screen.findByText("You 30.00 · Max 30.00 · Theo 30.00")).toBeInTheDocument();
-  expect(splits(sent).at(-1)?.body).toEqual({ total: 90_00, evenAmong: ["olivia", "max", "theo"], expenseId: "e1" });
+  expect(splits(api).at(-1)).toEqual({ total: 90_00, evenAmong: ["olivia", "max", "theo"], expenseId: "e1" });
 });
 
 test("the Conductor edits an Expense, starting from its saved Shares", async () => {
-  const { sent } = fakeApi({ expenses: [expense({ privateNote: "Travel card" })] });
-  render(<App />);
-  await openTab("Expenses");
+  const { stored } = fakeApi({ expenses: [expense({ privateNote: "Travel card" })] });
   fireEvent.click(await screen.findByRole("button", { name: "Edit Hotel in Lisbon" }));
 
   expect(screen.getByLabelText("Description")).toHaveValue("Hotel in Lisbon");
@@ -378,32 +287,27 @@ test("the Conductor edits an Expense, starting from its saved Shares", async () 
   fill("Description", "Hotel in Porto");
   fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
 
-  expect(await screen.findByRole("listitem", { name: "Hotel in Porto" })).toHaveTextContent("Updated Feb 1, 2027");
-  expect(sent.find((c) => c.method === "PUT")).toEqual({
-    method: "PUT",
-    url: "/api/trips/europe/expenses/e1",
-    body: {
+  // Shown as the API answered it, stamped with when it was saved.
+  expect(await screen.findByRole("listitem", { name: "Hotel in Porto" })).toHaveTextContent("Updated Jan 1, 2027");
+  expect(stored.expenses).toEqual([
+    {
+      id: "e1",
+      lastUpdated: NOW,
       description: "Hotel in Porto",
       dateCharged: "2027-01-10",
       total: 100_00,
       category: "Lodging",
       bookingRef: "",
       privateNote: "Travel card",
-      shares: [
-        { travelerId: "olivia", amount: 33_34 },
-        { travelerId: "max", amount: 33_33 },
-        { travelerId: "theo", amount: 33_33 },
-      ],
+      shares: shares(["olivia", 33_34], ["max", 33_33], ["theo", 33_33]),
     },
-  });
+  ]);
 });
 
 test("a deactivated Traveler appears only when editing an Expense they already have a Share in", async () => {
   const sharedWithMax = expense();
   const withoutMax = expense({ id: "e2", description: "Train", shares: [{ travelerId: "olivia", name: "Olivia", amount: 100_00 }] });
   fakeApi({ travelers: [OLIVIA, { ...MAX, active: false }, THEO], expenses: [sharedWithMax, withoutMax] });
-  render(<App />);
-  await openTab("Expenses");
 
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
   expect(screen.queryByRole("checkbox", { name: /Max/ })).not.toBeInTheDocument();
@@ -418,20 +322,18 @@ test("a deactivated Traveler appears only when editing an Expense they already h
 });
 
 test("the Conductor deletes an Expense after confirming", async () => {
-  const { sent } = fakeApi({ expenses: [expense(), expense({ id: "e2", description: "Train" })] });
+  const { stored } = fakeApi({ expenses: [expense(), expense({ id: "e2", description: "Train" })] });
   const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
   vi.stubGlobal("confirm", confirm);
-  render(<App />);
-  await openTab("Expenses");
 
   fireEvent.click(await screen.findByRole("button", { name: "Delete Hotel in Lisbon" }));
-  expect(sent.filter((c) => c.method === "DELETE")).toEqual([]);
+  expect(stored.expenses.map((e) => e.id)).toEqual(["e1", "e2"]);
 
   fireEvent.click(screen.getByRole("button", { name: "Delete Hotel in Lisbon" }));
 
   await waitFor(() => expect(screen.queryByRole("listitem", { name: "Hotel in Lisbon" })).not.toBeInTheDocument());
   expect(confirm).toHaveBeenCalledWith("Delete Hotel in Lisbon? Its Shares go too.");
-  expect(sent.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual(["/api/trips/europe/expenses/e1"]);
+  expect(stored.expenses.map((e) => e.id)).toEqual(["e2"]);
   expect(screen.getByRole("listitem", { name: "Train" })).toBeInTheDocument();
 });
 
@@ -442,6 +344,9 @@ async function fillFromConfirmation(text = "Your stay is confirmed! Harbor View 
   fireEvent.click(screen.getByRole("button", { name: "Read confirmation" }));
 }
 
+/** What the form asked the API to read. */
+const extracts = (api: ReturnType<typeof fakeApi>["api"]) => api.calls.filter((c) => c.name === "extractExpense").map((c) => c.args[0]);
+
 /** What the form shows under one field (and a screen reader reads with it): flags, hints, the line the value came from. */
 function notesFor(fieldLabel: string) {
   const id = screen.getByLabelText(fieldLabel).getAttribute("aria-describedby")!;
@@ -450,8 +355,6 @@ function notesFor(fieldLabel: string) {
 
 test("outside the demo there are no sample confirmations", async () => {
   fakeApi();
-  render(<App />);
-  await openTab("Expenses");
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
   fireEvent.click(screen.getByRole("button", { name: "Fill from confirmation" }));
 
@@ -460,9 +363,7 @@ test("outside the demo there are no sample confirmations", async () => {
 });
 
 test("pasting a Booking Confirmation fills in the form, showing the line each value came from, and saves nothing", async () => {
-  const { sent } = fakeApi();
-  render(<App />);
-  await openTab("Expenses");
+  const { api, stored } = fakeApi();
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
 
   await fillFromConfirmation("Your stay is confirmed! Harbor View Inn...");
@@ -473,16 +374,12 @@ test("pasting a Booking Confirmation fills in the form, showing the line each va
   expect(screen.getByLabelText("Category")).toHaveValue("Lodging");
   expect(screen.getByLabelText("Booking link or reference")).toHaveValue("HV-48213");
   expect(notesFor("Total")).toContain("From the confirmation: “Total charged to Visa ending 4242: $1,234.50”");
-  expect(sent.filter((c) => c.url === "/api/trips/europe/expenses/extract").map((c) => c.body)).toEqual([
-    { text: "Your stay is confirmed! Harbor View Inn..." },
-  ]);
-  expect(sent.some((c) => c.url === "/api/trips/europe/expenses" && c.method === "POST")).toBe(false);
+  expect(extracts(api)).toEqual([{ text: "Your stay is confirmed! Harbor View Inn..." }]);
+  expect(stored.expenses).toEqual([]);
 });
 
 test("only empty fields are filled: where the confirmation disagrees with what's typed, it says so and keeps the typed value", async () => {
   fakeApi();
-  render(<App />);
-  await openTab("Expenses");
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
   fill("Description", "Harbor hotel");
   fill("Total", "1,200");
@@ -511,8 +408,6 @@ test("each flag shows next to its field, and one about the whole paste above the
       flags: ["Couldn't read this confirmation"],
     },
   });
-  render(<App />);
-  await openTab("Expenses");
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
 
   await fillFromConfirmation();
@@ -525,9 +420,7 @@ test("each flag shows next to its field, and one about the whole paste above the
 });
 
 test("a party size that differs from the number ticked warns, but never changes the ticks or blocks Save", async () => {
-  const { sent } = fakeApi(); // the confirmation says 3 guests
-  render(<App />);
-  await openTab("Expenses");
+  const { stored } = fakeApi(); // the confirmation says 3 guests
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
   await fillFromConfirmation();
   await screen.findByDisplayValue("Harbor View Inn");
@@ -539,16 +432,11 @@ test("a party size that differs from the number ticked warns, but never changes 
   expect(screen.getByRole("checkbox", { name: "Max" })).not.toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
   expect(await screen.findByRole("listitem", { name: "Harbor View Inn" })).toBeInTheDocument();
-  expect(sent.find((c) => c.url === "/api/trips/europe/expenses" && c.method === "POST")?.body.evenAmong).toEqual([
-    "olivia",
-    "theo",
-  ]);
+  expect(stored.expenses[0].evenAmong).toEqual(["olivia", "theo"]);
 });
 
 test("the demo offers sample confirmations as well as the text box", async () => {
-  const { sent } = fakeApi({ demo: true });
-  render(<App />);
-  await openTab("Expenses");
+  const { api } = fakeApi({ demo: true });
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
   fireEvent.click(screen.getByRole("button", { name: "Fill from confirmation" }));
 
@@ -556,15 +444,12 @@ test("the demo offers sample confirmations as well as the text box", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Boat tour for 6" }));
 
   expect(await screen.findByDisplayValue("Harbor View Inn")).toBeInTheDocument();
-  expect(sent.filter((c) => c.url === "/api/trips/europe/expenses/extract").map((c) => c.body)).toEqual([
-    { sample: "boat-tour-for-six" },
-  ]);
+  expect(extracts(api)).toEqual([{ sample: "boat-tour-for-six" }]);
 });
 
 test("when the day's limit is reached the form says so, and can still be filled in by hand", async () => {
-  fakeApi({ extracted: { error: "Daily limit reached, try tomorrow" }, extractStatus: 429 });
-  render(<App />);
-  await openTab("Expenses");
+  const { api } = fakeApi();
+  api.fail("extractExpense", new Refused("Daily limit reached, try tomorrow"));
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
 
   await fillFromConfirmation();
@@ -576,8 +461,6 @@ test("when the day's limit is reached the form says so, and can still be filled 
 
 test("editing an Expense doesn't offer to fill it from a confirmation", async () => {
   fakeApi({ expenses: [expense()] });
-  render(<App />);
-  await openTab("Expenses");
   fireEvent.click(await screen.findByRole("button", { name: "Edit Hotel in Lisbon" }));
 
   expect(screen.getByLabelText("Description")).toHaveValue("Hotel in Lisbon");
@@ -587,8 +470,6 @@ test("editing an Expense doesn't offer to fill it from a confirmation", async ()
 test("the Conductor sees how many drafts there are, and opens one in the Add Expense form with nobody ticked", async () => {
   const flights = { ...HARBOR_VIEW_DRAFT.fields, description: { value: "Flights to Lisbon", source: "Flights to Lisbon", flag: null } };
   fakeApi({ drafts: [draft(), draft({ id: "msg-2", subject: "Fwd: Flights", fields: flights })] });
-  render(<App />);
-  await openTab("Expenses");
 
   fireEvent.click(await screen.findByRole("button", { name: "2 drafts to review" }));
   fireEvent.click(screen.getByRole("button", { name: "Review Harbor View Inn" }));
@@ -605,8 +486,6 @@ test("the Conductor sees how many drafts there are, and opens one in the Add Exp
 
 test("with no drafts there's nothing to review", async () => {
   fakeApi({ expenses: [expense()] });
-  render(<App />);
-  await openTab("Expenses");
 
   await screen.findByRole("listitem", { name: "Hotel in Lisbon" });
   expect(screen.queryByRole("button", { name: /to review/ })).not.toBeInTheDocument();
@@ -620,9 +499,7 @@ async function review(name: string) {
 
 test("Tick everyone ticks every active Traveler, and Save makes the Expense and removes the draft", async () => {
   const ADA = { id: "ada", name: "Ada", email: "ada@example.com", isConductor: false, active: false };
-  const { sent } = fakeApi({ travelers: [OLIVIA, MAX, THEO, ADA], drafts: [draft()] });
-  render(<App />);
-  await openTab("Expenses");
+  const { stored } = fakeApi({ travelers: [OLIVIA, MAX, THEO, ADA], drafts: [draft()] });
   await review("Harbor View Inn");
 
   fireEvent.click(screen.getByRole("button", { name: "Tick everyone" }));
@@ -631,10 +508,10 @@ test("Tick everyone ticks every active Traveler, and Save makes the Expense and 
   fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
 
   expect(await screen.findByRole("listitem", { name: "Harbor View Inn" })).toBeInTheDocument();
-  expect(sent.find((c) => c.method === "POST" && c.url.includes("/drafts/"))).toEqual({
-    method: "POST",
-    url: "/api/trips/europe/drafts/msg-1/save",
-    body: {
+  // Saved from the draft, which is gone with it: an Expense added on its own would leave the draft there.
+  expect(stored.drafts).toEqual([]);
+  expect(stored.expenses).toEqual([
+    expect.objectContaining({
       description: "Harbor View Inn",
       dateCharged: "2027-02-14",
       total: 1_234_50,
@@ -642,29 +519,26 @@ test("Tick everyone ticks every active Traveler, and Save makes the Expense and 
       bookingRef: "HV-48213",
       privateNote: "",
       evenAmong: ["olivia", "max", "theo"],
-    },
-  });
-  expect(sent.some((c) => c.url === "/api/trips/europe/expenses" && c.method === "POST")).toBe(false);
+    }),
+  ]);
   expect(screen.queryByRole("button", { name: /to review/ })).not.toBeInTheDocument();
 });
 
 test("Discard deletes the draft after confirming, and makes no Expense", async () => {
   const flights = { ...HARBOR_VIEW_DRAFT.fields, description: { value: "Flights to Lisbon", source: "Flights to Lisbon", flag: null } };
-  const { sent } = fakeApi({ drafts: [draft(), draft({ id: "msg-2", fields: flights })] });
+  const { stored } = fakeApi({ drafts: [draft(), draft({ id: "msg-2", fields: flights })] });
   const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
   vi.stubGlobal("confirm", confirm);
-  render(<App />);
-  await openTab("Expenses");
   await review("Harbor View Inn");
 
   fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
-  expect(sent.filter((c) => c.method === "DELETE")).toEqual([]);
+  expect(stored.drafts.map((d) => d.id)).toEqual(["msg-1", "msg-2"]);
   fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
 
   expect(await screen.findByRole("button", { name: "1 draft to review" })).toBeInTheDocument();
   expect(confirm).toHaveBeenCalledWith("Discard this draft? No Expense is made from it.");
-  expect(sent.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual(["/api/trips/europe/drafts/msg-1"]);
-  expect(sent.some((c) => c.method === "POST" && !c.url.endsWith("/split"))).toBe(false);
+  expect(stored.drafts.map((d) => d.id)).toEqual(["msg-2"]);
+  expect(stored.expenses).toEqual([]);
 });
 
 const BLANK_FIELDS = Object.fromEntries(
@@ -673,8 +547,6 @@ const BLANK_FIELDS = Object.fromEntries(
 
 test("a draft that couldn't be read opens blank, saying so, with the email's subject as a hint", async () => {
   fakeApi({ drafts: [draft({ subject: "Fwd: Your tickets", fields: BLANK_FIELDS, flags: ["Couldn't read this email"] })] });
-  render(<App />);
-  await openTab("Expenses");
 
   await review("Fwd: Your tickets");
 
@@ -686,11 +558,9 @@ test("a draft that couldn't be read opens blank, saying so, with the email's sub
 });
 
 test("a draft with a booking reference already on the Trip warns, but still saves", async () => {
-  const { sent } = fakeApi({
+  const { stored } = fakeApi({
     drafts: [draft({ duplicateOf: { kind: "expense", description: "Harbor View deposit" } })],
   });
-  render(<App />);
-  await openTab("Expenses");
   await review("Harbor View Inn");
 
   expect(screen.getByText("Looks like Expense ‘Harbor View deposit’ (same booking reference)")).toBeInTheDocument();
@@ -698,25 +568,21 @@ test("a draft with a booking reference already on the Trip warns, but still save
   fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
 
   expect(await screen.findByRole("listitem", { name: "Harbor View Inn" })).toBeInTheDocument();
-  expect(sent.some((c) => c.url === "/api/trips/europe/drafts/msg-1/save")).toBe(true);
+  expect(stored.drafts).toEqual([]);
+  expect(stored.expenses).toHaveLength(1);
 });
 
 test("a draft matching another draft says which one", async () => {
   fakeApi({ drafts: [draft({ duplicateOf: { kind: "draft", description: "Fwd: Balance due" } })] });
-  render(<App />);
-  await openTab("Expenses");
   await review("Harbor View Inn");
 
   expect(screen.getByText("Looks like the draft ‘Fwd: Balance due’ (same booking reference)")).toBeInTheDocument();
 });
 
 test("saving a draft that's already gone says so, instead of asking to try again", async () => {
-  const drafts = [draft()];
-  fakeApi({ drafts });
-  render(<App />);
-  await openTab("Expenses");
+  const { stored } = fakeApi({ drafts: [draft()] });
   await review("Harbor View Inn");
-  drafts.splice(0); // saved or discarded meanwhile, say in another tab
+  stored.drafts.splice(0); // saved or discarded meanwhile, say in another tab
 
   fireEvent.click(screen.getByRole("button", { name: "Tick everyone" }));
   fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
@@ -731,9 +597,7 @@ const PORTO = { id: "porto", name: "Porto", arrivalDate: "2027-06-05", departure
 const BOAT_TOUR = { id: "boat", title: "Boat tour", date: "2027-06-03", travel: false };
 
 test("the Conductor links a new Expense to a Stop, and Stops or Plans that already have an Expense can't be picked", async () => {
-  const { sent } = fakeApi({ stops: [LISBON, PORTO], plans: [BOAT_TOUR], expenses: [expense({ id: "apartment", description: "Porto apartment", stopId: "porto" })] });
-  render(<App />);
-  await openTab("Expenses");
+  const { stored } = fakeApi({ stops: [LISBON, PORTO], plans: [BOAT_TOUR], expenses: [expense({ id: "apartment", description: "Porto apartment", stopId: "porto" })] });
   fireEvent.click(await screen.findByRole("button", { name: "Add an Expense" }));
 
   const picker = await screen.findByLabelText("For a Stop or Plan (optional)");
@@ -746,22 +610,20 @@ test("the Conductor links a new Expense to a Stop, and Stops or Plans that alrea
   fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
 
   await screen.findByRole("listitem", { name: "Lisbon hotel" });
-  expect(sent.find((c) => c.method === "POST" && c.url === "/api/trips/europe/expenses")?.body).toMatchObject({ stopId: "lisbon" });
-  expect(sent.find((c) => c.method === "POST" && c.url === "/api/trips/europe/expenses")?.body).not.toHaveProperty("planId");
+  const added = stored.expenses.find((e) => e.description === "Lisbon hotel");
+  expect(added).toMatchObject({ stopId: "lisbon" });
+  expect(added).not.toHaveProperty("planId");
 });
 
 test("editing an Expense starts from its link, and None takes the link off", async () => {
-  const { sent } = fakeApi({ stops: [LISBON], plans: [BOAT_TOUR], expenses: [expense({ id: "tour", description: "Boat tour", planId: "boat" })] });
-  render(<App />);
-  await openTab("Expenses");
+  const { stored } = fakeApi({ stops: [LISBON], plans: [BOAT_TOUR], expenses: [expense({ id: "tour", description: "Boat tour", planId: "boat" })] });
   fireEvent.click(await screen.findByRole("button", { name: "Edit Boat tour" }));
 
   expect(await screen.findByLabelText("For a Stop or Plan (optional)")).toHaveValue("plan:boat");
   fill("For a Stop or Plan (optional)", "");
   fireEvent.click(screen.getByRole("button", { name: "Save Expense" }));
 
-  await waitFor(() => expect(sent.some((c) => c.method === "PUT")).toBe(true));
-  const body = sent.find((c) => c.method === "PUT")!.body;
-  expect(body).not.toHaveProperty("stopId");
-  expect(body).not.toHaveProperty("planId");
+  await waitFor(() => expect(stored.expenses[0].lastUpdated).toBe(NOW));
+  expect(stored.expenses[0]).not.toHaveProperty("stopId");
+  expect(stored.expenses[0]).not.toHaveProperty("planId");
 });

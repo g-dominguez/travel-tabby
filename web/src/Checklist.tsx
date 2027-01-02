@@ -4,13 +4,13 @@ import type { Auth } from "./auth";
 import { card, fieldLabel, hint, input, label, primaryButton, Problem, smallButton, textButton } from "./ui";
 
 /** One of your own Checklist items, as its author sees it. */
-type Item = { id: string; text: string; shared: boolean; ticked: boolean };
+export type Item = { id: string; text: string; shared: boolean; ticked: boolean };
 
 /** A Group Item with your own tick; for the Conductor, also every active Traveler's (sorted by name). */
-type GroupItem = { id: string; text: string; ticked: boolean; travelers?: { id: string; name: string; ticked: boolean }[] };
+export type GroupItem = { id: string; text: string; ticked: boolean; travelers?: { id: string; name: string; ticked: boolean }[] };
 
 /** The API's answer about the Checklist (see handler.py): what this person may see, and do. */
-type Checklist = {
+export type Checklist = {
   you: { id: string; canWrite: boolean; canManageGroupItems: boolean };
   mine: Item[];
   shared: { id: string; authorId: string; authorName: string; text: string; ticked: boolean; canDelete: boolean }[];

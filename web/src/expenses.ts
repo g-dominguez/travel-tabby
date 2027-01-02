@@ -38,16 +38,19 @@ export type MyExpenses = {
   byCategory: { category: string; amount: number }[];
 };
 
-/** What the app sends to add or edit an Expense: the details, and either an even split or the Shares. */
-export type ExpenseRequest = Omit<Expense, "id" | "lastUpdated" | "shares"> &
-  ({ evenAmong: string[] } | { shares: { travelerId: string; amount: number }[] });
+/** How an Expense is split into Shares: evenly among some Travelers, or the amount for each. */
+export type SplitBy = { evenAmong: string[] } | { shares: { travelerId: string; amount: number }[] };
+
+/** What the Conductor sends to add or edit an Expense: the details, and either an even split or the Shares. */
+export type ExpenseRequest = Omit<Expense, "id" | "lastUpdated" | "shares"> & SplitBy;
+
+/** What a Traveler who isn't the Conductor sends to add or edit an Expense they paid (ADR 0012):
+ * no booking reference, and no link to a Stop or Plan. */
+export type TravelerExpenseRequest = Omit<Expense, "id" | "lastUpdated" | "shares" | "bookingRef" | "stopId" | "planId"> & SplitBy;
 
 /** What the form sends to work out an Expense's Shares without saving it: just the money side,
  * and on an edit which Expense, so a deactivated Traveler keeps a Share they already had. */
-export type SplitRequest = { total: number; expenseId?: string } & (
-  | { evenAmong: string[] }
-  | { shares: { travelerId: string; amount: number }[] }
-);
+export type SplitRequest = { total: number; expenseId?: string } & SplitBy;
 
 /** Whole cents written the way people read money: 124050 is "1,240.50". */
 export function formatAmount(cents: number): string {

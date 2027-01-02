@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import { apiGet, SignedOut } from "./api";
-import type { Auth } from "./auth";
 import { formatAmount } from "./expenses";
 import { StubItem, Ticket } from "./Ticket";
 import { SIGN_IN_LABELS, type SignIn, type Trip } from "./trips";
+import { SignedOut, type TripCalls } from "./tripApi";
 import { Loading, Problem } from "./ui";
 
 /** What the Conductor gets from GET .../dashboard (see api/src/travel_tabby_api/handler.py; ADR 0003 explains the copy).
@@ -44,12 +43,12 @@ export type DashboardData = {
  * Repayment changes.
  */
 export function Dashboard({
-  auth,
+  api,
   trip,
   onSignedOut,
   onOpenTraveler,
 }: {
-  auth: Auth;
+  api: TripCalls;
   trip: Trip;
   onSignedOut: () => void;
   /** A Traveler's row was tapped: show their Repayments. */
@@ -58,13 +57,12 @@ export function Dashboard({
   const [state, setState] = useState<{ kind: "loading" } | { kind: "error" } | { kind: "ok"; data: DashboardData }>({
     kind: "loading",
   });
-  const path = `/api/trips/${trip.id}/dashboard`;
-
   useEffect(() => {
-    apiGet<DashboardData>(auth, path)
+    api
+      .dashboard()
       .then((data) => setState({ kind: "ok", data }))
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
-  }, [auth, path, onSignedOut]);
+  }, [api, onSignedOut]);
 
   return (
     <section aria-labelledby="dashboard">

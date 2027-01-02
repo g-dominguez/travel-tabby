@@ -4,7 +4,7 @@ import type { Auth } from "./auth";
 import { card, hint, label, primaryButton, Problem, secondaryButton, smallButton } from "./ui";
 
 /** The API's answer about a Trip's Forwarding Address (see handler.py). */
-type ForwardingState = {
+export type ForwardingState = {
   /** null while forwarding is off. */
   address: string | null;
   /** False on the demo: it shows the same screens, but no email arrives there (ADR 0007). */

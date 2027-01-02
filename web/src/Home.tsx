@@ -14,7 +14,7 @@ import { card, fieldLabel, input, label, Loading, primaryButton, Problem, second
 import { dateRange, type Trip, type TripSummary } from "./trips";
 import { TripView } from "./TripView";
 
-type Me = { email: string; isConductor: boolean };
+export type Me = { email: string; isConductor: boolean };
 
 type State =
   | { kind: "loading" }

@@ -8,14 +8,14 @@ const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClie
 const DASHBOARD = {
   totals: { totalCharged: 340_00, conductorShares: 140_00, owedByOthers: 200_00, received: 190_00, outstanding: 40_00 },
   travelers: [
-    { travelerId: "max", name: "Max", active: false, signIn: "signedIn", shares: 100_00, repaid: 130_00, balance: -30_00 },
-    { travelerId: "theo", name: "Theo", active: true, signIn: "notSignedIn", shares: 100_00, repaid: 60_00, balance: 40_00 },
-    { travelerId: "uma", name: "Uma", active: true, signIn: "noEmail", shares: 0, repaid: 0, balance: 0 },
+    { travelerId: "max", name: "Max", active: false, signIn: "signedIn", shares: 100_00, repaid: 130_00, conductorShares: 0, conductorRepaid: 0, balance: -30_00 },
+    { travelerId: "theo", name: "Theo", active: true, signIn: "notSignedIn", shares: 100_00, repaid: 60_00, conductorShares: 0, conductorRepaid: 0, balance: 40_00 },
+    { travelerId: "uma", name: "Uma", active: true, signIn: "noEmail", shares: 0, repaid: 0, conductorShares: 0, conductorRepaid: 0, balance: 0 },
   ],
 };
 
 /** Signed in to one Trip, as its Conductor or as a Traveler. Stands in for our API. */
-function fakeApi({ isConductor }: { isConductor: boolean }) {
+function fakeApi({ isConductor }: { isConductor: boolean }, dashboard: object = DASHBOARD) {
   const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
   localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
   const trip = {
@@ -51,7 +51,7 @@ function fakeApi({ isConductor }: { isConductor: boolean }) {
         return Response.json({ totalShares: 0, totalRepaid: 0, balance: 0, howToPay: "", repayments: [] });
       if (url === "/api/trips/europe/dashboard") {
         if (!isConductor) return Response.json({ error: "only the Conductor can do that" }, { status: 403 });
-        return Response.json(DASHBOARD);
+        return Response.json(dashboard);
       }
       return Response.json({ error: "not found" }, { status: 404 });
     }),
@@ -106,4 +106,21 @@ test("a Traveler gets no dashboard and never asks for one", async () => {
   // On any tab, shown or not.
   expect(screen.queryByRole("region", { name: "Dashboard", hidden: true })).not.toBeInTheDocument();
   expect(requested).not.toContain("/api/trips/europe/dashboard");
+});
+
+test("a row shows what went the other way too, so Shares and Repaid still add up to the Balance", async () => {
+  // Theo paid a 30.00 taxi with Olivia's Share 15.00 in it, and Olivia sent him 5.00 back: she still owes 10.00.
+  const theo = { ...DASHBOARD.travelers[1], shares: 0, repaid: 0, conductorShares: 15_00, conductorRepaid: 5_00, balance: -10_00 };
+  fakeApi({ isConductor: true }, { ...DASHBOARD, travelers: [theo] });
+  render(<App />);
+  await openTab("Expenses");
+
+  const table = await screen.findByRole("table", { name: "Balances by Traveler" });
+  const [row] = within(table).getAllByRole("row").slice(1);
+  expect(within(row).getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
+    "Theo Not signed in yet",
+    "0.00− 15.00 yours",
+    "0.00− 5.00 yours",
+    "10.00 You owe them",
+  ]);
 });

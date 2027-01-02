@@ -24,22 +24,24 @@ class Details:
 
 
 FIELDS = {"travelerId", "amount", "date", "method", "note"}
+SELF = "a Repayment can't be from you to yourself"
 
 
-def repayment(body: Any, travelers: list[Traveler], was_from: str | None = None) -> Details:
+def repayment(body: Any, travelers: list[Traveler], recipient: str, was_from: str | None = None) -> Details:
     """A Repayment from an add or edit request. The whole Repayment is sent every time.
 
-    It can be from any active Traveler on the Trip but the Conductor. A
-    deactivated one gets no new Repayment until reactivated, but keeps the ones
-    they have: was_from, on an edit, is who the Repayment was from until now.
+    recipient: who received it, and so records it (ADR 0012). It can be from any
+    active Traveler on the Trip but them. A deactivated one gets no new Repayment
+    until reactivated, but keeps the ones they have: was_from, on an edit, is who
+    the Repayment was from until now.
     It can be more than they owe: the line then flips, and the recipient owes them the extra.
     """
     expect_fields(body, FIELDS)
     traveler = next((t for t in travelers if t.id == required(body, "travelerId")), None)
     if traveler is None:
         raise BadRequest("a Repayment must be from a Traveler on this Trip")
-    if traveler.is_conductor:
-        raise BadRequest("a Repayment can't be from the Conductor to themselves")
+    if traveler.id == recipient:
+        raise BadRequest(SELF)
     if not traveler.active and traveler.id != was_from:
         raise BadRequest(f"{traveler.name} is deactivated, so can't get a new Repayment. Reactivate them first.")
     amount = required(body, "amount")

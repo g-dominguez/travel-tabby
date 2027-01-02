@@ -6,7 +6,8 @@ export type Trip = TripSummary & {
   currency: string;
   howToPay: string;
   /** Names of the Trip's active Travelers: what everyone on the Trip sees. */
-  roster: { name: string }[];
+  /** Active Travelers, Conductor first. The ID is what an Expense's split or a Repayment names them by. */
+  roster: { id: string; name: string }[];
   viewer: { isConductor: boolean };
   /** Only for the Conductor: everyone's details, deactivated Travelers included. */
   travelers?: RosterTraveler[];

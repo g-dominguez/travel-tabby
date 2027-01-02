@@ -5,10 +5,12 @@ import { openTab } from "./testing";
 
 const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
 
-type Repayment = { id: string; amount: number; date: string; method: string; note: string; lastUpdated: string };
+type Repayment = { id: string; amount: number; date: string; method: string; note: string; lastUpdated: string; name?: string };
 type Balance = {
   totalShares: number;
   totalRepaid: number;
+  conductorShares: number;
+  conductorRepaid: number;
   balance: number;
   howToPay: string;
   repayments: Repayment[];
@@ -34,6 +36,8 @@ const VENMO: Repayment = {
 const PARTLY_PAID: Balance = {
   totalShares: 250_00,
   totalRepaid: 120_00,
+  conductorShares: 0,
+  conductorRepaid: 0,
   balance: 130_00,
   howToPay: "Venmo @olivia",
   repayments: [ZELLE, VENMO],
@@ -138,7 +142,7 @@ test("an overpayment flips the line: the Traveler is owed the extra, not shown a
 });
 
 test("before anything is owed or repaid the line is settled up, with no empty history", async () => {
-  fakeApi({ totalShares: 0, totalRepaid: 0, balance: 0, howToPay: "", repayments: [] });
+  fakeApi({ totalShares: 0, totalRepaid: 0, conductorShares: 0, conductorRepaid: 0, balance: 0, howToPay: "", repayments: [] });
   render(<App />);
   await openTab("Expenses");
 
@@ -146,4 +150,24 @@ test("before anything is owed or repaid the line is settled up, with no empty hi
   expect(within(summary).getAllByRole("listitem")[0]).toHaveTextContent(/^Settled up/);
   expect(screen.getByText("No Repayments yet.")).toBeInTheDocument();
   expect(screen.queryByText(/Unpaid|Paid|Credit/)).not.toBeInTheDocument();
+});
+
+test("when the Conductor owes for something the Traveler paid, the stub shows both ways and adds up", async () => {
+  // Theo paid a 30.00 taxi with Olivia's Share 15.00 in it, and Olivia sent him 5.00 back: she still owes 10.00.
+  const fromOlivia = { ...VENMO, id: "r3", amount: 5_00, name: "Olivia", travelerId: "olivia" };
+  fakeApi({ totalShares: 0, totalRepaid: 0, conductorShares: 15_00, conductorRepaid: 5_00, balance: -10_00, howToPay: "", repayments: [fromOlivia] });
+  render(<App />);
+  await openTab("Expenses");
+
+  const summary = await screen.findByRole("list", { name: "Your Balance" });
+  expect(within(summary).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    "You're owed10.00",
+    "Shares0.00",
+    "Repaid0.00",
+    "Owed to you15.00",
+    "Repaid to you5.00",
+  ]);
+  const [received] = within(await screen.findByRole("list", { name: "Your Repayments" })).getAllByRole("listitem");
+  expect(received).toHaveTextContent("From Olivia");
+  expect(received).toHaveTextContent("5.00");
 });

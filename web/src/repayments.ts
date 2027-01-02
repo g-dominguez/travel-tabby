@@ -25,9 +25,17 @@ export type MyBalance = {
   totalShares: number;
   /** What they've repaid the Conductor. */
   totalRepaid: number;
-  /** Positive: they owe the Conductor. Negative: the Conductor owes them. Zero: settled up. */
+  /** The Conductor's Shares in Expenses they paid. */
+  conductorShares: number;
+  /** What the Conductor has repaid them. */
+  conductorRepaid: number;
+  /** totalShares - totalRepaid - conductorShares + conductorRepaid.
+   * Positive: they owe the Conductor. Negative: the Conductor owes them. Zero: settled up. */
   balance: number;
   howToPay: string;
-  /** Newest first. */
-  repayments: Repayment[];
+  /** Those between them and the Conductor, either way, newest first. */
+  repayments: BalanceRepayment[];
 };
+
+/** A Repayment on the Balance card: one they sent the Conductor, or one the Conductor sent them, with who from. */
+export type BalanceRepayment = Repayment & { travelerId?: string; name?: string };

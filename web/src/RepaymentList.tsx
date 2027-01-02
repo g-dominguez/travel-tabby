@@ -4,7 +4,7 @@ import type { Auth } from "./auth";
 import { formatAmount, parseAmount } from "./expenses";
 import type { ConductorRepayment, RepaymentRequest } from "./repayments";
 import { ChipGroups } from "./ChipGroups";
-import { BalanceAmount, type DashboardData } from "./Dashboard";
+import { BalanceAmount, type DashboardData, Yours } from "./Dashboard";
 import { formatDate, formatMoment, type RosterTraveler, type Trip } from "./trips";
 import { card, fieldLabel, hint, input, label as smallCaps, Loading, primaryButton, Problem, smallButton, textButton } from "./ui";
 
@@ -157,7 +157,7 @@ export function Repayments({
   );
 }
 
-/** A Traveler's figures, the same as their Dashboard row. */
+/** A Traveler's figures, the same as their Dashboard row, the other way included. */
 function TravelerSummary({ name, row }: { name: string; row?: DashboardData["travelers"][number] }) {
   return (
     <section aria-label={`${name}'s Balance`} className={`mt-4 ${card} text-sm`}>
@@ -166,8 +166,8 @@ function TravelerSummary({ name, row }: { name: string; row?: DashboardData["tra
         <dl className="mt-3 grid grid-cols-3 gap-2">
           {(
             [
-              ["Shares", formatAmount(row.shares)],
-              ["Repaid", formatAmount(row.repaid)],
+              ["Shares", <>{formatAmount(row.shares)}<Yours amount={row.conductorShares} /></>],
+              ["Repaid", <>{formatAmount(row.repaid)}<Yours amount={row.conductorRepaid} /></>],
               ["Balance", <BalanceAmount balance={row.balance} />],
             ] as const
           ).map(([term, value]) => (

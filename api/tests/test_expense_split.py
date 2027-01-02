@@ -143,8 +143,8 @@ def test_splitting_for_an_unknown_expense_is_not_found(api: Api, trip_id: str):
     assert response.status == 404
 
 
-@pytest.mark.parametrize(("claims", "status"), [(THEO, 403), (OUTSIDER, 404)])
-def test_only_the_conductor_can_work_out_a_split(api: Api, trip_id: str, claims: dict, status: int):
+@pytest.mark.parametrize(("claims", "status"), [(THEO, 200), (OUTSIDER, 404)])
+def test_anyone_on_the_trip_can_work_out_a_split(api: Api, trip_id: str, claims: dict, status: int):
     response = split(api, trip_id, claims=claims, total=100_00, evenAmong=list(ids(api, trip_id).values()))
 
     assert response.status == status

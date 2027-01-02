@@ -1,8 +1,9 @@
 """Who sees which Expenses, Repayments and pair lines once any Traveler can pay (ADR 0012, issue #153).
 
 These check that every read route answers with what access.py decides; test_access.py has the rules
-themselves. Travelers can't log an Expense or record a Repayment through the API until issue #154,
-so the ones Sam paid or received are saved straight into the store. Everything is read back through the API.
+themselves. The Expenses Sam paid and the Repayments Sam received are saved straight into the store,
+so each test sets up exactly the records it needs; test_traveler_money_writes.py has the routes that
+write them (issue #154). Everything is read back through the API.
 """
 
 import pytest
@@ -240,15 +241,21 @@ def test_a_payer_or_recipient_cannot_be_deleted_only_deactivated(api: Api, trip_
 
     assert (refused.status, refused.body) == (
         400,
-        {"error": "They paid for: Dinner, so they stay on the Trip, deactivated. Delete their Repayments: 30.00 USD on Jun 4, 2027."},
+        {"error": "They paid for: Dinner and received Repayments: 30.00 USD on Jun 4, 2027, so they stay on the Trip, deactivated."},
     )
 
 
 # The Balance card is about what the Traveler sent the Conductor.
 
-def test_the_balance_card_lists_only_what_the_traveler_sent_the_conductor(api: Api, trip_id: str, who):
+def test_the_balance_card_lists_what_the_conductor_sent_the_traveler_as_received(api: Api, trip_id: str, who):
     sent(trip_id, who["Olivia"], who["Theo"], 15_00)  # the Conductor paid Theo back
+    store.add_repayment(
+        trip_id,
+        store.Repayment(id="theo-to-sam-2", traveler_id=who["Theo"], amount=9_00, date="2027-06-05", method="", note="", last_updated="2027-06-05T09:00:00+00:00", recipient_id=who["Sam"]),
+    )
 
     card = api("GET", f"/api/trips/{trip_id}/balance", claims=THEO).body
 
-    assert (card["repayments"], card["totalRepaid"]) == ([], 0)
+    # Only the pair's own Repayments: Theo's to Sam isn't part of his line with the Conductor.
+    assert [(r["amount"], r["name"]) for r in card["repayments"]] == [(15_00, "Olivia")]
+    assert (card["totalRepaid"], card["conductorRepaid"], card["balance"]) == (0, 15_00, 15_00)

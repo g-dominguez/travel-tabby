@@ -37,7 +37,7 @@ def test_conductor_adds_a_traveler_who_then_sees_the_trip_and_roster(api: Api, t
     assert added.status == 201
     seen = api("GET", f"/api/trips/{trip_id}", claims=THEO)
     assert seen.status == 200
-    assert seen.body["roster"] == [{"name": "Olivia"}, {"name": "Theo"}]
+    assert [t["name"] for t in seen.body["roster"]] == ["Olivia", "Theo"]
     assert [t["id"] for t in api("GET", "/api/trips", claims=THEO).body["trips"]] == [trip_id]
 
 
@@ -50,7 +50,7 @@ def test_conductor_adds_a_traveler_by_name_only(api: Api, accounts: FakeAccounts
     added = api("POST", f"/api/trips/{trip_id}/travelers", claims=OWNER, body=body)
 
     assert added.status == 201
-    assert added.body["roster"] == [{"name": "Olivia"}, {"name": "Sam"}]
+    assert [t["name"] for t in added.body["roster"]] == ["Olivia", "Sam"]
     sam = added.body["travelers"][1]
     assert (sam["name"], sam["email"]) == ("Sam", None)
     assert accounts.ids == {}
@@ -192,7 +192,7 @@ def test_a_traveler_with_bad_details_isnt_added(api: Api, accounts: FakeAccounts
 
     assert response.status == 400
     assert response.body == {"error": error}
-    assert api("GET", f"/api/trips/{trip_id}", claims=OWNER).body["roster"] == [{"name": "Olivia"}]
+    assert [t["name"] for t in api("GET", f"/api/trips/{trip_id}", claims=OWNER).body["roster"]] == ["Olivia"]
     assert accounts.ids == {}
 
 
@@ -204,13 +204,13 @@ def test_a_traveler_cant_add_to_the_roster(api: Api, accounts: FakeAccounts, tri
     assert response.status == 403
     assert response.body == {"error": "only the Conductor can do that"}
     assert list(accounts.ids) == ["theo@example.com"]
-    assert api("GET", f"/api/trips/{trip_id}", claims=OWNER).body["roster"] == [{"name": "Olivia"}, {"name": "Theo"}]
+    assert [t["name"] for t in api("GET", f"/api/trips/{trip_id}", claims=OWNER).body["roster"]] == ["Olivia", "Theo"]
 
 
 def test_the_conductor_sees_who_is_on_the_trip_and_a_traveler_sees_only_names(api: Api, trip_id: str):
     added = add(api, trip_id, "Theo", "Theo@example.com").body
 
-    assert added["roster"] == [{"name": "Olivia"}, {"name": "Theo"}]
+    assert [t["name"] for t in added["roster"]] == ["Olivia", "Theo"]
     assert added["travelers"] == [
         {"id": added["travelers"][0]["id"], "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True, "signIn": "signedIn"},
         {"id": added["travelers"][1]["id"], "name": "Theo", "email": "theo@example.com", "isConductor": False, "active": True, "signIn": "notSignedIn"},
@@ -233,8 +233,8 @@ def test_conductor_renames_a_traveler(api: Api, trip_id: str):
     response = change(api, trip_id, "Theo", {"name": "  Theodore "})
 
     assert response.status == 200
-    assert response.body["roster"] == [{"name": "Olivia"}, {"name": "Theodore"}]
-    assert api("GET", f"/api/trips/{trip_id}", claims=THEO).body["roster"] == [{"name": "Olivia"}, {"name": "Theodore"}]
+    assert [t["name"] for t in response.body["roster"]] == ["Olivia", "Theodore"]
+    assert [t["name"] for t in api("GET", f"/api/trips/{trip_id}", claims=THEO).body["roster"]] == ["Olivia", "Theodore"]
 
 
 MAX = {"sub": "sub-2", "email": "max@example.com", "email_verified": "true"}
@@ -248,10 +248,10 @@ def test_a_deactivated_traveler_can_still_open_the_trip_but_leaves_the_roster(ap
 
     assert response.status == 200
     assert [(t["name"], t["active"]) for t in response.body["travelers"]] == [("Olivia", True), ("Max", True), ("Theo", False)]
-    assert api("GET", f"/api/trips/{trip_id}", claims=MAX).body["roster"] == [{"name": "Olivia"}, {"name": "Max"}]
+    assert [t["name"] for t in api("GET", f"/api/trips/{trip_id}", claims=MAX).body["roster"]] == ["Olivia", "Max"]
     theo_sees = api("GET", f"/api/trips/{trip_id}", claims=THEO)
     assert theo_sees.status == 200
-    assert theo_sees.body["roster"] == [{"name": "Olivia"}, {"name": "Max"}]
+    assert [t["name"] for t in theo_sees.body["roster"]] == ["Olivia", "Max"]
     assert [t["id"] for t in api("GET", "/api/trips", claims=THEO).body["trips"]] == [trip_id]
 
 
@@ -262,7 +262,7 @@ def test_conductor_can_reactivate_a_traveler(api: Api, trip_id: str):
     response = change(api, trip_id, "Theo", {"active": True})
 
     assert response.status == 200
-    assert response.body["roster"] == [{"name": "Olivia"}, {"name": "Theo"}]
+    assert [t["name"] for t in response.body["roster"]] == ["Olivia", "Theo"]
 
 
 def test_the_conductor_cant_deactivate_themselves(api: Api, trip_id: str):

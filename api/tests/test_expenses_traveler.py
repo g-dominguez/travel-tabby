@@ -148,7 +148,9 @@ def test_no_response_to_a_traveler_carries_another_travelers_share_or_a_private_
 
         assert "Paid with the travel card" not in raw, path
         assert "privateNote" not in raw, path
-        # Olivia paid the Hotel, so she appears as its Payer (ADR 0012). Max only has a Share, so he never appears.
-        assert who["Max"] not in raw, path
+        # Olivia paid the Hotel, so she appears as its Payer (ADR 0012). Max only has a Share, so he never
+        # appears in an Expense. The Trip's roster names everyone active, with their IDs, to split with.
+        if path != trip:
+            assert who["Max"] not in raw, path
         for amount in [123_45, 98_76, 450_00]:
             assert str(amount) not in raw, (path, amount)

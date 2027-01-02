@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { App } from "./App";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { memoryTripApi } from "./test/memoryTripApi";
+import { renderTrip } from "./test/renderTrip";
 import { openTab } from "./testing";
-
-const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
+import { Refused } from "./tripApi";
 
 type GroupDetails = Partial<Record<"lodgingName" | "address" | "checkIn" | "checkOut" | "wifiName" | "wifiPassword" | "notes", string>>;
 type LinkedPrice = { id: string; description: string; total: number; myShare?: number };
@@ -17,14 +17,14 @@ const TRIP = {
   endDate: "2027-06-15",
   currency: "USD",
   howToPay: "",
-  roster: [{ name: "Olivia" }, { name: "Theo" }],
+  roster: [{ id: "olivia", name: "Olivia" }, { id: "theo", name: "Theo" }],
 };
 const CONDUCTORS_TRIP = {
   ...TRIP,
   viewer: { isConductor: true },
   travelers: [
-    { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true, signIn: "signedIn" },
-    { id: "theo", name: "Theo", email: "theo@example.com", isConductor: false, active: true, signIn: "signedIn" },
+    { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true, signIn: "signedIn" as const },
+    { id: "theo", name: "Theo", email: "theo@example.com", isConductor: false, active: true, signIn: "signedIn" as const },
   ],
 };
 const THEOS_TRIP = { ...TRIP, viewer: { isConductor: false } };
@@ -42,114 +42,41 @@ const SINTRA: Stop = { id: "sintra", name: "Sintra", arrivalDate: "2027-06-05", 
 const BOAT_TOUR: Plan = { id: "boat", title: "Boat tour", date: "2027-06-03", time: "10:30", place: "Cais do Sodré", note: "Bring a jacket", travel: false };
 const TRAIN: Plan = { id: "train", title: "Train to Sintra", date: "2027-06-05", time: "09:00", travel: true };
 
-type Sent = { method: string; url: string; body: any };
-
-/** The Personal Notes on one Stop or Plan as the API answers them (ADR 0009). */
 /** A Personal Note on a Stop's or Plan's Notes timeline, as the API sends it. */
 type Note = { id: string; authorId: string; authorName: string; text: string; shared: boolean; writtenAt: string | null; canEdit: boolean; canDelete: boolean };
 
 /**
- * Signed in as Olivia, the Conductor (or as Theo). Stands in for our API, Stops and Plans included:
- * it keeps the Stops it's sent, in date order, and refuses any that overlap, as the real one does.
- * It keeps Plans as sent, and refuses a Plan from anyone but the Conductor.
- * A request carrying X-Preview-As gets what that Traveler would get. It keeps each Stop's and Plan's
- * Personal Notes (notes, by Stop or Plan ID), and tells the Conductor how many deleting one takes
- * with it (notesOnDelete).
+ * Europe 2027 as Olivia, its Conductor (or as Theo), on the in-memory client, with the Stops, Plans
+ * and each Stop's or Plan's Personal Notes (notes, by Stop or Plan ID) the API would keep. The API
+ * lists Stops in date order, so seed them in that order. notesOnDelete is how many Personal Notes
+ * the API says deleting a Stop or Plan takes with it. Previewing as Theo gets Theo's view of the same.
  */
 function fakeApi({
   isConductor = true,
   stops = [LISBON, PORTO] as Stop[],
   plans = [] as Plan[],
   notes = {} as Record<string, Note[]>,
-  notesOnDelete = {} as Record<string, number>,
+  notesOnDelete = 0,
 } = {}) {
-  const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
-  localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
-  let saved = [...stops];
-  let savedPlans = [...plans];
-  const sent: Sent[] = [];
-  const inOrder = () => [...saved].sort((a, b) => a.arrivalDate.localeCompare(b.arrivalDate));
-  const overlapping = (stop: Omit<Stop, "id" | "groupDetails">, id?: string) =>
-    saved.find((s) => s.id !== id && stop.arrivalDate < s.departureDate && s.arrivalDate < stop.departureDate);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init: RequestInit = {}) => {
-      if (url === "/config.json") return Response.json(CONFIG);
-      const method = init.method ?? "GET";
-      const body = init.body ? JSON.parse(String(init.body)) : undefined;
-      sent.push({ method, url, body });
-      const asConductor = isConductor && new Headers(init.headers).get("x-preview-as") === null;
-      if (url === "/api/me") return Response.json({ email: "olivia@example.com", isConductor });
-      if (url === "/api/trips") return Response.json({ trips: [TRIP] });
-      if (url === "/api/trips/europe") return Response.json(asConductor ? CONDUCTORS_TRIP : THEOS_TRIP);
-      if (url === "/api/trips/europe/stops" && method === "GET") return Response.json({ stops: inOrder() });
-      if (url === "/api/trips/europe/plans" && method === "GET") return Response.json({ plans: savedPlans });
-      const plan = url.match(/^\/api\/trips\/europe\/plans(?:\/([^/]+))?$/);
-      if (plan && method !== "GET" && !asConductor) return Response.json({ error: "forbidden" }, { status: 403 });
-      if (plan && method === "POST") {
-        const added = { id: `plan-${savedPlans.length + 1}`, ...body };
-        savedPlans.push(added);
-        return Response.json(added, { status: 201 });
-      }
-      if (plan?.[1] && method === "PUT") {
-        const edited = { id: plan[1], ...body };
-        savedPlans = savedPlans.map((p) => (p.id === plan[1] ? edited : p));
-        return Response.json(edited);
-      }
-      if (plan?.[1] && method === "DELETE") {
-        savedPlans = savedPlans.filter((p) => p.id !== plan[1]);
-        return Response.json({ deleted: plan[1] });
-      }
-      if (url === "/api/trips/europe/stops" && method === "POST") {
-        const clash = overlapping(body);
-        if (clash) return Response.json({ error: `This overlaps ${clash.name} (${clash.arrivalDate} to ${clash.departureDate})` }, { status: 400 });
-        const stop = { id: `stop-${saved.length + 1}`, ...body, groupDetails: {} };
-        saved.push(stop);
-        return Response.json(stop, { status: 201 });
-      }
-      const details = url.match(/^\/api\/trips\/europe\/stops\/([^/]+)\/group-details$/);
-      if (details && method === "PUT") {
-        if (!asConductor) return Response.json({ error: "forbidden" }, { status: 403 });
-        const filled = Object.fromEntries(Object.entries(body as GroupDetails).filter(([, value]) => value));
-        saved = saved.map((s) => (s.id === details[1] ? { ...s, groupDetails: filled } : s));
-        return Response.json(saved.find((s) => s.id === details[1]));
-      }
-      const stopNotes = url.match(/^\/api\/trips\/europe\/(?:stops|plans)\/([^/]+)\/notes(?:\/([^/]+))?$/);
-      if (stopNotes && method === "GET") {
-        return Response.json({ you: { id: isConductor ? "olivia" : "theo", canWrite: asConductor || !isConductor }, notes: notes[stopNotes[1]] ?? [] });
-      }
-      if (stopNotes && !stopNotes[2] && method === "POST") {
-        const { text, shared } = body as { text: string; shared: boolean };
-        const note: Note = { id: "new", authorId: "theo", authorName: "Theo", text, shared, writtenAt: "2027-06-02T09:00:00Z", canEdit: true, canDelete: true };
-        notes[stopNotes[1]] = [...(notes[stopNotes[1]] ?? []), note];
-        return Response.json(note, { status: 201 });
-      }
-      const deleting = url.match(/^\/api\/trips\/europe\/(?:stops|plans)\/([^/]+)\/deleting$/);
-      if (deleting) {
-        if (!asConductor) return Response.json({ error: "only the Conductor can do that" }, { status: 403 });
-        return Response.json({ personalNotes: notesOnDelete[deleting[1]] ?? 0 });
-      }
-      const one = url.match(/^\/api\/trips\/europe\/stops\/([^/]+)$/);
-      if (one && method === "PUT") {
-        const stop = { id: one[1], ...body, groupDetails: saved.find((s) => s.id === one[1])!.groupDetails };
-        saved = saved.map((s) => (s.id === one[1] ? stop : s));
-        return Response.json(stop);
-      }
-      if (one && method === "DELETE") {
-        saved = saved.filter((s) => s.id !== one[1]);
-        return Response.json({ deleted: one[1] });
-      }
-      if (url === "/api/trips/europe/expenses") return Response.json({ expenses: [], byCategory: [] });
-      if (url === "/api/trips/europe/repayments") return Response.json({ repayments: [] });
-      if (url === "/api/trips/europe/dashboard") return Response.json({ totals: {}, travelers: [] });
-      if (url === "/api/trips/europe/balance") return Response.json({ totalShares: 0, totalRepaid: 0, balance: 0, howToPay: "", repayments: [] });
-      return Response.json({ error: "not found" }, { status: 404 });
-    }),
-  );
-  return sent;
+  const seed = (asConductor: boolean) => ({
+    trip: asConductor ? CONDUCTORS_TRIP : THEOS_TRIP,
+    stops: structuredClone(stops),
+    plans: structuredClone(plans),
+    notes: {
+      you: { id: asConductor ? "olivia" : "theo", canWrite: asConductor || !isConductor },
+      on: Object.fromEntries(Object.entries(notes).map(([id, list]) => [`${stops.some((s) => s.id === id) ? "stop" : "plan"}:${id}`, list])),
+    },
+    derived: {
+      deleting: { personalNotes: notesOnDelete },
+      balance: { totalShares: 0, totalRepaid: 0, conductorShares: 0, conductorRepaid: 0, balance: 0, howToPay: "", repayments: [] },
+    },
+  });
+  const api = memoryTripApi({ me: { email: "olivia@example.com", isConductor }, trips: [seed(isConductor)] });
+  const theo = memoryTripApi({ trips: [seed(false)] });
+  renderTrip(api, { previews: { theo } });
+  return { api, stored: api.records("europe") };
 }
 
-beforeEach(() => localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
 
 /** The Stops on the Itinerary tab, each as its card's text. */
@@ -159,8 +86,7 @@ async function stopsShown(): Promise<string[]> {
 }
 
 test("a Traveler sees every Stop in date order, with no way to change them", async () => {
-  fakeApi({ isConductor: false, stops: [PORTO, LISBON] });
-  render(<App />);
+  fakeApi({ isConductor: false, stops: [LISBON, PORTO] });
   await openTab("Itinerary");
 
   const stops = await stopsShown();
@@ -183,24 +109,19 @@ async function fillStop(formName: string, name: string, arrival: string, departu
 }
 
 test("the Conductor adds a Stop, and it takes its place in date order", async () => {
-  const sent = fakeApi();
-  render(<App />);
+  const { stored } = fakeApi();
   await openTab("Itinerary");
 
   fireEvent.click(await screen.findByRole("button", { name: "Add a Stop" }));
   await fillStop("New Stop", "Sintra", "2027-06-05", "2027-06-10");
 
   await waitFor(async () => expect((await stopsShown()).map((s) => s.split("Jun")[0])).toEqual(["Lisbon", "Sintra", "Porto"]));
-  expect(sent).toContainEqual({
-    method: "POST",
-    url: "/api/trips/europe/stops",
-    body: { name: "Sintra", arrivalDate: "2027-06-05", departureDate: "2027-06-10" },
-  });
+  expect(stored.stops).toContainEqual(expect.objectContaining({ name: "Sintra", arrivalDate: "2027-06-05", departureDate: "2027-06-10" }));
 });
 
 test("a Stop the API refuses shows its reason, and the form stays open to fix it", async () => {
-  fakeApi();
-  render(<App />);
+  const { api, stored } = fakeApi();
+  api.fail("addStop", new Refused("This overlaps Lisbon (2027-06-01 to 2027-06-05)"));
   await openTab("Itinerary");
 
   fireEvent.click(await screen.findByRole("button", { name: "Add a Stop" }));
@@ -208,11 +129,11 @@ test("a Stop the API refuses shows its reason, and the form stays open to fix it
 
   expect(await screen.findByRole("alert")).toHaveTextContent("This overlaps Lisbon (2027-06-01 to 2027-06-05)");
   expect(screen.getByRole("form", { name: "New Stop" })).toBeInTheDocument();
+  expect(stored.stops.map((s) => s.id)).toEqual(["lisbon", "porto"]);
 });
 
 test("the Conductor edits a Stop", async () => {
-  const sent = fakeApi();
-  render(<App />);
+  const { stored } = fakeApi();
   await openTab("Itinerary");
 
   fireEvent.click(await screen.findByRole("button", { name: "Edit Lisbon" }));
@@ -222,18 +143,13 @@ test("the Conductor edits a Stop", async () => {
   await fillStop("Edit Stop", "Lisboa", "2027-06-02", "2027-06-06");
 
   await waitFor(async () => expect((await stopsShown())[0]).toContain("Lisboa"));
-  expect(sent).toContainEqual({
-    method: "PUT",
-    url: "/api/trips/europe/stops/lisbon",
-    body: { name: "Lisboa", arrivalDate: "2027-06-02", departureDate: "2027-06-06" },
-  });
+  expect(stored.stops[0]).toEqual({ ...LISBON, name: "Lisboa", arrivalDate: "2027-06-02", departureDate: "2027-06-06" });
 });
 
 test("the Conductor deletes a Stop, once confirmed", async () => {
-  const sent = fakeApi();
+  const { stored } = fakeApi();
   const confirm = vi.fn(() => true);
   vi.stubGlobal("confirm", confirm);
-  render(<App />);
   await openTab("Itinerary");
 
   fireEvent.click(await screen.findByRole("button", { name: "Delete Lisbon" }));
@@ -242,28 +158,26 @@ test("the Conductor deletes a Stop, once confirmed", async () => {
   await waitFor(() => expect(confirm).toHaveBeenCalledWith("Delete the Stop Lisbon?"));
   await waitFor(async () => expect(await stopsShown()).toHaveLength(1));
   expect((await stopsShown())[0]).toContain("Porto");
-  expect(sent).toContainEqual({ method: "DELETE", url: "/api/trips/europe/stops/lisbon", body: undefined });
+  expect(stored.stops.map((s) => s.id)).toEqual(["porto"]);
 });
 
 test.each([
   [5, "Delete the Stop Lisbon?\n\nDeleting Lisbon also deletes 5 Personal Notes."],
   [1, "Delete the Stop Lisbon?\n\nDeleting Lisbon also deletes 1 Personal Note."],
 ])("before deleting a Stop with %i Personal Note(s), the Conductor is told how many go with it", async (count, warning) => {
-  const sent = fakeApi({ notesOnDelete: { lisbon: count } });
+  const { stored } = fakeApi({ notesOnDelete: count });
   const confirm = vi.fn(() => false);
   vi.stubGlobal("confirm", confirm);
-  render(<App />);
   await openTab("Itinerary");
 
   fireEvent.click(await screen.findByRole("button", { name: "Delete Lisbon" }));
 
   await waitFor(() => expect(confirm).toHaveBeenCalledWith(warning));
-  expect(sent.filter((r) => r.method === "DELETE")).toEqual([]);
+  expect(stored.stops.map((s) => s.id)).toEqual(["lisbon", "porto"]);
 });
 
 test("previewing as a Traveler shows the Itinerary tab as they see it: every Stop, no controls", async () => {
   fakeApi();
-  render(<App />);
   await openTab("Trip");
   fireEvent.change(await screen.findByRole("combobox", { name: "Preview as" }), { target: { value: "theo" } });
   await screen.findByRole("region", { name: "Preview" });
@@ -285,7 +199,6 @@ async function openStop(name: string): Promise<HTMLElement> {
 
 test("a Traveler taps a Stop and sees only the Group Details that are filled in", async () => {
   fakeApi({ isConductor: false });
-  render(<App />);
   await openTab("Itinerary");
 
   const page = await openStop("Lisbon");
@@ -308,7 +221,6 @@ const MAXS_MEETING: Note = { id: "b", authorId: "max", authorName: "Max", text: 
 
 test("below its Group Details, a Stop page shows the Notes timeline on it", async () => {
   fakeApi({ isConductor: false, notes: { lisbon: [THEOS_ROOM, MAXS_MEETING] } });
-  render(<App />);
   await openTab("Itinerary");
 
   const page = await openStop("Lisbon");
@@ -325,8 +237,7 @@ test("below its Group Details, a Stop page shows the Notes timeline on it", asyn
 });
 
 test("a Traveler adds a Personal Note on a Stop, and it's saved on that Stop", async () => {
-  const sent = fakeApi({ isConductor: false });
-  render(<App />);
+  const { stored } = fakeApi({ isConductor: false });
   await openTab("Itinerary");
   const page = await openStop("Lisbon");
 
@@ -334,12 +245,11 @@ test("a Traveler adds a Personal Note on a Stop, and it's saved on that Stop", a
   fireEvent.click(within(page).getByRole("button", { name: "Add" }));
 
   expect(await within(page).findByText("Room 4B")).toBeInTheDocument();
-  expect(sent).toContainEqual({ method: "POST", url: "/api/trips/europe/stops/lisbon/notes", body: { text: "Room 4B", shared: false } });
+  expect(stored.notes.on["stop:lisbon"]).toEqual([expect.objectContaining({ text: "Room 4B", shared: false, authorId: "theo" })]);
 });
 
 test("a Stop with no Group Details shows a short empty state with the greyed-out cat", async () => {
   fakeApi({ isConductor: false });
-  render(<App />);
   await openTab("Itinerary");
 
   const page = await openStop("Porto");
@@ -352,7 +262,6 @@ test("the Wi-Fi password copies with a tap", async () => {
   fakeApi({ isConductor: false });
   const writeText = vi.fn(async () => {});
   vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
-  render(<App />);
   await openTab("Itinerary");
 
   const page = await openStop("Lisbon");
@@ -363,8 +272,7 @@ test("the Wi-Fi password copies with a tap", async () => {
 });
 
 test("the Conductor edits a Stop's Group Details, and the Stop page shows them", async () => {
-  const sent = fakeApi();
-  render(<App />);
+  const { stored } = fakeApi();
   await openTab("Itinerary");
 
   const page = await openStop("Lisbon");
@@ -378,18 +286,14 @@ test("the Conductor edits a Stop's Group Details, and the Stop page shows them",
   fireEvent.click(within(form).getByRole("button", { name: "Save Group Details" }));
 
   await waitFor(() => expect(within(page).queryByRole("form")).not.toBeInTheDocument());
-  expect(sent).toContainEqual({
-    method: "PUT",
-    url: "/api/trips/europe/stops/lisbon/group-details",
-    body: {
-      lodgingName: "Casa Azul",
-      address: "Rua da Rosa 12, Lisboa",
-      checkIn: "15:00",
-      checkOut: "11:00",
-      wifiName: "",
-      wifiPassword: "",
-      notes: "Door code 4821",
-    },
+  expect(stored.stops[0].groupDetails).toEqual({
+    lodgingName: "Casa Azul",
+    address: "Rua da Rosa 12, Lisboa",
+    checkIn: "15:00",
+    checkOut: "11:00",
+    wifiName: "",
+    wifiPassword: "",
+    notes: "Door code 4821",
   });
   expect(page).toHaveTextContent(/Check-out\s*11:00\sAM/);
   expect(page).toHaveTextContent("Door code 4821");
@@ -398,7 +302,6 @@ test("the Conductor edits a Stop's Group Details, and the Stop page shows them",
 
 test("back from a Stop page shows the list again, with any Group Details just saved kept", async () => {
   fakeApi();
-  render(<App />);
   await openTab("Itinerary");
 
   const page = await openStop("Porto");
@@ -414,7 +317,6 @@ test("back from a Stop page shows the list again, with any Group Details just sa
 
 test("previewing as a Traveler, a Stop page has no way to edit its Group Details", async () => {
   fakeApi();
-  render(<App />);
   await openTab("Trip");
   fireEvent.change(await screen.findByRole("combobox", { name: "Preview as" }), { target: { value: "theo" } });
   await screen.findByRole("region", { name: "Preview" });
@@ -433,7 +335,6 @@ async function stopCard(name: string): Promise<HTMLElement> {
 
 test("a Traveler sees each Plan under its Stop, and Travel between the two Stops, with no way to change them", async () => {
   fakeApi({ isConductor: false, stops: [LISBON, SINTRA], plans: [TRAIN, BOAT_TOUR] });
-  render(<App />);
   await openTab("Itinerary");
 
   const lisbon = await stopCard("Lisbon");
@@ -463,24 +364,20 @@ async function fillPlan(formName: string, fields: { title?: string; date?: strin
 }
 
 test("the Conductor adds a Plan, and it shows under the Stop its date falls in", async () => {
-  const sent = fakeApi();
-  render(<App />);
+  const { stored } = fakeApi();
   await openTab("Itinerary");
 
   fireEvent.click(await screen.findByRole("button", { name: "Add a Plan" }));
   await fillPlan("New Plan", { title: "Port tasting", date: "2027-06-12", time: "17:00", place: "Graham's Lodge", note: "Wear good shoes", travel: false });
 
   expect(await stopCard("Porto")).toHaveTextContent(/Sat, Jun 12\s*5:00 PM\s*Port tasting/);
-  expect(sent).toContainEqual({
-    method: "POST",
-    url: "/api/trips/europe/plans",
-    body: { title: "Port tasting", date: "2027-06-12", time: "17:00", place: "Graham's Lodge", note: "Wear good shoes", travel: false },
-  });
+  expect(stored.plans).toEqual([
+    expect.objectContaining({ title: "Port tasting", date: "2027-06-12", time: "17:00", place: "Graham's Lodge", note: "Wear good shoes", travel: false }),
+  ]);
 });
 
 test("the Conductor edits a Plan, and moving its date moves it to another Stop", async () => {
-  const sent = fakeApi({ plans: [BOAT_TOUR] });
-  render(<App />);
+  const { stored } = fakeApi({ plans: [BOAT_TOUR] });
   await openTab("Itinerary");
 
   fireEvent.click(within(await stopCard("Lisbon")).getByRole("button", { name: "Edit Boat tour" }));
@@ -491,24 +388,19 @@ test("the Conductor edits a Plan, and moving its date moves it to another Stop",
 
   expect(await stopCard("Porto")).toHaveTextContent("Boat tour");
   expect(await stopCard("Lisbon")).not.toHaveTextContent("Boat tour");
-  expect(sent).toContainEqual({
-    method: "PUT",
-    url: "/api/trips/europe/plans/boat",
-    body: { title: "Boat tour", date: "2027-06-11", time: "", place: "Cais do Sodré", note: "", travel: false },
-  });
+  expect(stored.plans).toEqual([{ id: "boat", title: "Boat tour", date: "2027-06-11", time: "", place: "Cais do Sodré", note: "", travel: false }]);
 });
 
 test("the Conductor deletes a Plan, once confirmed", async () => {
-  const sent = fakeApi({ plans: [BOAT_TOUR] });
+  const { stored } = fakeApi({ plans: [BOAT_TOUR] });
   vi.stubGlobal("confirm", vi.fn(() => true));
-  render(<App />);
   await openTab("Itinerary");
 
   fireEvent.click(within(await stopCard("Lisbon")).getByRole("button", { name: "Delete Boat tour" }));
 
   await waitFor(async () => expect(await stopCard("Lisbon")).not.toHaveTextContent("Boat tour"));
   expect(window.confirm).toHaveBeenCalledWith("Delete the Plan Boat tour?");
-  expect(sent).toContainEqual({ method: "DELETE", url: "/api/trips/europe/plans/boat", body: undefined });
+  expect(stored.plans).toEqual([]);
 });
 
 test("tapping a Plan opens it in place with its Notes timeline, and tapping again closes it", async () => {
@@ -517,7 +409,6 @@ test("tapping a Plan opens it in place with its Notes timeline, and tapping agai
     plans: [BOAT_TOUR],
     notes: { boat: [{ ...THEOS_ROOM, text: "Booking ref ABC123" }, { ...MAXS_MEETING, text: "Seats 4A and 4B" }] },
   });
-  render(<App />);
   await openTab("Itinerary");
   const lisbon = await stopCard("Lisbon");
   const row = within(lisbon).getByRole("button", { name: "10:30 AM Boat tour" });
@@ -545,16 +436,15 @@ test.each([
   [3, "Delete the Plan Boat tour?\n\nDeleting Boat tour also deletes 3 Personal Notes."],
   [1, "Delete the Plan Boat tour?\n\nDeleting Boat tour also deletes 1 Personal Note."],
 ])("before deleting a Plan with %i Personal Note(s), the Conductor is told how many go with it", async (count, warning) => {
-  const sent = fakeApi({ plans: [BOAT_TOUR], notesOnDelete: { boat: count } });
+  const { stored } = fakeApi({ plans: [BOAT_TOUR], notesOnDelete: count });
   const confirm = vi.fn(() => false);
   vi.stubGlobal("confirm", confirm);
-  render(<App />);
   await openTab("Itinerary");
 
   fireEvent.click(within(await stopCard("Lisbon")).getByRole("button", { name: "Delete Boat tour" }));
 
   await waitFor(() => expect(confirm).toHaveBeenCalledWith(warning));
-  expect(sent.filter((r) => r.method === "DELETE")).toEqual([]);
+  expect(stored.plans).toEqual([BOAT_TOUR]);
   // The Delete button sits outside the row's toggle, so it doesn't open the Plan.
   expect(within(await stopCard("Lisbon")).getByRole("button", { name: "10:30 AM Boat tour" })).toHaveAttribute("aria-expanded", "false");
 });
@@ -562,7 +452,6 @@ test.each([
 test("a Stop page lists its Plans by day, with Travel on a shared travel day at the bottom of the Stop being left", async () => {
   const dinner: Plan = { id: "dinner", title: "Dinner in Sintra", date: "2027-06-05", time: "20:00", travel: false };
   fakeApi({ isConductor: false, stops: [LISBON, SINTRA], plans: [TRAIN, dinner, BOAT_TOUR] });
-  render(<App />);
   await openTab("Itinerary");
 
   const lisbon = await openStop("Lisbon");
@@ -581,7 +470,6 @@ test("a linked Expense's total and the viewer's own Share show on its Stop page 
   const lisbon = { ...LISBON, expense: { id: "apartment", description: "Lisbon apartment", total: 900_00, myShare: 300_00 } };
   const tour = { ...BOAT_TOUR, expense: { id: "tour", description: "Boat tour", total: 120_00, myShare: 60_00 } };
   fakeApi({ isConductor: false, stops: [lisbon, PORTO], plans: [tour] });
-  render(<App />);
   await openTab("Itinerary");
 
   expect(await stopCard("Lisbon")).toHaveTextContent(/Boat tour.*Total 120\.00 · Your Share 60\.00/);
@@ -593,7 +481,6 @@ test("a linked Expense's total and the viewer's own Share show on its Stop page 
 test("a Stop page goes Lodging, then Cost, then Plans, with the notes at the bottom", async () => {
   const lisbon = { ...LISBON, expense: { id: "apartment", description: "Lisbon apartment", total: 900_00, myShare: 300_00 } };
   fakeApi({ isConductor: false, stops: [lisbon, PORTO] });
-  render(<App />);
   await openTab("Itinerary");
 
   const page = await openStop("Lisbon");
@@ -611,7 +498,6 @@ test("a Stop page goes Lodging, then Cost, then Plans, with the notes at the bot
 test("with no Share in it, a Stop or Plan shows no price: the API sends none, and the Conductor with no Share sees just the total", async () => {
   const tour = { ...BOAT_TOUR, expense: { id: "tour", description: "Boat tour", total: 120_00 } };
   fakeApi({ stops: [LISBON, PORTO], plans: [tour] });
-  render(<App />);
   await openTab("Itinerary");
 
   const lisbon = await stopCard("Lisbon");

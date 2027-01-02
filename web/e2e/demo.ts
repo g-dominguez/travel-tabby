@@ -4,6 +4,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 export const TRIP = "Lisbon & Porto"; // the seed's Trip
 export const TRAVELER = "Jamie"; // the demo Traveler's name in it
+export const CONDUCTOR = "Morgan"; // the demo Conductor's name in it
 
 /** Signs in with a "Try as" button and opens the seed Trip. */
 export async function tryAs(page: Page, role: "Conductor" | "Traveler") {

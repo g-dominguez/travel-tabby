@@ -86,25 +86,54 @@ def _email(value: Any) -> str:
     return email
 
 
-def check_deletable(traveler: Traveler, expenses: list[Expense], repayments: list[Repayment], currency: str) -> None:
+def check_deletable(traveler: Traveler, travelers: list[Traveler], expenses: list[Expense], repayments: list[Repayment], currency: str) -> None:
     """Raise BadRequest unless this Traveler can be deleted: only once deactivated,
-    and never with any money history. The error names what to fix first."""
+    and never with any money history. The error names what to fix first, and who can:
+    only its Payer changes an Expense, and only its recipient a Repayment (ADR 0012)."""
     if traveler.is_conductor:
         raise BadRequest("the Conductor can't be deleted")
     if traveler.active:
         raise BadRequest("Deactivate them first.")
-    paid = sorted((e for e in expenses if e.payer_id == traveler.id), key=lambda e: e.date_charged)
-    shared = sorted((e for e in expenses if any(s.traveler_id == traveler.id for s in e.shares) and e not in paid), key=lambda e: e.date_charged)
-    repaid = sorted((r for r in repayments if traveler.id in (r.traveler_id, r.recipient_id)), key=lambda r: r.date)
+    conductor = next(t for t in travelers if t.is_conductor)
+    # Those saved before ADR 0012 have no Payer or recipient: it was the Conductor.
+    payer = {e.id: e.payer_id or conductor.id for e in expenses}
+    recipient = {r.id: r.recipient_id or conductor.id for r in repayments}
+
+    # Nobody else can change what they paid or received, and they can't while deactivated,
+    # so these keep them on the Trip whatever else is cleared.
+    paid = sorted((e for e in expenses if payer[e.id] == traveler.id), key=lambda e: e.date_charged)
+    received = sorted((r for r in repayments if recipient[r.id] == traveler.id), key=lambda r: r.date)
+    kept = []
+    if paid:
+        kept.append("paid for: " + ", ".join(e.description for e in paid))
+    if received:
+        kept.append("received Repayments: " + _repayments(received, currency))
+    if kept:
+        raise BadRequest("They " + " and ".join(kept) + ", so they stay on the Trip, deactivated.")
+
+    # Everything else can be cleared by whoever paid or received it: the Conductor first, then the others in roster order.
+    shared = sorted((e for e in expenses if any(s.traveler_id == traveler.id for s in e.shares)), key=lambda e: e.date_charged)
+    sent = sorted((r for r in repayments if r.traveler_id == traveler.id), key=lambda r: r.date)
     fixes = []
-    if paid:  # Only its Payer can change an Expense, so nothing the Conductor does can clear these (ADR 0012).
-        fixes.append("They paid for: " + ", ".join(e.description for e in paid) + ", so they stay on the Trip, deactivated.")
-    if shared:
-        fixes.append("Remove them from: " + ", ".join(e.description for e in shared) + ".")
-    if repaid:
-        fixes.append("Delete their Repayments: " + ", ".join(f"{_amount(r.amount, currency)} on {_day(r.date)}" for r in repaid) + ".")
+    for other in sorted(travelers, key=roster_order):
+        theirs = [e for e in shared if payer[e.id] == other.id]
+        to_them = [r for r in sent if recipient[r.id] == other.id]
+        ask = "" if other.is_conductor else f"Ask {other.name} to "
+        if theirs:
+            fixes.append(_capitalised(f"{ask}remove them from: ") + ", ".join(e.description for e in theirs) + ".")
+        if to_them:
+            fixes.append(_capitalised(f"{ask}delete their Repayments: ") + _repayments(to_them, currency) + ".")
     if fixes:
         raise BadRequest(" ".join(fixes))
+
+
+def _capitalised(text: str) -> str:
+    return text[0].upper() + text[1:]
+
+
+def _repayments(repayments: list[Repayment], currency: str) -> str:
+    """Repayments as "50.00 USD on Mar 3, 2027, 1,234.50 USD on Apr 1, 2027"."""
+    return ", ".join(f"{_amount(r.amount, currency)} on {_day(r.date)}" for r in repayments)
 
 
 def _amount(cents: int, currency: str) -> str:

@@ -276,8 +276,8 @@ def test_adding_or_deactivating_a_traveler_leaves_existing_shares_alone(api: Api
 OUTSIDER = {"sub": "sub-9", "email": "eve@example.com", "email_verified": "true"}
 
 
-@pytest.mark.parametrize(("claims", "status"), [(THEO, 403), (OUTSIDER, 404)])
-def test_only_the_conductor_can_add_edit_or_delete_expenses(api: Api, trip_id: str, claims: dict, status: int):
+# Anyone on the Trip logs what they paid, but only its Payer changes it: test_traveler_money_writes.py.
+def test_someone_not_on_the_trip_can_add_edit_or_delete_no_expenses(api: Api, trip_id: str):
     who = ids(api, trip_id)
     existing = add_expense(api, trip_id, evenAmong=list(who.values())).body
     path = f"/api/trips/{trip_id}/expenses"
@@ -288,9 +288,9 @@ def test_only_the_conductor_can_add_edit_or_delete_expenses(api: Api, trip_id: s
         ("PUT", f"{path}/{existing['id']}", body),
         ("DELETE", f"{path}/{existing['id']}", None),
     ]:
-        response = api(method, url, claims=claims, body=sent)
+        response = api(method, url, claims=OUTSIDER, body=sent)
 
-        assert response.status == status, method
+        assert response.status == 404, method
     assert api("GET", path, claims=OWNER).body["expenses"] == [existing]
 
 

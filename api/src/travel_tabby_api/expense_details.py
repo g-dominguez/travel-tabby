@@ -36,18 +36,23 @@ class Details:
     """The Plan this Expense is for (a boat tour), or "" if none."""
 
 
-FIELDS = {"description", "dateCharged", "total", "category", "bookingRef", "privateNote", "evenAmong", "shares", "stopId", "planId"}
+TRAVELER_FIELDS = {"description", "dateCharged", "total", "category", "privateNote", "evenAmong", "shares"}
+"""What a Traveler's Expense has (ADR 0012)."""
+FIELDS = TRAVELER_FIELDS | {"bookingRef", "stopId", "planId"}
+"""What the Conductor's has: also a booking reference, and a link to one Stop or Plan."""
 
 
-def expense(body: Any, travelers: list[Traveler], payer: str, had_shares: frozenset[str] = frozenset()) -> Details:
+def expense(body: Any, travelers: list[Traveler], payer: str, had_shares: frozenset[str] = frozenset(), *, by_conductor: bool = True) -> Details:
     """An Expense from an add or edit request. The whole Expense is sent every time, Shares included.
 
     payer: who paid it, whose Share absorbs the leftover cents of an even split.
 
+    by_conductor: whether the Conductor sent it. Anyone else's has only TRAVELER_FIELDS.
+
     had_shares: on an edit, the Travelers who already have a Share in this
     Expense. One of them who has since been deactivated may keep it.
     """
-    expect_fields(body, FIELDS)
+    expect_fields(body, FIELDS if by_conductor else TRAVELER_FIELDS)
     if body.get("stopId") and body.get("planId"):
         raise BadRequest("link to a Stop or a Plan, not both")
     total = _total(body)

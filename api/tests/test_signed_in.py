@@ -91,7 +91,7 @@ def test_a_signed_in_traveler_can_still_be_renamed_and_deactivated(api: Api, tri
     )
 
     assert response.status == 200
-    assert response.body["roster"] == [{"name": "Olivia"}]
+    assert [t["name"] for t in response.body["roster"]] == ["Olivia"]
 
 
 def test_the_email_of_a_traveler_who_hasnt_signed_in_can_still_change(api: Api, trip_id: str):

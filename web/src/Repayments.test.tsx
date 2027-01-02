@@ -37,7 +37,10 @@ function repayment(overrides: Partial<Repayment> = {}): Repayment {
 }
 
 /** Signed in as the Conductor of one Trip. Stands in for our API, Repayments included. */
-function fakeApi({ travelers = [OLIVIA, MAX, THEO] as Traveler[], repayments = [] as Repayment[] } = {}) {
+/** What went the other way, by Traveler: the Conductor's Shares in what they paid, and what the Conductor sent them. */
+type OtherWay = Record<string, { conductorShares: number; conductorRepaid: number }>;
+
+function fakeApi({ travelers = [OLIVIA, MAX, THEO] as Traveler[], repayments = [] as Repayment[], otherWay = {} as OtherWay } = {}) {
   const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
   localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
   const trip = {
@@ -73,8 +76,9 @@ function fakeApi({ travelers = [OLIVIA, MAX, THEO] as Traveler[], repayments = [
           .filter((t) => !t.isConductor)
           .map((t) => {
             const repaid = repayments.filter((r) => r.travelerId === t.id).reduce((sum, r) => sum + r.amount, 0);
-            const balance = 100_00 - repaid;
-            return { travelerId: t.id, name: t.name, active: t.active, signIn: "signedIn", shares: 100_00, repaid, balance };
+            const { conductorShares, conductorRepaid } = otherWay[t.id] ?? { conductorShares: 0, conductorRepaid: 0 };
+            const balance = 100_00 - repaid - conductorShares + conductorRepaid;
+            return { travelerId: t.id, name: t.name, active: t.active, signIn: "signedIn", shares: 100_00, repaid, conductorShares, conductorRepaid, balance };
           });
         return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received, outstanding: 0 }, travelers: rows });
       }
@@ -367,4 +371,19 @@ test("a Repayment the Conductor sent isn't listed among the ones they received",
   await screen.findByRole("group", { name: "Traveler" });
   expect(headings()).toEqual(["Theo20.00"]);
   expect(screen.getByText("1 Repayment").parentElement).toHaveTextContent("Total 20.00");
+});
+
+test("a Traveler's chip shows what went the other way too, so their figures add up to the Balance", async () => {
+  // Theo paid for something with Olivia's 150.00 Share in it, and Olivia sent him 20.00: she owes him 30.00.
+  fakeApi({ otherWay: { theo: { conductorShares: 150_00, conductorRepaid: 20_00 } } });
+  render(<App />);
+  await openTab("Repayments");
+
+  await screen.findByRole("group", { name: "Traveler" });
+  chip("Theo");
+
+  const summary = screen.getByRole("region", { name: "Theo's Balance" });
+  expect(summary).toHaveTextContent("Shares100.00− 150.00 yours");
+  expect(summary).toHaveTextContent("Repaid0.00− 20.00 yours");
+  expect(summary).toHaveTextContent("Balance30.00 You owe them");
 });

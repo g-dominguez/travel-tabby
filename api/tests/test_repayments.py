@@ -93,6 +93,8 @@ def test_a_repayment_counts_against_the_travelers_whole_balance(api: Api, trip_i
     assert mine == {
         "totalShares": 250_00,
         "totalRepaid": 120_00,
+        "conductorShares": 0,
+        "conductorRepaid": 0,
         "balance": 130_00,
         "howToPay": "Venmo @owner",
         "repayments": [
@@ -136,7 +138,7 @@ def test_a_repayment_that_breaks_a_rule_is_refused_and_not_saved(api: Api, trip_
     assert balance(api, trip_id, THEO)["repayments"] == []
 
 
-def test_the_conductor_cant_record_a_repayment_to_themselves(api: Api, trip_id: str, who):
+def test_the_conductor_cant_record_a_repayment_from_themselves(api: Api, trip_id: str, who):
     response = api(
         "POST",
         f"/api/trips/{trip_id}/repayments",
@@ -144,7 +146,7 @@ def test_the_conductor_cant_record_a_repayment_to_themselves(api: Api, trip_id: 
         body={"travelerId": who["Olivia"], "amount": 10_00, "date": "2027-02-01"},
     )
 
-    assert (response.status, response.body) == (400, {"error": "a Repayment can't be from the Conductor to themselves"})
+    assert (response.status, response.body) == (400, {"error": "a Repayment can't be from you to yourself"})
 
 
 def test_method_and_note_are_optional_and_trimmed(api: Api, trip_id: str, who):
@@ -203,15 +205,18 @@ def test_editing_or_deleting_a_repayment_that_isnt_there_is_not_found(api: Api, 
     assert balance(api, trip_id, THEO)["repayments"] == []  # the edit didn't bring it back
 
 
-def test_only_the_conductor_can_write_repayments(api: Api, trip_id: str, who):
+def test_the_sender_cannot_record_edit_or_delete_a_repayment_to_the_conductor(api: Api, trip_id: str, who):
     add_expense(api, trip_id, [(who["Theo"], 400_00)])
     existing = repay(api, trip_id, who["Theo"], 100_00)
     body = {"travelerId": who["Theo"], "amount": 400_00, "date": "2027-02-01"}
     path = f"/api/trips/{trip_id}/repayments"
 
-    for method, url in [("POST", path), ("PUT", f"{path}/{existing['id']}"), ("DELETE", f"{path}/{existing['id']}")]:
-        response = api(method, url, claims=THEO, body=body)
-        assert (response.status, response.body) == (403, {"error": "only the Conductor can do that"}), method
+    # Only the recipient records a Repayment (ADR 0012), so Theo can't say he paid Olivia.
+    recorded = api("POST", path, claims=THEO, body=body)
+    assert (recorded.status, recorded.body) == (400, {"error": "a Repayment can't be from you to yourself"})
+    for method in ["PUT", "DELETE"]:
+        response = api(method, f"{path}/{existing['id']}", claims=THEO, body=body)
+        assert (response.status, response.body) == (403, {"error": "only its recipient can change a Repayment"}), method
 
     assert balance(api, trip_id, THEO)["repayments"] == [as_traveler_sees(existing, who)]
 

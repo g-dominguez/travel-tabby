@@ -53,7 +53,7 @@ def test_allow_listed_person_creates_a_trip_and_is_its_conductor(api: Api):
         "endDate": "2027-06-15",
         "currency": "USD",
         "howToPay": "Venmo @owner",
-        "roster": [{"name": "Olivia"}],
+        "roster": [{"id": conductor_id, "name": "Olivia"}],
         "viewer": {"isConductor": True},
         "travelers": [{"id": conductor_id, "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True, "signIn": "signedIn"}],
     }
@@ -129,7 +129,7 @@ def test_conductor_edits_name_dates_and_how_to_pay(api: Api):
         "endDate": "2027-06-16",
         "currency": "USD",
         "howToPay": "Zelle owner@example.com",
-        "roster": [{"name": "Olivia"}],
+        "roster": [{"id": conductor_id, "name": "Olivia"}],
         "viewer": {"isConductor": True},
         "travelers": [{"id": conductor_id, "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True, "signIn": "signedIn"}],
     }
@@ -145,7 +145,7 @@ def test_a_traveler_sees_the_trip_but_cant_edit_it(api: Api, accounts):
 
     assert seen.status == 200
     assert [t["id"] for t in api("GET", "/api/trips", claims=TRAVELER).body["trips"]] == [trip_id]
-    assert seen.body["roster"] == [{"name": "Olivia"}, {"name": "Theo"}]
+    assert [t["name"] for t in seen.body["roster"]] == ["Olivia", "Theo"]
     assert seen.body["viewer"] == {"isConductor": False}
     assert edit.status == 403
     assert edit.body == {"error": "only the Conductor can do that"}

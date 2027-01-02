@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { apiGet, SignedOut } from "./api";
 import type { Auth } from "./auth";
 import { formatAmount } from "./expenses";
-import type { MyBalance as MyBalanceData, Repayment } from "./repayments";
+import type { BalanceRepayment, MyBalance as MyBalanceData } from "./repayments";
 import { StubItem, Ticket } from "./Ticket";
 import { label, Loading, Problem } from "./ui";
 import { formatDate, formatMoment, type Trip } from "./trips";
@@ -44,7 +44,8 @@ export function MyBalance({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip;
   );
 }
 
-/** The Balance as a ticket, with Shares and Repaid on its stub. */
+/** The Balance as a ticket, with Shares and Repaid on its stub. When the Conductor owes the Traveler for
+ * something they paid, or has paid them back, the stub has those too, so it always adds up to the Balance. */
 function BalanceTicket({ data, currency }: { data: MyBalanceData; currency: string }) {
   return (
     <Ticket
@@ -57,11 +58,17 @@ function BalanceTicket({ data, currency }: { data: MyBalanceData; currency: stri
     >
       <StubItem name="Shares" value={formatAmount(data.totalShares)} />
       <StubItem name="Repaid" value={formatAmount(data.totalRepaid)} />
+      {(data.conductorShares !== 0 || data.conductorRepaid !== 0) && (
+        <>
+          <StubItem name="Owed to you" value={formatAmount(data.conductorShares)} />
+          <StubItem name="Repaid to you" value={formatAmount(data.conductorRepaid)} />
+        </>
+      )}
     </Ticket>
   );
 }
 
-function YourRepayments({ repayments }: { repayments: Repayment[] }) {
+function YourRepayments({ repayments }: { repayments: BalanceRepayment[] }) {
   return (
     <>
       <h3 className={`mt-6 ${label}`}>Your Repayments</h3>
@@ -78,7 +85,7 @@ function YourRepayments({ repayments }: { repayments: Repayment[] }) {
   );
 }
 
-function RepaymentRow({ repayment }: { repayment: Repayment }) {
+function RepaymentRow({ repayment }: { repayment: BalanceRepayment }) {
   return (
     <li className="flex items-start gap-3 rounded-2xl bg-white p-4 text-sm">
       <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-bg font-bold">
@@ -86,6 +93,8 @@ function RepaymentRow({ repayment }: { repayment: Repayment }) {
       </span>
       <div className="min-w-0 flex-1">
         <p className="font-semibold">{repayment.method || "Repayment"}</p>
+        {/* Only one the Conductor sent them says who it was from: the rest went to the Conductor. */}
+        {repayment.travelerId && <p className="text-xs font-semibold">From {repayment.name}</p>}
         <p className="text-xs text-muted">{formatDate(repayment.date)}</p>
         {repayment.note && <p className="mt-1 whitespace-pre-wrap">{repayment.note}</p>}
         <p className="mt-1 text-xs text-muted">Updated {formatMoment(repayment.lastUpdated)}</p>

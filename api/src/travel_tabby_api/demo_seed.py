@@ -271,7 +271,7 @@ def build(today: date) -> Seed:
         )
     repayments = []
     for body in _repayment_bodies(ids, day):
-        details = repayment_details.repayment(body, travelers)
+        details = repayment_details.repayment(body, travelers, recipient=conductor)
         repayments.append(
             store.Repayment(
                 id=_new_id(),

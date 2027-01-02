@@ -37,10 +37,10 @@ The app is generic and reusable: each **Trip** is its own named space with its o
 
 | Role | Can do |
 |---|---|
-| **Conductor** | Create Trips, add Travelers, add/edit/delete Expenses and Repayments, add/edit/delete Stops, Group Details and Plans, add/edit/delete Group Items and see who has ticked each, delete (not edit) anyone's Shared Personal Notes and Checklist items, see every Traveler's Balance, preview the app as any Traveler. Also a Traveler, with their own Personal Notes and Checklist |
-| **Traveler** | See the Trip roster (names only), every Stop, its Group Details and every Plan, the Expenses they have a Share in, and their own Balance and Repayments. Write their own Personal Notes and Checklist items, each Private or Shared, tick their own copy of each Group Item, and read everyone else's Shared notes and items |
+| **Conductor** | Create Trips, add Travelers, link an Expense they paid to a Stop or Plan and give it a booking reference, fill one from a Booking Confirmation, the Forwarding Address or Expense Drafts, add/edit/delete Stops, Group Details and Plans, add/edit/delete Group Items and see who has ticked each, delete (not edit) anyone's Shared Personal Notes and Checklist items, see their own line with every Traveler on the Dashboard, preview the app as any Traveler. Also a Traveler, with everything in the row below |
+| **Traveler** | See the Trip roster (names of active Travelers, to split with, but no emails), every Stop, its Group Details and every Plan, the Expenses they paid or have a Share in, and their own lines and Repayments. Log Expenses they paid (description, amount, date, Category, the split and a private note) and edit or delete them, and record Repayments they received and edit or delete them. Write their own Personal Notes and Checklist items, each Private or Shared, tick their own copy of each Group Item, and read everyone else's Shared notes and items |
 
-A Traveler **never** sees another Traveler's Shares, Repayments or Balance, or an Expense they have no Share in. A Plan or Stop linked to an Expense shows its price only to Travelers with a Share in it. A **Private** Personal Note or Checklist item is seen only by its author: not by the Conductor, and not in "Preview as Traveler". This is enforced in the API based on the signed-in identity, not just hidden in the UI.
+Nobody, the Conductor included, sees a Balance or Repayment between two other people, or an Expense they didn't pay and have no Share in. On an Expense someone else paid you see only your own Share, and only its Payer sees its private note. A Plan or Stop linked to an Expense shows its price only to Travelers with a Share in it. A **Private** Personal Note or Checklist item is seen only by its author: not by the Conductor, and not in "Preview as Traveler". This is enforced in the API based on the signed-in identity, not just hidden in the UI.
 
 ## Money rules
 
@@ -50,8 +50,11 @@ A Traveler **never** sees another Traveler's Shares, Repayments or Balance, or a
 - **Every Expense has a Payer**, who paid for it, and every Repayment a sender and a recipient. One stored before these existed was paid by, or sent to, the Conductor (ADR 0012).
 - **Shares always sum exactly to the Expense total.** On an even split, everyone else gets the rounded-down amount and the Payer's Share absorbs the leftover cents (roster order when the Payer isn't in it). The Payer may have no Share.
 - **A Balance is per pair, netted** (ADR 0012): what A owes B is A's Shares in Expenses B paid, minus B's Shares in Expenses A paid, less what A repaid B, plus what B repaid A. It reads "owes", "is owed" or "Settled up". Repayments count against the pair's whole Balance, never a specific Expense. There's no overall total and no debt simplification. The Conductor has a Balance with each Traveler like anyone else.
-- **Shares are fixed when an Expense is saved.** Adding or deactivating a Traveler never re-splits existing Expenses; the Conductor edits them by hand.
-- **Edits:** the Conductor can edit or delete any Expense or Repayment at any time; each shows a "last updated" date. Deleting an Expense deletes its Shares.
+- **Shares are fixed when an Expense is saved.** Adding or deactivating a Traveler never re-splits existing Expenses; their Payer edits them by hand.
+- **You log only what you paid** (ADR 0012): the Payer is always whoever logs the Expense, and there's no "paid by" picker. **The person who received the money records a Repayment**, from anyone on the Trip but themselves. There's no confirm step.
+- **Edits:** only its Payer edits or deletes an Expense, and only its recipient a Repayment, at any time, even after Repayments. Not even the Conductor changes an Expense someone else paid, even one they have a Share in. Each shows a "last updated" date. Deleting an Expense deletes its Shares.
+- **Deactivated Travelers** can't log or edit Expenses or record Repayments, and nobody can add them to a new Expense or record a Repayment from them until they're reactivated. A preview is read-only.
+- **Someone who paid an Expense or received a Repayment** has money history nobody else can clear, so they can be deactivated, never deleted.
 
 ## Core features (v1)
 
@@ -60,7 +63,7 @@ A Traveler **never** sees another Traveler's Shares, Repayments or Balance, or a
 - Add Travelers by name and email; deactivate (never remove) a Traveler with money history
 - Add an Expense: description, date charged, total, Category, booking link/reference (visible to included Travelers), private note (Conductor only), and Shares
 - Record a Repayment: Traveler, amount, date, method, note
-- Dashboard, at the top of the Conductor's Expenses tab (their Home is the same as a Traveler's): total charged, the Conductor's own Shares, total owed by others, Repayments received, outstanding; plus a row per Traveler with Shares, repaid and their Balance with the Conductor
+- Dashboard, at the top of the Conductor's Expenses tab (their Home is the same as a Traveler's): total charged, the Conductor's own Shares, total owed by others, Repayments received, outstanding; plus a row per Traveler with Shares, repaid and their Balance with the Conductor, and under Shares and Repaid the Conductor's own the other way, when there are any
 - **Preview as Traveler:** read-only view of what a given Traveler sees, through the same API rules, except that it leaves out that Traveler's Private Personal Notes and Checklist items
 
 **Itinerary (Release A)**
@@ -86,7 +89,7 @@ A Traveler **never** sees another Traveler's Shares, Repayments or Balance, or a
 **Traveler**
 - Sign in (invite-only)
 - **Home:** the Trip's dates, a countdown, the Stops, and their Balance card. Once the Trip starts, Home opens with **Today**: the current Stop and today's Plans (by the phone's date).
-- **My Balance** (on Home): total Shares, total repaid, Balance with the Conductor, Repayment history, and the Conductor's "How to pay me" text
+- **My Balance** (on Home): total Shares, total repaid, Balance with the Conductor, Repayment history (and, when the Conductor owes them for something they paid, what's owed to them and repaid to them, so it always adds up), and the Conductor's "How to pay me" text
 - **Expenses:** each Expense they have a Share in, with its total and their Share; a by-Category breakdown of their own Shares
 - **Roster:** names of the Trip's Travelers
 - Lands on their most recent Trip; a small Trip switcher appears only when they're on more than one
@@ -103,7 +106,7 @@ Deactivated Travelers can still sign in to see their own Balance and Repayments.
 - **Plan**: belongs to a Trip (its Stop comes from its date); title, date, optional time, place and group note, whether it's Travel
 - **Expense**: belongs to a Trip; description, date charged, total, Category, booking reference, private note, last updated, optional link to one Stop or one Plan
 - **Share**: what one Traveler owes for one Expense
-- **Repayment**: money one Traveler sent the Conductor on a Trip; amount, date, method, note, last updated
+- **Repayment**: money one Traveler sent another on a Trip, recorded by who received it; amount, date, method, note, last updated
 - **Personal Note**: one of a Traveler's notes on the Trip, a Stop or a Plan (any number, shown as a Notes timeline, ADR 0010); text, Private or Shared, when it was written
 - **Checklist item**: one of a Traveler's own to-dos on a Trip; text, Private or Shared, ticked or not
 - **Group Item**: an item the Conductor puts on everyone's Checklist; text, and which Travelers have ticked it

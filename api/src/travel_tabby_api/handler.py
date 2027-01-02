@@ -229,17 +229,20 @@ def delete_traveler(event: Event, viewer: Viewer, traveler_id: str) -> Response:
     traveler = next((t for t in viewer.trip.travelers if t.id == traveler_id), None)
     if traveler is None:
         return NOT_FOUND
-    roster.check_deletable(traveler, store.expenses(viewer.trip.id), store.repayments(viewer.trip.id), viewer.trip.currency)
+    roster.check_deletable(traveler, viewer.trip.travelers, store.expenses(viewer.trip.id), store.repayments(viewer.trip.id), viewer.trip.currency)
     store.delete_traveler(viewer.trip.id, traveler)
     return _json(200, _trip_view(replace(viewer, trip=store.get_trip(viewer.trip.id))))
 
 
 @on_trip
-@conductor_only
 def add_expense(event: Event, viewer: Viewer) -> Response:
-    """The Conductor logs a booking they paid for, and how it's split into Shares."""
+    """Anyone on the Trip logs an Expense they paid, and how it's split into Shares (ADR 0012).
+    The Payer is always whoever logs it: there's no way to put a debt in someone else's name."""
+    if not access.can_write(viewer):
+        return DEACTIVATED
     payer = viewer.traveler.id
-    expense = _expense(_new_id(), _linked(viewer, "", expense_details.expense(_body(event), viewer.trip.travelers, payer)), payer)
+    details = expense_details.expense(_body(event), viewer.trip.travelers, payer, by_conductor=viewer.is_conductor)
+    expense = _expense(_new_id(), _linked(viewer, "", details), payer)
     try:
         store.add_expense(viewer.trip.id, expense)
     except store.LinkChanged:
@@ -256,17 +259,16 @@ def _linked(viewer: Viewer, expense_id: str, details: expense_details.Details) -
 
 
 @on_trip
-@conductor_only
 def edit_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
-    """The Conductor changes an Expense, sending all of it again. Its Shares are
-    replaced with the ones sent: nothing is re-split behind the Conductor's back."""
+    """Its Payer changes an Expense, sending all of it again (ADR 0012). Its Shares are
+    replaced with the ones sent: nothing is re-split behind the Payer's back."""
     current = store.get_expense(viewer.trip.id, expense_id)
     if refused := _expense_refusal(viewer, current):
         return refused
     assert current is not None  # _expense_refusal answers a missing one
     had_shares = frozenset(s.traveler_id for s in current.shares)
     payer = access.payer_of(viewer.trip, current)
-    details = expense_details.expense(_body(event), viewer.trip.travelers, payer, had_shares)
+    details = expense_details.expense(_body(event), viewer.trip.travelers, payer, had_shares, by_conductor=viewer.is_conductor)
     expense = _expense(expense_id, _linked(viewer, expense_id, details), payer)
     try:
         store.replace_expense(viewer.trip.id, expense, was=current)
@@ -278,12 +280,14 @@ def edit_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
 
 
 @on_trip
-@conductor_only
 def split_expense(event: Event, viewer: Viewer) -> Response:
     """The Shares an Expense would get, worked out and checked as saving would, without saving
-    anything. The Add/Edit Expense form shows them so the Conductor sees what each Traveler
+    anything. The Add/Edit Expense form shows them so the Payer sees what each Traveler
     will owe before pressing Save. On an edit the body names the Expense, so a deactivated
-    Traveler who already has a Share in it keeps it, as saving the edit would allow."""
+    Traveler who already has a Share in it keeps it, as saving the edit would allow. Only
+    someone who could save it may ask: a deactivated Traveler logs nothing."""
+    if not access.can_write(viewer):
+        return DEACTIVATED
     body = _body(event)
     had_shares: frozenset[str] = frozenset()
     payer = viewer.traveler.id
@@ -340,9 +344,8 @@ def _today() -> str:
 
 
 @on_trip
-@conductor_only
 def delete_expense(event: Event, viewer: Viewer, expense_id: str) -> Response:
-    """The Conductor deletes an Expense they paid, and with it every Share in it."""
+    """Its Payer deletes an Expense, and with it every Share in it (ADR 0012)."""
     if refused := _expense_refusal(viewer, store.get_expense(viewer.trip.id, expense_id)):
         return refused
     try:
@@ -485,24 +488,27 @@ def _shares_view(shares: list[store.Share], trip: store.Trip) -> list[dict]:
 
 
 @on_trip
-@conductor_only
 def add_repayment(event: Event, viewer: Viewer) -> Response:
-    """The Conductor records money a Traveler sent them outside the app."""
-    repayment = _repayment(_new_id(), repayment_details.repayment(_body(event), viewer.trip.travelers), recipient=viewer.traveler.id)
+    """Anyone on the Trip records money someone sent them outside the app (ADR 0012). The
+    recipient is always whoever records it. There's no confirm step."""
+    if not access.can_write(viewer):
+        return DEACTIVATED
+    me = viewer.traveler.id
+    repayment = _repayment(_new_id(), repayment_details.repayment(_body(event), viewer.trip.travelers, recipient=me), recipient=me)
     store.add_repayment(viewer.trip.id, repayment)
     return _json(201, _any_repayment_view(access.repayment_for(viewer, repayment), viewer.trip))
 
 
 @on_trip
-@conductor_only
 def edit_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
-    """The Conductor changes a Repayment, sending all of it again (to fix 1,330.00 typed for 133.00, say)."""
+    """Its recipient changes a Repayment, sending all of it again (to fix 1,330.00 typed for 133.00, say)."""
     current = store.get_repayment(viewer.trip.id, repayment_id)
     if refused := _repayment_refusal(viewer, current):
         return refused
     assert current is not None
-    details = repayment_details.repayment(_body(event), viewer.trip.travelers, was_from=current.traveler_id)
-    repayment = _repayment(repayment_id, details, recipient=access.recipient_of(viewer.trip, current))
+    recipient = access.recipient_of(viewer.trip, current)
+    details = repayment_details.repayment(_body(event), viewer.trip.travelers, recipient=recipient, was_from=current.traveler_id)
+    repayment = _repayment(repayment_id, details, recipient=recipient)
     try:
         store.replace_repayment(viewer.trip.id, repayment)
     except store.NoSuchRepayment:
@@ -511,8 +517,8 @@ def edit_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
 
 
 @on_trip
-@conductor_only
 def delete_repayment(event: Event, viewer: Viewer, repayment_id: str) -> Response:
+    """Its recipient deletes a Repayment (ADR 0012)."""
     if refused := _repayment_refusal(viewer, store.get_repayment(viewer.trip.id, repayment_id)):
         return refused
     try:
@@ -1066,7 +1072,9 @@ def _any_repayment_view(seen: access.RepaymentFrom | access.RepaymentTo, trip: s
 def my_balance(event: Event, viewer: Viewer) -> Response:
     """A Traveler's Balance with the Conductor, worked out now from the pair's Expenses and
     Repayments: never stored. Positive means they owe the Conductor, negative that the
-    Conductor owes them. The Conductor's own lines are on the Dashboard, so they get not-found."""
+    Conductor owes them. It always equals totalShares - totalRepaid - conductorShares +
+    conductorRepaid, so the card can show where it comes from in both directions (ADR 0012).
+    The Conductor's own lines are on the Dashboard, so they get not-found."""
     conductor = _conductor_id(viewer.trip)
     if viewer.traveler.id == conductor:
         return NOT_FOUND
@@ -1075,15 +1083,14 @@ def my_balance(event: Event, viewer: Viewer) -> Response:
     return _json(
         200,
         {
-            "totalShares": money.shares_paid_by(me, conductor, expenses),
-            "totalRepaid": money.sent(me, conductor, repayments),
-            "balance": money.pair_balance(me, conductor, expenses, repayments),
+            **_pair_figures(me, conductor, expenses, repayments),
             "howToPay": viewer.trip.how_to_pay,
-            # Only what the Traveler sent the Conductor, as totalRepaid counts. GET .../lines has every line.
+            # Only those between the Traveler and the Conductor, either way: each has sentTo if the Traveler
+            # sent it, or who it was from if they received it. GET .../lines has every line.
             "repayments": [
                 _any_repayment_view(r, viewer.trip)
                 for r in access.repayments_for(viewer, _newest_first(store.repayments(viewer.trip.id)))
-                if isinstance(r, access.RepaymentTo) and access.recipient_of(viewer.trip, r.repayment) == conductor
+                if conductor in (r.repayment.traveler_id, access.recipient_of(viewer.trip, r.repayment))
             ],
         },
     )
@@ -1109,16 +1116,18 @@ def dashboard(event: Event, viewer: Viewer) -> Response:
     for traveler in sorted(viewer.trip.travelers, key=roster.roster_order):
         if traveler.id == conductor:
             continue
+        figures = _pair_figures(traveler.id, conductor, expenses, repayments)  # as on their Balance card
         rows.append(
             {
                 "travelerId": traveler.id,
                 "name": traveler.name,
                 "active": traveler.active,
                 "signIn": roster.sign_in(traveler),
-                "shares": money.shares_paid_by(traveler.id, conductor, expenses),
-                "repaid": money.sent(traveler.id, conductor, repayments),
-                # Positive: they owe the Conductor. Negative: the Conductor owes them.
-                "balance": money.pair_balance(traveler.id, conductor, expenses, repayments),
+                "shares": figures["totalShares"],
+                "repaid": figures["totalRepaid"],
+                "conductorShares": figures["conductorShares"],
+                "conductorRepaid": figures["conductorRepaid"],
+                "balance": figures["balance"],
             }
         )
     return _json(
@@ -1173,7 +1182,8 @@ def save_draft(event: Event, viewer: Viewer, draft_id: str) -> Response:
     """The Conductor saves a reviewed draft: it becomes an Expense, sent like Add Expense's,
     and the draft is gone. A draft already saved, discarded or expired is not-found."""
     payer = viewer.traveler.id
-    expense = _expense(_new_id(), _linked(viewer, "", expense_details.expense(_body(event), viewer.trip.travelers, payer)), payer)
+    details = expense_details.expense(_body(event), viewer.trip.travelers, payer, by_conductor=viewer.is_conductor)
+    expense = _expense(_new_id(), _linked(viewer, "", details), payer)
     try:
         store.save_expense_draft(viewer.trip.id, draft_id, expense)
     except store.NoSuchDraft:
@@ -1226,6 +1236,19 @@ def _money_records(trip: store.Trip) -> tuple[list[money.Expense], list[money.Re
 
 
 
+def _pair_figures(traveler: str, conductor: str, expenses: list[money.Expense], repayments: list[money.Repayment]) -> dict:
+    """A Traveler's line with the Conductor and the four figures it's made of, one for each way money
+    went between them. balance = totalShares - totalRepaid - conductorShares + conductorRepaid.
+    Positive: the Traveler owes the Conductor. Negative: the Conductor owes them."""
+    return {
+        "totalShares": money.shares_paid_by(traveler, conductor, expenses),  # the Traveler's Shares in what the Conductor paid
+        "totalRepaid": money.sent(traveler, conductor, repayments),
+        "conductorShares": money.shares_paid_by(conductor, traveler, expenses),  # the Conductor's Shares in what the Traveler paid
+        "conductorRepaid": money.sent(conductor, traveler, repayments),
+        "balance": money.pair_balance(traveler, conductor, expenses, repayments),
+    }
+
+
 def _conductor_id(trip: store.Trip) -> str:
     return next(t.id for t in trip.travelers if t.is_conductor)
 
@@ -1243,7 +1266,7 @@ EMAIL_TAKEN = "someone with that email is already on this Trip"
 
 
 def _trip_view(viewer: Viewer) -> dict:
-    """What a Traveler sees of a Trip. The roster is the names of active Travelers only.
+    """What a Traveler sees of a Trip. The roster is the names and IDs of active Travelers only.
     The Conductor also gets every Traveler's details, deactivated ones too, to manage them."""
     trip = viewer.trip
     view = {
@@ -1253,7 +1276,8 @@ def _trip_view(viewer: Viewer) -> dict:
         "endDate": trip.end_date,
         "currency": trip.currency,
         "howToPay": trip.how_to_pay,
-        "roster": [{"name": t.name} for t in sorted(trip.travelers, key=roster.roster_order) if t.active],
+        # With IDs, so anyone can split an Expense with, or record a Repayment from, anyone active (ADR 0012).
+        "roster": [{"id": t.id, "name": t.name} for t in sorted(trip.travelers, key=roster.roster_order) if t.active],
         "viewer": {"isConductor": viewer.is_conductor},
     }
     details = access.roster_detail_for(viewer)

@@ -24,9 +24,15 @@ export type DashboardData = {
     name: string;
     active: boolean;
     signIn: SignIn;
+    /** Their Shares in Expenses the Conductor paid. */
     shares: number;
+    /** What they've repaid the Conductor. */
     repaid: number;
-    /** Their line with the Conductor. Positive: they owe the Conductor. Negative: the Conductor owes them. */
+    /** The Conductor's Shares in Expenses they paid. */
+    conductorShares: number;
+    /** What the Conductor has repaid them. */
+    conductorRepaid: number;
+    /** shares - repaid - conductorShares + conductorRepaid: their line with the Conductor. Positive: they owe the Conductor. Negative: the Conductor owes them. */
     balance: number;
   }[];
 };
@@ -95,6 +101,13 @@ function TotalsTicket({ totals, currency }: { totals: DashboardData["totals"]; c
 }
 
 /** A Traveler's line with the Conductor. What the Conductor owes them is shown as a positive amount, never as a negative debt. */
+/** Under a Traveler's Shares or Repaid, the same the other way: the Conductor's Shares in what they paid,
+ * or what the Conductor sent them. It comes off the figure above, so the row adds up to the Balance. */
+export function Yours({ amount }: { amount: number }) {
+  if (amount === 0) return null;
+  return <span className="block text-xs font-normal text-muted">− {formatAmount(amount)} yours</span>;
+}
+
 export function BalanceAmount({ balance }: { balance: number }) {
   if (balance === 0) return <span className="font-sans font-normal text-muted">Settled up</span>;
   if (balance > 0) return <>{formatAmount(balance)}</>;
@@ -143,8 +156,14 @@ function TravelerBalances({
                     {/* So the Conductor knows whose email to ask for, and who to nudge to open the app. */}
                     <span className="block text-xs font-normal text-muted"> {SIGN_IN_LABELS[row.signIn]}</span>
                   </td>
-                  <td className={figure}>{formatAmount(row.shares)}</td>
-                  <td className={figure}>{formatAmount(row.repaid)}</td>
+                  <td className={figure}>
+                    {formatAmount(row.shares)}
+                    <Yours amount={row.conductorShares} />
+                  </td>
+                  <td className={figure}>
+                    {formatAmount(row.repaid)}
+                    <Yours amount={row.conductorRepaid} />
+                  </td>
                   <td className={`${figure} font-bold`}>
                     <BalanceAmount balance={row.balance} />
                   </td>

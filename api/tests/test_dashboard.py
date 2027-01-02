@@ -63,10 +63,10 @@ def test_one_row_per_traveler_other_than_the_conductor_deactivated_ones_included
     rows = dashboard(api, trip_id)["travelers"]
 
     assert rows == [
-        {"travelerId": who["Max"], "name": "Max", "active": False, "signIn": "notSignedIn", "shares": 100_00, "repaid": 130_00, "balance": -30_00},
-        {"travelerId": who["Theo"], "name": "Theo", "active": True, "signIn": "notSignedIn", "shares": 100_00, "repaid": 60_00, "balance": 40_00},
+        {"travelerId": who["Max"], "name": "Max", "active": False, "signIn": "notSignedIn", "shares": 100_00, "repaid": 130_00, "conductorShares": 0, "conductorRepaid": 0, "balance": -30_00},
+        {"travelerId": who["Theo"], "name": "Theo", "active": True, "signIn": "notSignedIn", "shares": 100_00, "repaid": 60_00, "conductorShares": 0, "conductorRepaid": 0, "balance": 40_00},
         # No Shares and no Repayments yet: no status.
-        {"travelerId": who["Uma"], "name": "Uma", "active": True, "signIn": "notSignedIn", "shares": 0, "repaid": 0, "balance": 0},
+        {"travelerId": who["Uma"], "name": "Uma", "active": True, "signIn": "notSignedIn", "shares": 0, "repaid": 0, "conductorShares": 0, "conductorRepaid": 0, "balance": 0},
     ]
     assert who["Olivia"] not in {row["travelerId"] for row in rows}
 

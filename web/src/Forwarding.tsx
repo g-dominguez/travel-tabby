@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { apiDelete, apiGet, apiSend, Refused, SignedOut } from "./api";
-import type { Auth } from "./auth";
+import { Refused, SignedOut, type TripCalls } from "./tripApi";
 import { card, hint, label, primaryButton, Problem, secondaryButton, smallButton } from "./ui";
 
 /** The API's answer about a Trip's Forwarding Address (see handler.py). */
@@ -15,25 +14,25 @@ export type ForwardingState = {
  * The Conductor's Email forwarding card on the Trip tab: the Trip's Forwarding Address, which
  * the Conductor forwards Booking Confirmations to. Only the Conductor ever gets this card.
  */
-export function Forwarding({ auth, tripId, onSignedOut }: { auth: Auth; tripId: string; onSignedOut: () => void }) {
+export function Forwarding({ api, onSignedOut }: { api: TripCalls; onSignedOut: () => void }) {
   const [state, setState] = useState<ForwardingState | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
-  const path = `/api/trips/${tripId}/forwarding`;
 
   useEffect(() => {
-    apiGet<ForwardingState>(auth, path)
+    api
+      .getForwarding()
       .then(setState)
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setProblem("Couldn't load email forwarding.")));
-  }, [auth, path, onSignedOut]);
+  }, [api, onSignedOut]);
 
-  async function change(send: () => Promise<unknown>) {
+  async function change(send: () => Promise<ForwardingState>) {
     setBusy(true);
     setProblem(null);
     setCopied(false);
     try {
-      setState((await send()) as ForwardingState);
+      setState(await send());
     } catch (error) {
       if (error instanceof SignedOut) return onSignedOut();
       setProblem(error instanceof Refused ? error.message : "That didn't work. Try again.");
@@ -42,7 +41,7 @@ export function Forwarding({ auth, tripId, onSignedOut }: { auth: Auth; tripId: 
     }
   }
 
-  const turnOn = () => change(() => apiSend(auth, "POST", path, {}));
+  const turnOn = () => change(api.newForwardingAddress);
 
   async function copy(address: string) {
     try {
@@ -101,7 +100,7 @@ export function Forwarding({ auth, tripId, onSignedOut }: { auth: Auth; tripId: 
               disabled={busy}
               onClick={() => {
                 if (window.confirm("Turn off email forwarding? This address stops working right away.")) {
-                  change(() => apiDelete(auth, path));
+                  change(api.turnOffForwarding);
                 }
               }}
               className={`flex-1 ${secondaryButton}`}

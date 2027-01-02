@@ -1,10 +1,9 @@
 import { useEffect, useId, useState } from "react";
-import { apiGet, SignedOut } from "./api";
-import type { Auth } from "./auth";
 import { PlanRow } from "./PlanDays";
 import type { Plan } from "./plans";
 import type { Stop } from "./stops";
 import { countdown, currentStop, localToday, tripPhase } from "./today";
+import { SignedOut, type TripCalls } from "./tripApi";
 import { dateRange, formatDay, type Trip } from "./trips";
 import { card, label, Loading, Problem } from "./ui";
 
@@ -17,12 +16,12 @@ type State = { kind: "loading" } | { kind: "error" } | { kind: "ok"; stops: Stop
  * "Today" is the date on this phone (today.ts).
  */
 export function Overview({
-  auth,
+  api,
   trip,
   onSignedOut,
   onOpenStop,
 }: {
-  auth: Auth;
+  api: TripCalls;
   trip: Trip;
   onSignedOut: () => void;
   /** A Stop was tapped: open its Stop page. */
@@ -30,14 +29,13 @@ export function Overview({
 }) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const headingId = useId();
-  const stopsPath = `/api/trips/${trip.id}/stops`;
-  const plansPath = `/api/trips/${trip.id}/plans`;
 
   useEffect(() => {
-    Promise.all([apiGet<{ stops: Stop[] }>(auth, stopsPath), apiGet<{ plans: Plan[] }>(auth, plansPath)])
-      .then(([{ stops }, { plans }]) => setState({ kind: "ok", stops, plans }))
+    api
+      .itinerary()
+      .then(({ stops, plans }) => setState({ kind: "ok", stops, plans }))
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
-  }, [auth, stopsPath, plansPath, onSignedOut]);
+  }, [api, onSignedOut]);
 
   const today = localToday(new Date());
   const phase = tripPhase(trip, today);

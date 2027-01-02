@@ -39,7 +39,7 @@ export class CognitoError extends Error {
 }
 
 export type Auth = ReturnType<typeof createAuth> & {
-  /** Set only on a Conductor's preview (see previewing in api.ts): the Traveler's ID to answer as. */
+  /** Set only on a Conductor's preview (see previewing, below): the Traveler's ID to answer as. */
   readonly previewAs?: string;
 };
 
@@ -179,6 +179,15 @@ export function createAuth(config: AuthConfig, storage: Storage = localStorage) 
       await call("RevokeToken", { Token: tokens.refreshToken, ClientId: config.userPoolClientId }).catch(() => {});
     },
   };
+}
+
+/**
+ * The same sign-in, previewing the app as one Traveler: every request through it asks
+ * the API to answer as that Traveler would see it. The API refuses every write in a
+ * preview, and refuses previews from anyone but the Trip's Conductor.
+ */
+export function previewing(auth: Auth, travelerId: string): Auth {
+  return { ...auth, previewAs: travelerId };
 }
 
 /** Seconds until a JWT's `exp` claim. The signature isn't checked here; API Gateway does that. */

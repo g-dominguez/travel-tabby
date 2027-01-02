@@ -1,11 +1,10 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
-import { apiDelete, apiGet, apiSend, Refused, SignedOut } from "./api";
-import type { Auth } from "./auth";
 import { PersonalNotes } from "./PersonalNotes";
 import { PlanDays, TravelPlans } from "./PlanDays";
 import { itinerary, type Plan, type PlanRequest, stopPlans } from "./plans";
 import type { Stop, StopRequest } from "./stops";
 import { StopPage } from "./StopPage";
+import { Refused, SignedOut, type TripCalls } from "./tripApi";
 import { dateRange, type Trip } from "./trips";
 import { card, fieldLabel, input, Loading, primaryButton, Problem, smallButton, textButton } from "./ui";
 
@@ -27,14 +26,14 @@ type State =
  * Stop page is open is kept by TripView, so Home can open one too.
  */
 export function Itinerary({
-  auth,
+  api,
   trip,
   onSignedOut,
   stopShown,
   onShowStop,
   onChanged,
 }: {
-  auth: Auth;
+  api: TripCalls;
   trip: Trip;
   onSignedOut: () => void;
   /** The ID of the Stop whose page is open, or null for the list. */
@@ -46,15 +45,14 @@ export function Itinerary({
   const [state, setState] = useState<State>({ kind: "loading" });
   const [problem, setProblem] = useState<string | null>(null);
   const headingId = useId();
-  const path = `/api/trips/${trip.id}/stops`;
-  const plansPath = `/api/trips/${trip.id}/plans`;
   const canChange = trip.viewer.isConductor;
 
   useEffect(() => {
-    Promise.all([apiGet<{ stops: Stop[] }>(auth, path), apiGet<{ plans: Plan[] }>(auth, plansPath)])
-      .then(([{ stops }, { plans }]) => setState({ kind: "ok", stops, plans, editing: null, editingPlan: null }))
+    api
+      .itinerary()
+      .then(({ stops, plans }) => setState({ kind: "ok", stops, plans, editing: null, editingPlan: null }))
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
-  }, [auth, path, plansPath, onSignedOut]);
+  }, [api, onSignedOut]);
 
   if (state.kind === "loading") return <Loading>Loading the itinerary…</Loading>;
   if (state.kind === "error") return <Problem>Couldn't load the itinerary.</Problem>;
@@ -75,20 +73,20 @@ export function Itinerary({
 
   async function save(request: StopRequest) {
     if (editingStop) {
-      const saved = await apiSend<Stop>(auth, "PUT", `${path}/${editingStop.id}`, request);
+      const saved = await api.editStop(editingStop.id, request);
       show(stops.map((s) => (s.id === saved.id ? saved : s)));
     } else {
-      show([...stops, await apiSend<Stop>(auth, "POST", path, request)]);
+      show([...stops, await api.addStop(request)]);
     }
   }
 
   async function savePlan(request: PlanRequest) {
     try {
       if (planBeingEdited) {
-        const saved = await apiSend<Plan>(auth, "PUT", `${plansPath}/${planBeingEdited.id}`, request);
+        const saved = await api.editPlan(planBeingEdited.id, request);
         showPlans(plans.map((p) => (p.id === saved.id ? saved : p)));
       } else {
-        showPlans([...plans, await apiSend<Plan>(auth, "POST", plansPath, request)]);
+        showPlans([...plans, await api.addPlan(request)]);
       }
     } catch (error) {
       if (error instanceof SignedOut) onSignedOut();
@@ -100,9 +98,9 @@ export function Itinerary({
   async function removePlan(plan: Plan) {
     setProblem(null);
     try {
-      const { personalNotes } = await apiGet<{ personalNotes: number }>(auth, `${plansPath}/${plan.id}/deleting`);
+      const { personalNotes } = await api.deletingPlan(plan.id);
       if (!window.confirm(deleteWarning("Plan", plan.title, personalNotes))) return;
-      await apiDelete(auth, `${plansPath}/${plan.id}`);
+      await api.deletePlan(plan.id);
       showPlans(plans.filter((p) => p.id !== plan.id));
     } catch (error) {
       if (error instanceof SignedOut) return onSignedOut();
@@ -131,16 +129,16 @@ export function Itinerary({
 
   /** What tapping a Plan opens: your own Personal Note on it and the others' Shared ones (ADR 0009). */
   const planNotes = (plan: Plan) => (
-    <PersonalNotes auth={auth} path={`${plansPath}/${plan.id}/notes`} on="this Plan" heading="h5" onSignedOut={onSignedOut} />
+    <PersonalNotes api={api} target={{ on: "plan", id: plan.id }} on="this Plan" heading="h5" onSignedOut={onSignedOut} />
   );
 
   /** Asks first, saying how many Personal Notes go with the Stop, Private ones included (ADR 0009). */
   async function remove(stop: Stop) {
     setProblem(null);
     try {
-      const { personalNotes } = await apiGet<{ personalNotes: number }>(auth, `${path}/${stop.id}/deleting`);
+      const { personalNotes } = await api.deletingStop(stop.id);
       if (!window.confirm(deleteWarning("Stop", stop.name, personalNotes))) return;
-      await apiDelete(auth, `${path}/${stop.id}`);
+      await api.deleteStop(stop.id);
       show(stops.filter((s) => s.id !== stop.id));
     } catch (error) {
       if (error instanceof SignedOut) return onSignedOut();
@@ -155,8 +153,7 @@ export function Itinerary({
       </h2>
       {viewingStop ? (
         <StopPage
-          auth={auth}
-          path={`${path}/${viewingStop.id}`}
+          api={api}
           stop={viewingStop}
           days={stopPlans(viewingStop, stops, plans)}
           canChange={canChange}

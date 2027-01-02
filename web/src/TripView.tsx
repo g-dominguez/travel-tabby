@@ -1,6 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { previewing } from "./api";
-import type { Auth } from "./auth";
+import { type Auth, previewing } from "./auth";
 import { PartyCats } from "./Cat";
 import { TripForm, type TripFields } from "./TripForm";
 import { Dashboard } from "./Dashboard";
@@ -83,12 +82,12 @@ function TripContent({
   onPreview,
   client = tripApi,
 }: TripViewProps & {
-  /** During a preview, the previewed Traveler's: see previewing in api.ts. */
+  /** During a preview, the previewed Traveler's: see previewing in auth.ts. */
   auth: Auth;
   onPreview: (preview: Preview) => void;
 }) {
   const [state, setState] = useState<State>({ kind: "loading" });
-  // Built once, and handed to the screens that have moved onto it (#164). The rest still take auth until #165.
+  // Built once, and handed to every screen: they ask the API only through it.
   const api = useMemo(() => client(auth).trip(tripId), [client, auth, tripId]);
   /** Counts changes to Expenses and Repayments: the Dashboard loads again after each. */
   const [moneyChanges, setMoneyChanges] = useState(0);
@@ -132,9 +131,9 @@ function TripContent({
               content: (
                 <section aria-label="Home">
                   <PartyCats />
-                  <Overview auth={auth} trip={trip} onSignedOut={onSignedOut} onOpenStop={openStop} />
-                  <PersonalNotes auth={auth} path={`/api/trips/${trip.id}/notes`} on="the Trip" onSignedOut={onSignedOut} />
-                  <Checklist auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
+                  <Overview api={api} trip={trip} onSignedOut={onSignedOut} onOpenStop={openStop} />
+                  <PersonalNotes api={api} target={{ on: "trip" }} on="the Trip" onSignedOut={onSignedOut} />
+                  <Checklist api={api} onSignedOut={onSignedOut} />
                   {tripControls}
                 </section>
               ),
@@ -142,7 +141,7 @@ function TripContent({
             {
               name: "Itinerary",
               content: (
-                <Itinerary auth={auth} trip={trip} onSignedOut={onSignedOut} stopShown={stopShown} onShowStop={setStopShown} />
+                <Itinerary api={api} trip={trip} onSignedOut={onSignedOut} stopShown={stopShown} onShowStop={setStopShown} />
               ),
             },
             {
@@ -174,9 +173,9 @@ function TripContent({
             content: (
               <section aria-label="Home">
                 <PartyCats />
-                <Overview key={`overview-${itineraryChanges}`} auth={auth} trip={trip} onSignedOut={onSignedOut} onOpenStop={openStop} />
-                <PersonalNotes auth={auth} path={`/api/trips/${trip.id}/notes`} on="the Trip" onSignedOut={onSignedOut} />
-                <Checklist auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
+                <Overview key={`overview-${itineraryChanges}`} api={api} trip={trip} onSignedOut={onSignedOut} onOpenStop={openStop} />
+                <PersonalNotes api={api} target={{ on: "trip" }} on="the Trip" onSignedOut={onSignedOut} />
+                <Checklist api={api} onSignedOut={onSignedOut} />
               </section>
             ),
           },
@@ -184,7 +183,7 @@ function TripContent({
               name: "Itinerary",
               content: (
                 <Itinerary
-                  auth={auth}
+                  api={api}
                   trip={trip}
                   onSignedOut={onSignedOut}
                   stopShown={stopShown}
@@ -231,7 +230,6 @@ function TripContent({
             name: "Trip",
             content: (
               <ConductorTrip
-                auth={auth}
                 api={api}
                 trip={trip}
                 onChanged={(saved) => {
@@ -257,7 +255,6 @@ function TripContent({
  * of the tab, so saving comes back here.
  */
 function ConductorTrip({
-  auth,
   api,
   trip,
   onChanged,
@@ -266,8 +263,6 @@ function ConductorTrip({
   onSignedOut,
   tripControls,
 }: {
-  /** For the Forwarding card, until #165 moves it onto the client. */
-  auth: Auth;
   api: TripCalls;
   trip: Trip;
   /** After an edit: the Trip's name and dates are in the header too. */
@@ -297,7 +292,7 @@ function ConductorTrip({
 
       <HowToPay howToPay={trip.howToPay} />
 
-      <Forwarding auth={auth} tripId={trip.id} onSignedOut={onSignedOut} />
+      <Forwarding api={api} onSignedOut={onSignedOut} />
 
       <section className={`mt-4 ${card} text-sm`}>
         <h2 className={label}>Dates</h2>

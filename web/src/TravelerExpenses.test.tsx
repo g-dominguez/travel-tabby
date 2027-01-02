@@ -1,19 +1,10 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { App } from "./App";
-
-const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
-
-type TravelerExpense = {
-  id: string;
-  description: string;
-  dateCharged: string;
-  category: string;
-  total: number;
-  myShare: number;
-  bookingRef: string;
-  lastUpdated: string;
-};
+import { expect, test } from "vitest";
+import type { MyExpenses as MyExpensesData, TravelerExpense } from "./expenses";
+import { MyExpenses } from "./MyExpenses";
+import { memoryTripApi, tripFor } from "./test/memoryTripApi";
+import { renderTrip } from "./test/renderTrip";
+import type { Trip } from "./trips";
 
 const HOTEL: TravelerExpense = {
   id: "e1",
@@ -37,41 +28,38 @@ const TRAIN: TravelerExpense = {
   lastUpdated: "2027-01-05T08:00:00+00:00",
 };
 
-/** Signed in as Theo, a Traveler (not the Conductor) on one Trip. Stands in for our API. */
+const TRIP: Trip = {
+  id: "europe",
+  name: "Europe 2027",
+  startDate: "2027-06-01",
+  endDate: "2027-06-15",
+  currency: "USD",
+  howToPay: "Venmo @olivia",
+  roster: [
+    { id: "olivia", name: "Olivia" },
+    { id: "max", name: "Max" },
+    { id: "theo", name: "Theo" },
+  ],
+  viewer: { isConductor: false },
+};
+
+const BALANCE = { totalShares: 0, totalRepaid: 0, conductorShares: 0, conductorRepaid: 0, balance: 0, howToPay: "", repayments: [] };
+
+/** Signed in as Theo, a Traveler (not the Conductor), with the API's answer about their Expenses seeded. */
 function fakeApi({
   expenses = [HOTEL, TRAIN],
   byCategory = [
     { category: "Lodging", amount: 100_00 },
     { category: "Trains", amount: 40_50 },
   ],
-} = {}) {
-  const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
-  localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
-  const trip = {
-    id: "europe",
-    name: "Europe 2027",
-    startDate: "2027-06-01",
-    endDate: "2027-06-15",
-    currency: "USD",
-    howToPay: "Venmo @olivia",
-    roster: [{ name: "Olivia" }, { name: "Max" }, { name: "Theo" }],
-    viewer: { isConductor: false },
-  };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      if (url === "/config.json") return Response.json(CONFIG);
-      if (url === "/api/me") return Response.json({ email: "theo@example.com", isConductor: false });
-      if (url === "/api/trips") return Response.json({ trips: [trip] });
-      if (url === "/api/trips/europe") return Response.json(trip);
-      if (url === "/api/trips/europe/expenses") return Response.json({ expenses, byCategory });
-      return Response.json({ error: "not found" }, { status: 404 });
-    }),
-  );
+}: Partial<MyExpensesData> = {}) {
+  return memoryTripApi({ trips: [{ trip: TRIP, derived: { myExpenses: { expenses, byCategory }, balance: BALANCE } }] });
 }
 
-beforeEach(() => localStorage.clear());
-afterEach(() => vi.unstubAllGlobals());
+/** Theo's Expenses tab on its own. */
+function showExpenses(api = fakeApi()) {
+  render(<MyExpenses api={tripFor(api, "europe")} onSignedOut={() => {}} />);
+}
 
 /** Opens the Expenses tab, once the Trip has loaded. */
 async function openExpenses() {
@@ -80,8 +68,7 @@ async function openExpenses() {
 }
 
 test("a Traveler sees each Expense they're in with its total, their Share, booking link and last update", async () => {
-  fakeApi();
-  render(<App />);
+  renderTrip(fakeApi());
   await openExpenses();
 
   const hotel = await screen.findByRole("listitem", { name: "Hotel in Lisbon" });
@@ -98,9 +85,7 @@ test("a Traveler sees each Expense they're in with its total, their Share, booki
 });
 
 test("a Traveler sees their own Shares added up by Category, and their total", async () => {
-  fakeApi();
-  render(<App />);
-  await openExpenses();
+  showExpenses();
 
   // With "All", one group per Category, in the usual Category order, each headed by its subtotal.
   const groups = await screen.findAllByRole("region", { name: /^(Lodging|Flights|Trains|Activities|Other)/ });
@@ -109,9 +94,7 @@ test("a Traveler sees their own Shares added up by Category, and their total", a
 });
 
 test("a Category chip shows only that Category's Expenses", async () => {
-  fakeApi();
-  render(<App />);
-  await openExpenses();
+  showExpenses();
   const chips = await screen.findByRole("group", { name: "Category" });
   expect(within(chips).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
 
@@ -127,20 +110,17 @@ test("a Category chip shows only that Category's Expenses", async () => {
 });
 
 test("a Traveler with no Expenses is told so", async () => {
-  fakeApi({ expenses: [], byCategory: [] });
-  render(<App />);
-  await openExpenses();
+  showExpenses(fakeApi({ expenses: [], byCategory: [] }));
 
   expect(await screen.findByText("Nothing for you yet.")).toBeInTheDocument();
 });
 
 test("a Traveler never asks for Expense Drafts or sees how many there are", async () => {
-  fakeApi();
-  render(<App />);
+  const api = fakeApi();
+  renderTrip(api);
   await openExpenses();
 
   expect(await screen.findByRole("listitem", { name: "Hotel in Lisbon" })).toBeInTheDocument();
-  const asked = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
-  expect(asked.filter((url) => url.includes("/drafts"))).toEqual([]);
+  expect(api.calls.map((c) => c.name)).not.toContain("drafts");
   expect(screen.queryByText(/to review/)).not.toBeInTheDocument();
 });

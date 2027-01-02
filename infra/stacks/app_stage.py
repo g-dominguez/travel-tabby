@@ -73,7 +73,9 @@ class Domain:
 
 @dataclass(frozen=True)
 class DemoUsers:
-    """The demo stage's two fixed users, signed in by the "Try as" buttons.
+    """The demo stage's three fixed users, signed in by the "Try as" buttons: the Conductor, a
+    Traveler, and a second Traveler, so a visitor (and the end-to-end test) can see a debt
+    between two Travelers from both sides (ADR 0012, #156).
 
     Their addresses are on the demo stage's own host, so they belong to no
     real person. The app never emails them (the buttons need no code), though
@@ -82,6 +84,11 @@ class DemoUsers:
 
     conductor: str
     traveler: str
+    second_traveler: str
+
+    @property
+    def emails(self) -> tuple[str, str, str]:
+        return (self.conductor, self.traveler, self.second_traveler)
 
 
 @dataclass(frozen=True)
@@ -148,7 +155,7 @@ class StageConfig:
         if not self.try_as_buttons:
             return None
         host = self.host(domain)
-        return DemoUsers(conductor=f"conductor@{host}", traveler=f"traveler@{host}")
+        return DemoUsers(conductor=f"conductor@{host}", traveler=f"traveler@{host}", second_traveler=f"traveler2@{host}")
 
 
 PROD = StageConfig(name="prod", keep_data=True, subdomain=None, trusted_by_scout=True)
@@ -169,7 +176,11 @@ def site_config(
     "scoutDemo" only on the stage that shows a sample Scout."""
     config = {"region": region, "userPoolId": user_pool_id, "userPoolClientId": client_id}
     if demo_users:
-        config["demoUsers"] = {"conductor": demo_users.conductor, "traveler": demo_users.traveler}
+        config["demoUsers"] = {
+            "conductor": demo_users.conductor,
+            "traveler": demo_users.traveler,
+            "secondTraveler": demo_users.second_traveler,
+        }
     if scout_api_url:
         config["scoutApiUrl"] = scout_api_url
     if scout_demo:
@@ -560,7 +571,12 @@ def _demo_sign_in(scope: Construct, user_pool: cognito.UserPool, demo_users: Dem
     Everything here is named DemoSignIn*, so a test can tell it apart from
     what every stage has.
     """
-    for role, email in (("Conductor", demo_users.conductor), ("Traveler", demo_users.traveler)):
+    # Each user's construct ID is its role: renaming one would make CloudFormation replace the user.
+    for role, email in (
+        ("Conductor", demo_users.conductor),
+        ("Traveler", demo_users.traveler),
+        ("SecondTraveler", demo_users.second_traveler),
+    ):
         # Like a Traveler the Conductor adds (api/.../accounts.py): no password,
         # no invite email, the email already verified.
         cognito.CfnUserPoolUser(
@@ -583,7 +599,7 @@ def _demo_sign_in(scope: Construct, user_pool: cognito.UserPool, demo_users: Dem
         handler="index.handler",
         code=lambda_.Code.from_asset(str(DEMO_SIGN_IN_SRC), exclude=["**/__pycache__"]),
         timeout=Duration.seconds(5),
-        environment={"DEMO_EMAILS": f"{demo_users.conductor},{demo_users.traveler}"},
+        environment={"DEMO_EMAILS": ",".join(demo_users.emails)},
         log_group=_log_group(scope, "DemoSignInStepsLogs"),
     )
     for operation in (
@@ -630,6 +646,7 @@ def _demo_reset(
             "USER_POOL_ID": user_pool.user_pool_id,
             "DEMO_CONDUCTOR_EMAIL": demo_users.conductor,
             "DEMO_TRAVELER_EMAIL": demo_users.traveler,
+            "DEMO_SECOND_TRAVELER_EMAIL": demo_users.second_traveler,
         },
         log_group=_log_group(scope, "DemoResetFunctionLogs"),
     )

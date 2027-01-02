@@ -5,11 +5,12 @@ import { expect, type Locator, type Page } from "@playwright/test";
 export const TRIP = "Lisbon & Porto"; // the seed's Trip
 export const TRAVELER = "Jamie"; // the demo Traveler's name in it
 export const CONDUCTOR = "Morgan"; // the demo Conductor's name in it
+export const SECOND_TRAVELER = "Priya"; // the second demo Traveler, behind "Try as another Traveler"
 
 /** Signs in with a "Try as" button and opens the seed Trip. */
-export async function tryAs(page: Page, role: "Conductor" | "Traveler") {
+export async function tryAs(page: Page, role: "Conductor" | "Traveler" | "another Traveler") {
   await page.goto("/");
-  await page.getByRole("button", { name: `Try as ${role}` }).click();
+  await page.getByRole("button", { name: `Try as ${role}`, exact: true }).click();
   await expect(page.getByText(/^Signed in as /)).toBeVisible();
   // The app opens the newest Trip. A visitor may have made a newer one, so switch back if so.
   await expect(screens(page)).toBeVisible();

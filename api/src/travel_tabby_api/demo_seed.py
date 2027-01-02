@@ -1,9 +1,9 @@
 """The demo stage's seed data, and the reset that puts it back every night.
 
-The seed is one made-up Trip. Its Conductor and one of its Travelers are the
-demo users that the "Try as" buttons sign in as. Every name, email and amount
-is fictional: the other Travelers' emails are at example.com, which is
-reserved and belongs to nobody.
+The seed is one made-up Trip. Its Conductor and two of its Travelers (Jamie,
+and Priya as "another Traveler") are the demo users that the "Try as" buttons
+sign in as. Every name, email and amount is fictional: the other Travelers'
+emails are at example.com, which is reserved and belongs to nobody.
 
 The seed is written the way the app would send it: request bodies that go
 through the API's own checks (Shares add up to the total, and so on). So a
@@ -25,7 +25,12 @@ ticks. Each is a mix of Private and Shared, from the demo Traveler and others, s
 They go in last, since a note needs its Stop or Plan and every author must be on
 the Trip.
 
-Demo visitors all sign in as the same two users, so whatever one writes the next
+ADR 0012 adds Expenses that Travelers paid, and a Repayment between two Travelers, so
+"Try as Traveler" shows lines both ways: Jamie owes the Conductor and Lena, Priya owes Jamie,
+and Jamie is settled up with Omar. The Conductor has no Share in any of them, so none shows
+on the Conductor's screens, and the Conductor's lines are as they were.
+
+Demo visitors all sign in as the same three users, so whatever one writes the next
 one sees until the nightly reset, which deletes everything and reseeds.
 """
 
@@ -50,7 +55,9 @@ from travel_tabby_api import (
 
 CONDUCTOR = "Morgan"
 TRAVELER = "Jamie"
-OTHERS = {"Lena": "lena@example.com", "Omar": "omar@example.com", "Priya": "priya@example.com", "Theo": "theo@example.com"}
+SECOND_TRAVELER = "Priya"
+"""The second demo Traveler, behind "Try as another Traveler": the other side of a debt with Jamie."""
+OTHERS = {"Lena": "lena@example.com", "Omar": "omar@example.com", "Theo": "theo@example.com"}
 
 DYNAMODB_ACTIONS = frozenset(
     {
@@ -155,7 +162,7 @@ def reset(today: date) -> Reset:
         store.add_group_item(seed.trip.id, group_item)
     for item_id, traveler_id in seed.ticks:
         store.tick_group_item(seed.trip.id, item_id, traveler_id, ticked=True)
-    demo_users = {os.environ["DEMO_CONDUCTOR_EMAIL"], os.environ["DEMO_TRAVELER_EMAIL"]}
+    demo_users = {os.environ["DEMO_CONDUCTOR_EMAIL"], os.environ["DEMO_TRAVELER_EMAIL"], os.environ["DEMO_SECOND_TRAVELER_EMAIL"]}
     return Reset(seed=seed, accounts_deleted=accounts.delete_all_except(demo_users))
 
 
@@ -180,6 +187,8 @@ def build(today: date) -> Seed:
     )
     conductor_email = os.environ["DEMO_CONDUCTOR_EMAIL"]
     traveler_email = os.environ["DEMO_TRAVELER_EMAIL"]
+    second_traveler_email = os.environ["DEMO_SECOND_TRAVELER_EMAIL"]
+    signs_in = {traveler_email, second_traveler_email}
     travelers = [
         store.Traveler(
             id=_new_id(),
@@ -189,7 +198,10 @@ def build(today: date) -> Seed:
             cognito_sub=accounts.account_for(conductor_email),
         )
     ]
-    for name, email in {TRAVELER: traveler_email, **OTHERS}.items():
+    # In the roster order the seed has always had: an even split's leftover cents fall back to it.
+    others = {TRAVELER: traveler_email, **OTHERS, SECOND_TRAVELER: second_traveler_email}
+    for name in [TRAVELER, "Lena", "Omar", SECOND_TRAVELER, "Theo"]:
+        email = others[name]
         checked = roster.new_traveler({"name": name, "email": email})
         travelers.append(
             store.Traveler(
@@ -198,7 +210,7 @@ def build(today: date) -> Seed:
                 email=checked.email,
                 is_conductor=False,
                 # Only the demo users sign in; the made-up Travelers need no account.
-                cognito_sub=accounts.account_for(checked.email) if checked.email == traveler_email else None,
+                cognito_sub=accounts.account_for(checked.email) if checked.email in signs_in else None,
             )
         )
     trip = store.Trip(
@@ -269,9 +281,31 @@ def build(today: date) -> Seed:
                 payer_id=conductor,
             )
         )
+    # Then what Travelers paid (ADR 0012), checked as a Traveler's own Add Expense is.
+    for payer_name, body in _traveler_expense_bodies(ids, day):
+        payer = ids[payer_name]
+        details = expense_details.expense(body, travelers, payer=payer, by_conductor=False)
+        expenses.append(
+            store.Expense(
+                id=_new_id(),
+                description=details.description,
+                date_charged=details.date_charged,
+                total=details.total,
+                category=details.category,
+                booking_ref=details.booking_ref,
+                private_note=details.private_note,
+                last_updated=now,
+                shares=[store.Share(s.traveler, s.amount) for s in details.shares],
+                stop_id=details.stop_id,
+                plan_id=details.plan_id,
+                payer_id=payer,
+            )
+        )
     repayments = []
-    for body in _repayment_bodies(ids, day):
-        details = repayment_details.repayment(body, travelers, recipient=conductor)
+    to_conductor = [(CONDUCTOR, body) for body in _repayment_bodies(ids, day)]
+    for recipient_name, body in to_conductor + _traveler_repayment_bodies(ids, day):
+        recipient = ids[recipient_name]
+        details = repayment_details.repayment(body, travelers, recipient=recipient)
         repayments.append(
             store.Repayment(
                 id=_new_id(),
@@ -281,7 +315,7 @@ def build(today: date) -> Seed:
                 method=details.method,
                 note=details.note,
                 last_updated=now,
-                recipient_id=conductor,
+                recipient_id=recipient,
             )
         )
     notes, checklist, group_items, ticks = _travelers_writing(ids, stops, plans, datetime.now(UTC))
@@ -578,6 +612,52 @@ def _repayment_bodies(ids: dict[str, str], day) -> list[dict]:
         {"travelerId": ids["Priya"], "amount": 324_21, "date": day(-10), "method": "Venmo", "note": "The rest"},
         {"travelerId": ids["Theo"], "amount": 800_00, "date": day(-9), "method": "Cash", "note": "Rounded up"},
         {"travelerId": ids["Omar"], "amount": 250_00, "date": day(-30), "method": "Venmo"},
+    ]
+
+
+def _traveler_expense_bodies(ids: dict[str, str], day) -> list[tuple[str, dict]]:
+    """Expenses Travelers paid (ADR 0012): who paid each, and what they'd send. The Conductor is in
+    none of them, so the Conductor never sees them. Logged before the Trip, since it's weeks away."""
+    return [
+        (
+            TRAVELER,  # Jamie paid: Priya and Omar each owe Jamie a Share
+            {
+                "description": "Planning dinner at Tasca do Bairro",
+                "dateCharged": day(-12),
+                "total": 84_60,
+                "category": "Food",
+                "privateNote": "Put it on the travel card for the points.",
+                "evenAmong": [ids[TRAVELER], ids[SECOND_TRAVELER], ids["Omar"]],
+            },
+        ),
+        (
+            "Lena",  # someone else paid: Jamie owes Lena
+            {
+                "description": "Gulbenkian Museum tickets",
+                "dateCharged": day(-8),
+                "total": 54_00,
+                "category": "Activities",
+                "evenAmong": [ids["Lena"], ids[TRAVELER], ids[SECOND_TRAVELER]],
+            },
+        ),
+        (
+            SECOND_TRAVELER,  # Jamie isn't in this one, so Jamie never sees it
+            {
+                "description": "Lisboa Cards, 72 hours",
+                "dateCharged": day(-6),
+                "total": 123_00,
+                "category": "Other",
+                "evenAmong": [ids[SECOND_TRAVELER], ids["Omar"], ids["Theo"]],
+            },
+        ),
+    ]
+
+
+def _traveler_repayment_bodies(ids: dict[str, str], day) -> list[tuple[str, dict]]:
+    """Repayments between Travelers: who received each (they record it, ADR 0012), and what they'd
+    send. Omar repays Jamie his Share of the dinner to the cent, so Jamie is settled up with Omar."""
+    return [
+        (TRAVELER, {"travelerId": ids["Omar"], "amount": 28_20, "date": day(-10), "method": "Venmo", "note": "Dinner"}),
     ]
 
 

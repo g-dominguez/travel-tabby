@@ -160,16 +160,16 @@ Chosen in #32 from three prototypes (kept on the `32-prototype-look-and-feel` br
 
 ## Portfolio demo
 
-A **separate demo deployment** from the same CDK code, with fake seed data (Expenses and Repayments; from Release A, Stops and Plans; from Release B, Personal Notes and Checklist items, Private and Shared, from the demo Traveler and others, and Group Items with some ticks; the notes are spread over a few days, and one Stop holds more than 5 so its timeline folds earlier ones away), "Try as Conductor" and "Try as Traveler" buttons, and a nightly reset. It never shares a user pool or data with the real deployment.
+A **separate demo deployment** from the same CDK code, with fake seed data (Expenses and Repayments; from Release A, Stops and Plans; from Release B, Personal Notes and Checklist items, Private and Shared, from the demo Traveler and others, and Group Items with some ticks; the notes are spread over a few days, and one Stop holds more than 5 so its timeline folds earlier ones away; from ADR 0012, Expenses Travelers paid, such as a dinner the demo Traveler paid and a museum visit another Traveler paid, and a Repayment between two Travelers, so the demo Traveler has lines both ways and one settled up), "Try as Conductor", "Try as Traveler" and "Try as another Traveler" buttons, and a nightly reset. The second demo Traveler is the other side of the demo Traveler's line with them. It never shares a user pool or data with the real deployment.
 
-Every visitor signs in as the same two demo users, so what one visitor writes, the next one sees until the nightly reset deletes everything and writes the seed again. There's no other cleanup.
+Every visitor signs in as the same three demo users, so what one visitor writes, the next one sees until the nightly reset deletes everything and writes the seed again. There's no other cleanup.
 
 ## Testing
 
 1. **Unit tests** on the money logic: even splits, leftover cents, pair Balances.
 2. **API tests** proving a Traveler can't read another Traveler's Shares, Repayments or Balance, or an Expense they have no Share in.
 3. **Access tests for Traveler writes** (Release B): every write route against every combination of author, Conductor, other Traveler, deactivated Traveler and preview, for both Private and Shared items, and that a Private item never reaches anyone but its author.
-4. **A few Playwright end-to-end tests** on the main paths: the Conductor adds an Expense and records a Repayment; a Traveler sees their line with the Conductor move by exactly that much; a Traveler sees the itinerary; a Traveler writes two notes on a Plan, edits and shares one, ticks a Group Item and shares a Checklist item; the Conductor sees the Shared note, item and tick but not the Private note; then the Traveler deletes the Shared note.
+4. **A few Playwright end-to-end tests** on the main paths: the Conductor adds an Expense and records a Repayment; a Traveler sees their line with the Conductor move by exactly that much; a Traveler sees the itinerary; a Traveler writes two notes on a Plan, edits and shares one, ticks a Group Item and shares a Checklist item; the Conductor sees the Shared note, item and tick but not the Private note; then the Traveler deletes the Shared note; a Traveler logs a dinner split with a second Traveler, who sees "You owe …"; the Payer records a Repayment and the line reads "Settled up"; the Conductor doesn't see that dinner.
 
 ## Estimated cost
 

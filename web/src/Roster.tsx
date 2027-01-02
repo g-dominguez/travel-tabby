@@ -1,6 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { apiDelete, apiSend, Refused } from "./api";
-import type { Auth } from "./auth";
+import { Refused, type TravelerChange, type TripCalls } from "./tripApi";
 import { SIGN_IN_LABELS, type RosterTraveler, type Trip } from "./trips";
 import { card, fieldLabel, hint, input, label, primaryButton, Problem, smallButton, textButton } from "./ui";
 
@@ -28,7 +27,7 @@ export function TravelerRoster({ trip }: { trip: Trip }) {
  * add or change their email (except their own: they sign in with it). A deactivated Traveler
  * with no Shares or Repayments can be deleted; the API says what's in the way otherwise.
  */
-export function Roster({ auth, trip, onChanged }: { auth: Auth; trip: Trip; onChanged: (trip: Trip) => void }) {
+export function Roster({ api, trip, onChanged }: { api: TripCalls; trip: Trip; onChanged: (trip: Trip) => void }) {
   const [problem, setProblem] = useState<string | null>(null);
 
   if (!trip.travelers) {
@@ -44,12 +43,11 @@ export function Roster({ auth, trip, onChanged }: { auth: Auth; trip: Trip; onCh
   const { travelers } = trip;
 
   /** Send a change; show the API's reason if it's refused. Resolves true when it worked. */
-  async function send(method: "POST" | "PATCH" | "DELETE", path: string, body?: object): Promise<boolean> {
+  async function send(change: () => Promise<Trip>): Promise<boolean> {
     setProblem(null);
-    const url = `/api/trips/${trip.id}/travelers${path}`;
     try {
       // Every roster change, a delete included, answers with the whole Trip as it now is.
-      onChanged(method === "DELETE" ? ((await apiDelete(auth, url)) as Trip) : await apiSend<Trip>(auth, method, url, body!));
+      onChanged(await change());
       return true;
     } catch (error) {
       setProblem(error instanceof Refused ? error.message : "Couldn't save right now. Try again in a minute.");
@@ -65,25 +63,31 @@ export function Roster({ auth, trip, onChanged }: { auth: Auth; trip: Trip; onCh
         </h2>
         <ul aria-label="Travelers" className="mt-2 divide-y divide-line">
           {travelers.map((traveler) => (
-            <TravelerRow key={traveler.id} traveler={traveler} send={send} />
+            <TravelerRow
+              key={traveler.id}
+              traveler={traveler}
+              change={(change) => send(() => api.changeTraveler(traveler.id, change))}
+              remove={() => send(() => api.deleteTraveler(traveler.id))}
+            />
           ))}
         </ul>
         {problem && <Problem>{problem}</Problem>}
       </section>
-      <AddTraveler add={(name, email) => send("POST", "", { name, email })} />
+      <AddTraveler add={(name, email) => send(() => api.addTraveler({ name, email }))} />
     </>
   );
 }
 
 function TravelerRow({
   traveler,
-  send,
+  change,
+  remove,
 }: {
   traveler: RosterTraveler;
-  send: (method: "PATCH" | "DELETE", path: string, body?: object) => Promise<boolean>;
+  change: (change: TravelerChange) => Promise<boolean>;
+  remove: () => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState<"name" | "email" | null>(null);
-  const change = (body: object) => send("PATCH", `/${traveler.id}`, body);
   // The Conductor is always signed in, so says Conductor instead.
   const detail = [
     traveler.email,
@@ -176,7 +180,7 @@ function TravelerRow({
           aria-label={`Delete ${traveler.name}`}
           onClick={() => {
             const ask = `Delete ${traveler.name}? They'll be gone from this Trip for good. Only someone added by mistake, with no Shares or Repayments, can be deleted.`;
-            if (window.confirm(ask)) send("DELETE", `/${traveler.id}`);
+            if (window.confirm(ask)) remove();
           }}
           className={smallButton}
         >

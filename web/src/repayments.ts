@@ -15,6 +15,12 @@ export type Repayment = {
 /** A Repayment as the Conductor sees it: also who it was from. */
 export type ConductorRepayment = Repayment & { travelerId: string; name: string };
 
+/** A Repayment the viewer sent, as they see it: who it went to. */
+export type SentRepayment = Repayment & { sentTo: { travelerId: string; name: string } };
+
+/** What GET .../repayments lists: every Repayment the viewer received (with who from) or sent (with who to). */
+export type ListedRepayment = ConductorRepayment | SentRepayment;
+
 /** What the app sends to record or edit a Repayment. */
 export type RepaymentRequest = Omit<Repayment, "id" | "lastUpdated"> & { travelerId: string };
 
@@ -39,3 +45,7 @@ export type MyBalance = {
 
 /** A Repayment on the Balance card: one they sent the Conductor, or one the Conductor sent them, with who from. */
 export type BalanceRepayment = Repayment & { travelerId?: string; name?: string };
+
+/** What GET .../lines answers: the viewer's line with each person they've shared money with.
+ * Worked out by the API on every read, never stored. Positive: the viewer owes them. Negative: they owe the viewer. */
+export type Line = { travelerId: string; name: string; balance: number };

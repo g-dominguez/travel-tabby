@@ -1,28 +1,26 @@
 import { useEffect, useState } from "react";
-import { apiGet, SignedOut } from "./api";
-import type { Auth } from "./auth";
 import { CategoryGroups } from "./CategoryGroups";
 import { BookingRef } from "./ExpenseList";
 import { formatAmount, type MyExpenses as MyExpensesData, type TravelerExpense } from "./expenses";
 import { Loading, Problem } from "./ui";
-import { formatDate, formatMoment, type Trip } from "./trips";
+import { formatDate, formatMoment } from "./trips";
+import { SignedOut, type TripCalls } from "./tripApi";
 
 /**
  * A Traveler's Expenses tab: only the Expenses they have a Share in, each with its total and their
  * Share. Category chips filter the list; with "All" it's grouped by Category, each heading with the
  * Traveler's Shares in it added up. Read-only.
  */
-export function MyExpenses({ auth, trip, onSignedOut }: { auth: Auth; trip: Trip; onSignedOut: () => void }) {
+export function MyExpenses({ api, onSignedOut }: { api: TripCalls; onSignedOut: () => void }) {
   const [state, setState] = useState<{ kind: "loading" } | { kind: "error" } | ({ kind: "ok" } & MyExpensesData)>({
     kind: "loading",
   });
-  const path = `/api/trips/${trip.id}/expenses`;
-
   useEffect(() => {
-    apiGet<MyExpensesData>(auth, path)
+    api
+      .myExpenses()
       .then((data) => setState({ kind: "ok", ...data }))
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
-  }, [auth, path, onSignedOut]);
+  }, [api, onSignedOut]);
 
   if (state.kind === "loading") return <Loading>Loading Expenses…</Loading>;
   if (state.kind === "error") return <Problem>Couldn't load your Expenses.</Problem>;

@@ -6,7 +6,7 @@ import { card, fieldLabel, input, label, primaryButton, Problem, textButton } fr
 import { formatDay } from "./trips";
 
 /** A Personal Note on the Notes timeline, as the API sends it (see handler.py). */
-type Note = {
+export type Note = {
   id: string;
   authorId: string;
   authorName: string;
@@ -19,7 +19,7 @@ type Note = {
 };
 
 /** The API's answer about the Personal Notes on the Trip, a Stop or a Plan: the timeline, oldest first, and what this person may do. */
-type Notes = { you: { id: string; canWrite: boolean }; notes: Note[] };
+export type Notes = { you: { id: string; canWrite: boolean }; notes: Note[] };
 
 /** The heading level that fits where the notes are: on Home, a Stop's name, or a Plan's day. */
 type Heading = "h2" | "h4" | "h5";

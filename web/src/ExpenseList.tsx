@@ -1,6 +1,4 @@
 import { type FormEvent, useEffect, useId, useState } from "react";
-import { apiDelete, apiGet, apiSend, NotFound, Refused, SignedOut } from "./api";
-import type { Auth } from "./auth";
 import { CategoryGroups } from "./CategoryGroups";
 import {
   CATEGORIES,
@@ -19,6 +17,7 @@ import {
 import type { Plan } from "./plans";
 import type { Stop } from "./stops";
 import { formatDate, formatDay, formatMoment, type RosterTraveler, type Trip } from "./trips";
+import { NotFound, Refused, SignedOut, type TripCalls } from "./tripApi";
 import {
   card,
   fieldLabel,
@@ -46,13 +45,16 @@ type State =
  * Adding or editing one shows its form in place of the list.
  */
 export function Expenses({
-  auth,
+  api,
   trip,
+  demo = false,
   onSignedOut,
   onChanged,
 }: {
-  auth: Auth;
+  api: TripCalls;
   trip: Trip;
+  /** On the demo stage: the form also offers sample confirmations, for visitors with none of their own to paste. */
+  demo?: boolean;
   onSignedOut: () => void;
   /** After an Expense is added, edited or deleted: the Dashboard's figures have changed. */
   onChanged: () => void;
@@ -60,7 +62,6 @@ export function Expenses({
   const [state, setState] = useState<State>({ kind: "loading" });
   const headingId = useId();
   const [problem, setProblem] = useState<string | null>(null);
-  const path = `/api/trips/${trip.id}/expenses`;
   const travelers = trip.travelers ?? [];
   const [drafts, setDrafts] = useState<ExpenseDraft[]>([]);
   const [showDrafts, setShowDrafts] = useState(false);
@@ -71,23 +72,26 @@ export function Expenses({
 
   useEffect(() => {
     // The picker is extra: if the itinerary can't be loaded, Expenses still save, keeping any link they had.
-    Promise.all([apiGet<{ stops: Stop[] }>(auth, `/api/trips/${trip.id}/stops`), apiGet<{ plans: Plan[] }>(auth, `/api/trips/${trip.id}/plans`)])
-      .then(([{ stops }, { plans }]) => setItinerary({ stops, plans }))
+    api
+      .itinerary()
+      .then(setItinerary)
       .catch(() => setItinerary(null));
-  }, [auth, trip.id]);
+  }, [api]);
 
   useEffect(() => {
-    apiGet<{ expenses: Expense[] }>(auth, path)
-      .then(({ expenses }) => setState({ kind: "ok", expenses, editing: null }))
+    api
+      .expenses()
+      .then((expenses) => setState({ kind: "ok", expenses, editing: null }))
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
-  }, [auth, path, onSignedOut]);
+  }, [api, onSignedOut]);
 
   useEffect(() => {
     // Drafts are extra: if they can't be loaded, the Expenses still show, and they're there next time.
-    apiGet<{ drafts: ExpenseDraft[] }>(auth, `/api/trips/${trip.id}/drafts`)
-      .then(({ drafts }) => setDrafts(drafts))
+    api
+      .drafts()
+      .then(setDrafts)
       .catch(() => setDrafts([]));
-  }, [auth, trip.id, draftsChanged]);
+  }, [api, draftsChanged]);
 
   if (state.kind === "loading") return <Loading>Loading Expenses…</Loading>;
   if (state.kind === "error") return <Problem>Couldn't load the Expenses.</Problem>;
@@ -102,16 +106,16 @@ export function Expenses({
 
   async function save(request: ExpenseRequest) {
     if (editingExpense) {
-      const saved = await apiSend<Expense>(auth, "PUT", `${path}/${editingExpense.id}`, request);
+      const saved = await api.editExpense(editingExpense.id, request);
       show(expenses.map((e) => (e.id === saved.id ? saved : e)));
     } else {
-      show([await apiSend<Expense>(auth, "POST", path, request), ...expenses]);
+      show([await api.addExpense(request), ...expenses]);
     }
   }
 
   /** Save the draft being reviewed: the API makes the Expense and deletes the draft together. */
   async function saveDraft(draft: ExpenseDraft, request: ExpenseRequest) {
-    const saved = await draftGone(apiSend<Expense>(auth, "POST", `/api/trips/${trip.id}/drafts/${draft.id}/save`, request));
+    const saved = await draftGone(api.saveDraft(draft.id, request));
     setDrafts(drafts.filter((d) => d.id !== draft.id));
     setDraftsChanged((n) => n + 1);
     show([saved, ...expenses]);
@@ -119,7 +123,7 @@ export function Expenses({
 
   /** Discard the draft being reviewed. */
   async function discardDraft(draft: ExpenseDraft) {
-    await draftGone(apiDelete(auth, `/api/trips/${trip.id}/drafts/${draft.id}`));
+    await draftGone(api.discardDraft(draft.id));
     setDrafts(drafts.filter((d) => d.id !== draft.id));
     setDraftsChanged((n) => n + 1);
     if (state.kind === "ok") setState({ ...state, reviewing: undefined });
@@ -127,18 +131,18 @@ export function Expenses({
 
   async function splitOf(request: SplitRequest): Promise<Share[]> {
     const body = editingExpense ? { ...request, expenseId: editingExpense.id } : request;
-    return (await apiSend<{ shares: Share[] }>(auth, "POST", `${path}/split`, body)).shares;
+    return api.splitExpense(body);
   }
 
   async function readConfirmation(request: ExtractRequest): Promise<Draft> {
-    return apiSend<Draft>(auth, "POST", `${path}/extract`, request);
+    return api.extractExpense(request);
   }
 
   async function remove(expense: Expense) {
     if (!window.confirm(`Delete ${expense.description}? Its Shares go too.`)) return;
     setProblem(null);
     try {
-      await apiDelete(auth, `${path}/${expense.id}`);
+      await api.deleteExpense(expense.id);
       show(expenses.filter((e) => e.id !== expense.id));
     } catch (error) {
       if (error instanceof SignedOut) return onSignedOut();
@@ -172,7 +176,7 @@ export function Expenses({
           // Only when adding: an Expense being edited already has its details.
           readConfirmation={editingExpense ? undefined : readConfirmation}
           // The demo also offers samples, for visitors with no confirmation email of their own to paste.
-          samples={auth.demoUsers ? SAMPLES : undefined}
+          samples={demo ? SAMPLES : undefined}
           onSubmit={save}
           onCancel={() => setState({ ...state, editing: null })}
         />

@@ -14,8 +14,10 @@ from travel_tabby_api.trip_details import BadRequest
 
 DEMO_CONDUCTOR = "conductor@demo.example.com"
 DEMO_TRAVELER = "traveler@demo.example.com"
+DEMO_SECOND_TRAVELER = "traveler2@demo.example.com"
 CONDUCTOR = {"sub": "sub-1", "email": DEMO_CONDUCTOR, "email_verified": "true"}
 TRAVELER = {"sub": "sub-2", "email": DEMO_TRAVELER, "email_verified": "true"}
+SECOND_TRAVELER = {"sub": "sub-3", "email": DEMO_SECOND_TRAVELER, "email_verified": "true"}
 TODAY = date(2027, 3, 1)
 
 
@@ -24,6 +26,7 @@ def demo_stage(monkeypatch, table: str, accounts: FakeAccounts):
     monkeypatch.setenv("STAGE", "demo")
     monkeypatch.setenv("DEMO_CONDUCTOR_EMAIL", DEMO_CONDUCTOR)
     monkeypatch.setenv("DEMO_TRAVELER_EMAIL", DEMO_TRAVELER)
+    monkeypatch.setenv("DEMO_SECOND_TRAVELER_EMAIL", DEMO_SECOND_TRAVELER)
     monkeypatch.setenv("CONDUCTOR_EMAILS", DEMO_CONDUCTOR)
 
 
@@ -69,17 +72,75 @@ def test_the_demo_traveler_sees_their_own_expenses_and_balance(api: Api):
     expenses = api("GET", f"/api/trips/{trip_id}/expenses", claims=TRAVELER).body["expenses"]
     balance = api("GET", f"/api/trips/{trip_id}/balance", claims=TRAVELER).body
 
-    # Every Expense Jamie has a Share in; not Theo's checked bag.
+    # Every Expense Jamie paid or has a Share in; not Theo's checked bag or Priya's Lisboa Cards.
     assert sorted(e["description"] for e in expenses) == [
         "Apartment in Alfama, 4 nights",
         "Award flights: taxes and fees",
         "Douro Valley wine tour",
         "Guesthouse in Porto, 3 nights",
+        "Gulbenkian Museum tickets",
         "Lisbon to Porto train",
+        "Planning dinner at Tasca do Bairro",
         "Sintra palace tickets",
     ]
     assert (balance["totalShares"], balance["totalRepaid"], balance["balance"]) == (810_61, 400_00, 410_61)
     assert [r["amount"] for r in balance["repayments"]] == [400_00]
+
+
+# ADR 0012: Expenses Travelers paid, and a Repayment between two Travelers.
+
+
+def lines(api: Api, claims: dict) -> dict[str, int]:
+    """This demo user's line with each person, by name: positive when they owe that person."""
+    trip_id = demo_trip(api, claims)
+    return {line["name"]: line["balance"] for line in api("GET", f"/api/trips/{trip_id}/lines", claims=claims).body["lines"]}
+
+
+def test_the_demo_traveler_sees_lines_both_ways_and_one_settled_up(api: Api):
+    demo_seed.reset(TODAY)
+
+    # Worked out by hand: Jamie paid the dinner (28.20 each for Jamie, Priya and Omar), Lena paid
+    # the museum (18.00 each for Lena, Jamie and Priya), and Omar repaid Jamie his 28.20.
+    assert lines(api, TRAVELER) == {
+        "Morgan": 410_61,  # Jamie owes the Conductor, as before
+        "Lena": 18_00,  # Jamie owes Lena
+        "Priya": -28_20,  # Priya owes Jamie
+        "Omar": 0,  # settled up
+    }
+
+
+def test_the_second_demo_traveler_sees_the_other_side_of_jamies_line(api: Api):
+    demo_seed.reset(TODAY)
+
+    assert lines(api, SECOND_TRAVELER) == {
+        "Morgan": 0,  # Priya is settled up with the Conductor to the cent
+        "Jamie": 28_20,  # the other side of Jamie's line
+        "Lena": 18_00,
+        "Omar": -41_00,  # Priya paid the Lisboa Cards: 41.00 each
+        "Theo": -41_00,
+    }
+
+
+def test_the_conductor_sees_none_of_the_expenses_travelers_paid_without_them(api: Api):
+    demo_seed.reset(TODAY)
+
+    trip_id = demo_trip(api, CONDUCTOR)
+    seen = {e["description"] for e in api("GET", f"/api/trips/{trip_id}/expenses", claims=CONDUCTOR).body["expenses"]}
+
+    assert not seen & {"Planning dinner at Tasca do Bairro", "Gulbenkian Museum tickets", "Lisboa Cards, 72 hours"}
+    assert "Dinner" not in [r["note"] for r in api("GET", f"/api/trips/{trip_id}/repayments", claims=CONDUCTOR).body["repayments"]]
+
+
+def test_only_the_payer_sees_the_private_note_on_an_expense_a_traveler_paid(api: Api):
+    demo_seed.reset(TODAY)
+
+    def dinner(claims: dict) -> dict:
+        trip_id = demo_trip(api, claims)
+        expenses = api("GET", f"/api/trips/{trip_id}/expenses", claims=claims).body["expenses"]
+        return next(e for e in expenses if e["description"] == "Planning dinner at Tasca do Bairro")
+
+    assert dinner(TRAVELER)["privateNote"]
+    assert not dinner(SECOND_TRAVELER).get("privateNote")
 
 
 def test_a_reset_wipes_what_visitors_did(api: Api):
@@ -128,7 +189,7 @@ def test_a_reset_makes_sure_both_demo_users_have_a_sign_in_account(api: Api, acc
     demo_seed.reset(TODAY)
 
     # Only the demo users: the made-up Travelers never sign in.
-    assert set(accounts.ids) == {DEMO_CONDUCTOR, DEMO_TRAVELER}
+    assert set(accounts.ids) == {DEMO_CONDUCTOR, DEMO_TRAVELER, DEMO_SECOND_TRAVELER}
 
 
 def test_a_reset_deletes_the_accounts_visitors_made_and_keeps_the_demo_users(api: Api, accounts: FakeAccounts):
@@ -142,7 +203,7 @@ def test_a_reset_deletes_the_accounts_visitors_made_and_keeps_the_demo_users(api
 
     summary = demo_seed.handler({}, None)
 
-    assert set(accounts.ids) == {DEMO_CONDUCTOR, DEMO_TRAVELER}
+    assert set(accounts.ids) == {DEMO_CONDUCTOR, DEMO_TRAVELER, DEMO_SECOND_TRAVELER}
     assert summary["accountsDeleted"] == 1
 
 

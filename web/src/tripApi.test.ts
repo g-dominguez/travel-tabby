@@ -3,7 +3,7 @@
  * answers become errors. Screen tests use test/memoryTripApi.ts instead (ADR 0013).
  */
 import { afterEach, expect, test, vi } from "vitest";
-import { previewing } from "./api";
+import { previewing } from "./auth";
 import type { Auth } from "./auth";
 import { NotFound, Refused, SignedOut, tripApi, type TripApi } from "./tripApi";
 

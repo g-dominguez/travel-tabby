@@ -1,6 +1,5 @@
-import { useEffect, useId, useState } from "react";
-import { apiDelete, apiGet, apiSend, NotFound, Refused, SignedOut } from "./api";
-import type { Auth } from "./auth";
+import { useEffect, useId, useMemo, useState } from "react";
+import { NotFound, type NotesTarget, Refused, SignedOut, type TripCalls } from "./tripApi";
 import { localToday } from "./today";
 import { card, fieldLabel, input, label, primaryButton, Problem, textButton } from "./ui";
 import { formatDay } from "./trips";
@@ -42,15 +41,15 @@ const FOLD_AFTER = 200;
  * preview and once deactivated.
  */
 export function PersonalNotes({
-  auth,
-  path,
+  api,
+  target,
   on,
   heading: Heading = "h2",
   onSignedOut,
 }: {
-  auth: Auth;
-  /** The notes' API path, like /api/trips/europe/notes or /api/trips/europe/stops/lisbon/notes. */
-  path: string;
+  api: TripCalls;
+  /** Whose notes: the Trip's, or one Stop's or Plan's. */
+  target: NotesTarget;
   /** What they're on, for the empty state: "the Trip", "this Stop", "this Plan". */
   on: string;
   heading?: Heading;
@@ -63,12 +62,17 @@ export function PersonalNotes({
   const [showAll, setShowAll] = useState(false);
   /** The note being saved or deleted, if any: its buttons wait until that's done. */
   const [busy, setBusy] = useState<string | null>(null);
+  // Kept while the target's parts stay the same: a parent passes a new but equal target each render,
+  // and that mustn't load the notes again.
+  const targetId = target.on === "trip" ? null : target.id;
+  const notesApi = useMemo(() => api.notes(target), [api, target.on, targetId]);
 
   useEffect(() => {
-    apiGet<Notes>(auth, path)
+    notesApi
+      .list()
       .then(setTimeline)
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setLoadProblem("Couldn't load the notes.")));
-  }, [auth, path, onSignedOut]);
+  }, [notesApi, onSignedOut]);
 
   function failed(error: unknown, fallback: string) {
     if (error instanceof SignedOut) onSignedOut();
@@ -86,7 +90,7 @@ export function PersonalNotes({
   async function add(text: string, shared: boolean): Promise<boolean> {
     setProblem(null);
     try {
-      const note = await apiSend<Note>(auth, "POST", path, { text, shared });
+      const note = await notesApi.add({ text, shared });
       setTimeline((current) => current && { ...current, notes: [...current.notes, note] });
       return true;
     } catch (error) {
@@ -100,7 +104,7 @@ export function PersonalNotes({
     setProblem(null);
     setBusy(note.id);
     try {
-      replaceNote(await apiSend<Note>(auth, "PUT", `${path}/${note.id}`, change));
+      replaceNote(await notesApi.edit(note.id, change));
       return true;
     } catch (error) {
       failed(error, "That didn't save. Try again.");
@@ -115,7 +119,7 @@ export function PersonalNotes({
     setProblem(null);
     setBusy(note.id);
     try {
-      await apiDelete(auth, `${path}/${note.id}`);
+      await notesApi.delete(note.id);
       dropNote(note.id);
     } catch (error) {
       if (error instanceof NotFound) dropNote(note.id);

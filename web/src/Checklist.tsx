@@ -1,6 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { apiDelete, apiGet, apiSend, NotFound, Refused, SignedOut } from "./api";
-import type { Auth } from "./auth";
+import { NotFound, Refused, SignedOut, type TripCalls } from "./tripApi";
 import { card, fieldLabel, hint, input, label, primaryButton, Problem, smallButton, textButton } from "./ui";
 
 /** One of your own Checklist items, as its author sees it. */
@@ -24,8 +23,7 @@ export type Checklist = {
  * see and do what: a Private item never reaches anyone but its author, only the Conductor gets
  * everyone's ticks on a Group Item, and canWrite is false in a preview and once deactivated.
  */
-export function Checklist({ auth, tripId, onSignedOut }: { auth: Auth; tripId: string; onSignedOut: () => void }) {
-  const path = `/api/trips/${tripId}/checklist`;
+export function Checklist({ api, onSignedOut }: { api: TripCalls; onSignedOut: () => void }) {
   const headingId = useId();
   const [checklist, setChecklist] = useState<Checklist | null>(null);
   const [loadProblem, setLoadProblem] = useState<string | null>(null);
@@ -35,10 +33,11 @@ export function Checklist({ auth, tripId, onSignedOut }: { auth: Auth; tripId: s
   const sharedHeadingId = useId();
 
   useEffect(() => {
-    apiGet<Checklist>(auth, path)
+    api
+      .checklist()
       .then(setChecklist)
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setLoadProblem("Couldn't load the checklist.")));
-  }, [auth, path, onSignedOut]);
+  }, [api, onSignedOut]);
 
   /** Runs one write, saying what went wrong if it didn't work. */
   async function write(run: () => Promise<void>, failed: string): Promise<boolean> {
@@ -55,7 +54,7 @@ export function Checklist({ auth, tripId, onSignedOut }: { auth: Auth; tripId: s
 
   function add(text: string, shared: boolean) {
     return write(async () => {
-      const item = await apiSend<Item>(auth, "POST", path, { text, shared });
+      const item = await api.addChecklistItem({ text, shared });
       setChecklist((current) => current && { ...current, mine: [...current.mine, item] });
     }, "That didn't save. Try again.");
   }
@@ -63,7 +62,7 @@ export function Checklist({ auth, tripId, onSignedOut }: { auth: Auth; tripId: s
   /** Saves all of one of your items again: its text, Shared or Private, and its tick. */
   function change(item: Item) {
     return write(async () => {
-      const saved = await apiSend<Item>(auth, "PUT", `${path}/${item.id}`, { text: item.text, shared: item.shared, ticked: item.ticked });
+      const saved = await api.changeChecklistItem(item.id, { text: item.text, shared: item.shared, ticked: item.ticked });
       setChecklist((current) => current && { ...current, mine: current.mine.map((i) => (i.id === saved.id ? saved : i)) });
     }, "That didn't save. Try again.");
   }
@@ -73,7 +72,7 @@ export function Checklist({ auth, tripId, onSignedOut }: { auth: Auth; tripId: s
   async function remove(id: string, onProblem: (problem: string | null) => void): Promise<boolean> {
     onProblem(null);
     try {
-      await apiDelete(auth, `${path}/${id}`);
+      await api.deleteChecklistItem(id);
     } catch (error) {
       if (error instanceof SignedOut) onSignedOut();
       else if (!(error instanceof NotFound)) onProblem(error instanceof Refused ? error.message : "That didn't delete. Try again.");
@@ -85,8 +84,6 @@ export function Checklist({ auth, tripId, onSignedOut }: { auth: Auth; tripId: s
     return true;
   }
 
-  const groupPath = `/api/trips/${tripId}/group-items`;
-
   function updateGroupItem(id: string, update: (item: GroupItem) => GroupItem) {
     setChecklist((current) => current && { ...current, groupItems: current.groupItems.map((i) => (i.id === id ? update(i) : i)) });
   }
@@ -94,7 +91,7 @@ export function Checklist({ auth, tripId, onSignedOut }: { auth: Auth; tripId: s
   /** Ticks or unticks your own copy of a Group Item, and your name in who has, if you see that. */
   function tickGroupItem(item: GroupItem, ticked: boolean) {
     return write(async () => {
-      await apiSend(auth, "PUT", `${groupPath}/${item.id}/tick`, { ticked });
+      await api.tickGroupItem(item.id, ticked);
       const you = checklist?.you.id;
       updateGroupItem(item.id, (i) => ({ ...i, ticked, travelers: i.travelers?.map((t) => (t.id === you ? { ...t, ticked } : t)) }));
     }, "That didn't save. Try again.");
@@ -102,14 +99,14 @@ export function Checklist({ auth, tripId, onSignedOut }: { auth: Auth; tripId: s
 
   function addGroupItem(text: string) {
     return write(async () => {
-      const item = await apiSend<GroupItem>(auth, "POST", groupPath, { text });
+      const item = await api.addGroupItem({ text });
       setChecklist((current) => current && { ...current, groupItems: [...current.groupItems, item] });
     }, "That didn't save. Try again.");
   }
 
   function editGroupItem(item: GroupItem, text: string) {
     return write(async () => {
-      const saved = await apiSend<GroupItem>(auth, "PUT", `${groupPath}/${item.id}`, { text });
+      const saved = await api.changeGroupItem(item.id, { text });
       updateGroupItem(item.id, () => saved);
     }, "That didn't save. Try again.");
   }
@@ -118,7 +115,7 @@ export function Checklist({ auth, tripId, onSignedOut }: { auth: Auth; tripId: s
   async function deleteGroupItem(item: GroupItem): Promise<boolean> {
     setProblem(null);
     try {
-      await apiDelete(auth, `${groupPath}/${item.id}`);
+      await api.deleteGroupItem(item.id);
     } catch (error) {
       if (error instanceof SignedOut) onSignedOut();
       else if (!(error instanceof NotFound)) setProblem(error instanceof Refused ? error.message : "That didn't delete. Try again.");

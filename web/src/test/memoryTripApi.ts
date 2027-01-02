@@ -68,6 +68,8 @@ export type MemoryTripApi = TripApi & {
   records: (tripId: string) => TripRecords;
   /** The next call to that function, on any Trip, throws this error instead (Refused, NotFound, SignedOut, ...). */
   fail: (fn: FnName, error: Error) => void;
+  /** The next call to that function, on any Trip, waits until the returned function is called: to see a screen mid-save. */
+  hold: (fn: FnName) => () => void;
   /** Every call made, in order, with its arguments. Tests check writes through records; this is for the
    * calls that store nothing, splitExpense and extractExpense. */
   calls: { name: FnName; args: unknown[] }[];
@@ -84,6 +86,7 @@ export const NOW = "2027-01-01T12:00:00+00:00";
 export function memoryTripApi({ me = { email: "olivia@example.com", isConductor: true }, trips = [] }: { me?: Me; trips?: TripSeed[] } = {}): MemoryTripApi {
   const held = new Map<string, TripRecords>(trips.map((seed) => [seed.trip.id, recordsFrom(seed)]));
   const failures = new Map<FnName, Error>();
+  const holds = new Map<FnName, Promise<void>>();
   const calls: MemoryTripApi["calls"] = [];
   let lastId = 0;
   const newId = (kind: string) => `${kind}-${++lastId}`;
@@ -104,10 +107,15 @@ export function memoryTripApi({ me = { email: "olivia@example.com", isConductor:
     };
   }
 
-  /** Runs one call: logs it, throws a planned failure, and answers a copy, a tick later, as the network would. */
+  /** Runs one call: logs it, waits if held, throws a planned failure, and answers a copy, a tick later, as the network would. */
   async function call<T>(name: FnName, args: unknown[], answer: () => T): Promise<T> {
     calls.push({ name, args });
     await Promise.resolve();
+    const held = holds.get(name);
+    if (held) {
+      holds.delete(name);
+      await held;
+    }
     const failure = failures.get(name);
     if (failure) {
       failures.delete(name);
@@ -304,8 +312,13 @@ export function memoryTripApi({ me = { email: "olivia@example.com", isConductor:
         }),
       changeChecklistItem: (itemId, item) =>
         call("changeChecklistItem", [itemId, item], () => (r().checklist.mine[find(r().checklist.mine, itemId)] = { id: itemId, ...item })),
+      // Your own item, or (by the Conductor) someone else's Shared one.
       deleteChecklistItem: (itemId) =>
-        call("deleteChecklistItem", [itemId], () => void r().checklist.mine.splice(find(r().checklist.mine, itemId), 1)),
+        call("deleteChecklistItem", [itemId], () => {
+          const { mine, shared } = r().checklist;
+          if (mine.some((i) => i.id === itemId)) mine.splice(find(mine, itemId), 1);
+          else shared.splice(find(shared, itemId), 1);
+        }),
       addGroupItem: (item) =>
         call("addGroupItem", [item], () => {
           const added: GroupItem = { id: newId("group-item"), ...item, ticked: false };
@@ -338,14 +351,28 @@ export function memoryTripApi({ me = { email: "olivia@example.com", isConductor:
       call("trips", [], (): TripSummary[] => [...held.values()].map(({ trip: { id, name, startDate, endDate } }) => ({ id, name, startDate, endDate }))),
     createTrip: (sent) =>
       call("createTrip", [sent], () => {
-        const { name, startDate, endDate, howToPay, currency = "USD" } = sent;
-        const created: Trip = { id: newId("trip"), name, startDate, endDate, howToPay, currency, roster: [], viewer: { isConductor: true }, travelers: [] };
+        const { name, startDate, endDate, howToPay, currency = "USD", conductorName } = sent;
+        // The Conductor is the Trip's first Traveler, under the name they gave.
+        const travelers = conductorName
+          ? [{ id: newId("traveler"), name: conductorName, email: me.email, isConductor: true, active: true, signIn: "signedIn" as const }]
+          : [];
+        const roster = travelers.map(({ id, name }) => ({ id, name }));
+        const created: Trip = { id: newId("trip"), name, startDate, endDate, howToPay, currency, roster, viewer: { isConductor: true }, travelers };
+        // Newest first, as the API lists them.
+        const before = [...held];
+        held.clear();
         held.set(created.id, recordsFrom({ trip: created }));
+        for (const [id, records] of before) held.set(id, records);
         return created;
       }),
     trip,
     records,
     fail: (fn, error) => void failures.set(fn, error),
+    hold: (fn) => {
+      let release = () => {};
+      holds.set(fn, new Promise<void>((resolve) => (release = resolve)));
+      return () => release();
+    },
     calls,
   };
 }

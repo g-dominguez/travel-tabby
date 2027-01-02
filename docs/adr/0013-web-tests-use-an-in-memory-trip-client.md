@@ -18,8 +18,8 @@ This ADR is there to stop rules creeping into the fake later. If a web test need
 
 **Consequences**
 
-- `tripApi.test.ts` is the only web test that fakes `fetch`. It checks each function's method and path, the ID token and `x-preview-as` headers, how the API's status codes become `SignedOut`, `Refused` and `NotFound`, and that every route in `ROUTES` has a function.
-- After a write, a screen test checks the fake's stored records (`records(tripId)`). It checks the `calls` log only for the calls that store nothing, `splitExpense` and `extractExpense`. `fail(fnName, error)` stands in for a refusal.
-- A test of one screen renders that screen with the client. A test of what happens across screens, such as the Dashboard loading again after a Repayment, renders `TripView` with the fake through its `client` prop (`test/renderTrip.tsx`).
-- Preview stays in `Auth`. TripView builds the client from `previewing(auth, id)`, and the client has no preview option of its own.
-- The money screens moved in #164. The rest (Home, Itinerary, Stop pages, Personal Notes, Checklist, Forwarding) move in #165, which also removes `api.ts`.
+- `tripApi.test.ts` is the only test of the Trip client that fakes `fetch`. It checks each function's method and path, the ID token and `x-preview-as` headers, how the API's status codes become `SignedOut`, `Refused` and `NotFound`, and that every route in `ROUTES` has a function. The only other web tests that fake `fetch` are `App.test.tsx`'s sign-in flow and Travel Scout's tests, which cover Scout's own client.
+- After a write, a screen test checks the fake's stored records (`records(tripId)`). It checks the `calls` log only for the calls that store nothing, `splitExpense` and `extractExpense`, and to show that a screen never asked for something at all. `fail(fnName, error)` stands in for a refusal, and `hold(fnName)` keeps a call waiting so a test can see the screen mid-save.
+- A test of one screen renders that screen with the client. A test of what happens across screens, such as the Dashboard loading again after a Repayment, renders `TripView` with the fake through its `client` prop (`renderTrip` in `test/renderTrip.tsx`). A test of the Trip switcher, New Trip or Sign out renders `Home` the same way (`renderHome`).
+- Preview stays in `Auth` (`previewing` in `auth.ts`). TripView builds the client from `previewing(auth, id)`, and the client has no preview option of its own. Since the fake ignores preview, a test that previews as a Traveler gives `renderTrip` or `renderHome` that Traveler's own fake in `previews`, and checks which of the two was asked.
+- The money screens moved in #164, and the rest (Home, Itinerary, Stop pages, Personal Notes, Checklist, Forwarding) in #165, which removed `api.ts`.

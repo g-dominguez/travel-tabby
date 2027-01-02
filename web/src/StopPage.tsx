@@ -1,11 +1,10 @@
 import { type FormEvent, type ReactNode, useId, useState } from "react";
-import { apiSend, Refused, SignedOut } from "./api";
-import type { Auth } from "./auth";
 import { EmptyCat } from "./Cat";
 import { PersonalNotes } from "./PersonalNotes";
 import { PlanDays, Price } from "./PlanDays";
 import type { Day } from "./plans";
 import { type GroupDetails, mapLink, type Stop } from "./stops";
+import { Refused, SignedOut, type TripCalls } from "./tripApi";
 import { dateRange, formatTime } from "./trips";
 import { card, fieldLabel, hint, input, label, primaryButton, Problem, smallButton, textButton } from "./ui";
 
@@ -18,8 +17,7 @@ import { card, fieldLabel, hint, input, label, primaryButton, Problem, smallButt
  * viewer's Share, shown when the API sends it (never to a Traveler with no Share in it).
  */
 export function StopPage({
-  auth,
-  path,
+  api,
   stop,
   days,
   canChange,
@@ -27,9 +25,7 @@ export function StopPage({
   onBack,
   onSignedOut,
 }: {
-  auth: Auth;
-  /** The Stop's API path, like /api/trips/europe/stops/lisbon. */
-  path: string;
+  api: TripCalls;
   stop: Stop;
   /** The Stop's Plans by day (plans.ts works out which ones are its). */
   days: Day[];
@@ -45,7 +41,7 @@ export function StopPage({
 
   async function save(details: GroupDetails) {
     try {
-      onSaved(await apiSend<Stop>(auth, "PUT", `${path}/group-details`, details));
+      onSaved(await api.saveGroupDetails(stop.id, details));
       setEditing(false);
     } catch (error) {
       if (error instanceof SignedOut) onSignedOut();
@@ -89,7 +85,7 @@ export function StopPage({
         </h4>
         {days.length === 0 ? <p className="mt-2 text-sm text-muted">No Plans yet.</p> : <div className="mt-2"><PlanDays days={days} /></div>}
       </section>
-      <PersonalNotes auth={auth} path={`${path}/notes`} on="this Stop" heading="h4" onSignedOut={onSignedOut} />
+      <PersonalNotes api={api} target={{ on: "stop", id: stop.id }} on="this Stop" heading="h4" onSignedOut={onSignedOut} />
     </section>
   );
 }

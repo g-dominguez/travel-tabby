@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { apiGet, apiSend, SignedOut } from "./api";
 import { scoutBriefIds } from "./scout/access";
 import { scoutApi } from "./scout/api";
 import { readScoutLink, type ScoutLink } from "./scout/link";
@@ -11,6 +10,7 @@ import { EmptyCat } from "./Cat";
 import { Content, Shell } from "./Shell";
 import { TripForm, type TripFields } from "./TripForm";
 import { card, fieldLabel, input, label, Loading, primaryButton, Problem, secondaryButton } from "./ui";
+import { SignedOut, tripApi, type TripApi } from "./tripApi";
 import { dateRange, type Trip, type TripSummary } from "./trips";
 import { TripView } from "./TripView";
 
@@ -27,6 +27,7 @@ export function Home({
   scoutApiUrl,
   scoutDemo = false,
   onSignedOut,
+  client = tripApi,
 }: {
   auth: Auth;
   /** Travel Scout's API, on the stage Scout trusts (prod). */
@@ -34,8 +35,12 @@ export function Home({
   /** The demo: a Conductor gets a sample Scout that never calls Scout (#137). */
   scoutDemo?: boolean;
   onSignedOut: () => void;
+  /** Makes the Trip client from a sign-in: tripApi, or in tests the in-memory one (test/memoryTripApi.ts). */
+  client?: (auth: Auth) => TripApi;
 }) {
   const [state, setState] = useState<State>({ kind: "loading" });
+  // Who's signed in and their Trips come through this. Each Trip builds its own, so a preview can ask as a Traveler.
+  const tripClient = useMemo(() => client(auth), [client, auth]);
   // While the Conductor previews as a Traveler, the header offers no Sign out: Exit preview is the only control there.
   const [previewing, setPreviewing] = useState(false);
   // Whether to offer the Trips | Scout switch, and which side is open (#131).
@@ -53,13 +58,13 @@ export function Home({
   };
 
   useEffect(() => {
-    Promise.all([apiGet<Me>(auth, "/api/me"), apiGet<{ trips: TripSummary[] }>(auth, "/api/trips")])
-      .then(([me, { trips }]) =>
+    Promise.all([tripClient.me(), tripClient.trips()])
+      .then(([me, trips]) =>
         // The API lists Trips newest first, so the first is the most recent.
         setState({ kind: "ok", me, trips, openTripId: trips[0]?.id ?? null, creating: false }),
       )
       .catch((error) => (error instanceof SignedOut ? onSignedOut() : setState({ kind: "error" })));
-  }, [auth, onSignedOut]);
+  }, [tripClient, onSignedOut]);
 
   // Where Scout's screens get their Briefs: Scout's API, or in the demo the made-up ones bundled with the app.
   const api = useMemo(
@@ -116,7 +121,7 @@ export function Home({
   }
 
   async function create(fields: TripFields) {
-    const trip = await apiSend<Trip>(auth, "POST", "/api/trips", fields);
+    const trip = await tripClient.createTrip(fields);
     setState((s) => (s.kind === "ok" ? { ...s, trips: [trip, ...s.trips], openTripId: trip.id, creating: false } : s));
   }
 
@@ -185,6 +190,7 @@ export function Home({
       onChanged={onTripChanged}
       onPreviewing={setPreviewing}
       tripControls={tripControls}
+      client={client}
     />
   ) : (
     <Content>

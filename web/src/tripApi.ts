@@ -149,7 +149,7 @@ export type TripApi = {
 
 /**
  * The client over HTTP, with the signed-in person's ID token on every request. With a preview's
- * Auth (previewing in api.ts), every request asks the API to answer as that Traveler would see it.
+ * Auth (previewing in auth.ts), every request asks the API to answer as that Traveler would see it.
  */
 export function tripApi(auth: Auth): TripApi {
   const get = <T>(path: string) => request<T>(auth, "GET", path);
@@ -244,9 +244,9 @@ export function tripApi(auth: Auth): TripApi {
 /**
  * One request to our API, its answer read as JSON. Throws SignedOut on 401, Refused with the API's
  * reason on 400 or 403 (and on 429 or 503 when the API gave one), NotFound on 404, and an Error
- * on any other failure. Exported only for api.ts, until #165 moves the last screens onto tripApi.
+ * on any other failure.
  */
-export async function request<T>(auth: Auth, method: string, path: string, body?: object): Promise<T> {
+async function request<T>(auth: Auth, method: string, path: string, body?: object): Promise<T> {
   const token = await auth.idToken();
   if (!token) throw new SignedOut();
   const headers: Record<string, string> = { authorization: `Bearer ${token}` };

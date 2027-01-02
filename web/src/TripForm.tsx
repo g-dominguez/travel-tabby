@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { Refused } from "./api";
+import { Refused } from "./tripApi";
 import type { Trip } from "./trips";
 import { card, fieldLabel, hint, input, primaryButton, Problem, textButton } from "./ui";
 

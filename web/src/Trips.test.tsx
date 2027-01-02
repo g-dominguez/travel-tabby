@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { App } from "./App";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { memoryTripApi } from "./test/memoryTripApi";
+import { renderHome } from "./test/renderTrip";
 import { openTab } from "./testing";
-
-const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
+import { Refused } from "./tripApi";
 
 type Trip = {
   id: string;
@@ -12,7 +12,7 @@ type Trip = {
   endDate: string;
   currency: string;
   howToPay: string;
-  roster: { name: string }[];
+  roster: { id: string; name: string }[];
   viewer: { isConductor: boolean };
   travelers?: RosterTraveler[];
 };
@@ -34,63 +34,25 @@ function trip(id: string, name: string, overrides: Partial<Trip> = {}): Trip {
     endDate: "2027-06-15",
     currency: "USD",
     howToPay: "Venmo @olivia",
-    roster: [{ name: "Olivia" }, { name: "Theo" }],
+    roster: [{ id: "t0", name: "Olivia" }, { id: "t1", name: "Theo" }],
     viewer: { isConductor: true },
     ...overrides,
   };
 }
 
-/** Already signed in: a stored, unexpired ID token. */
-function signedIn() {
-  const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
-  localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
-}
-
-/** Stands in for our API. `trips` is newest first, as the API lists them. */
+/** Signed in as Olivia, on the in-memory client. `trips` is newest first, as the API lists them. */
 function fakeApi({ trips = [] as Trip[], isConductor = true } = {}) {
-  const sent: { method: string; url: string; body: any }[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init: RequestInit = {}) => {
-      const method = init.method ?? "GET";
-      const body = init.body ? JSON.parse(String(init.body)) : undefined;
-      if (url === "/config.json") return Response.json(CONFIG);
-      sent.push({ method, url, body });
-      if (url === "/api/me") return Response.json({ email: "olivia@example.com", isConductor });
-      if (url === "/api/trips" && method === "GET") {
-        return Response.json({
-          trips: trips.map(({ id, name, startDate, endDate }) => ({ id, name, startDate, endDate })),
-        });
-      }
-      if (url === "/api/trips" && method === "POST") {
-        if (!body.name) return Response.json({ error: "name is required" }, { status: 400 });
-        const { conductorName, ...details } = body;
-        const created = trip("new-trip", body.name, { ...details, roster: [{ name: conductorName }] });
-        trips.unshift(created);
-        return Response.json(created, { status: 201 });
-      }
-      if (url.endsWith("/expenses") && method === "GET") {
-        // Like the real API: a Traveler who isn't the Conductor also gets their by-Category breakdown.
-        return Response.json(isConductor ? { expenses: [] } : { expenses: [], byCategory: [] });
-      }
-      if (url.endsWith("/repayments") && method === "GET") return Response.json({ repayments: [] });
-      if (url.endsWith("/forwarding") && method === "GET") return Response.json({ address: null, receivesEmail: true });
-      if (url.endsWith("/notes") && method === "GET") return Response.json({ you: { id: "t0", canWrite: true }, notes: [] });
-      if (url.endsWith("/checklist") && method === "GET") return Response.json({ you: { id: "t0", canWrite: true, canManageGroupItems: false }, mine: [], shared: [], groupItems: [] });
-      if (url.endsWith("/dashboard") && method === "GET") return Response.json({ totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 }, travelers: [] });
-      if (url.endsWith("/balance") && method === "GET") {
-        return Response.json({ totalShares: 0, totalRepaid: 0, balance: 0, howToPay: "", repayments: [] });
-      }
-      const found = trips.find((t) => url === `/api/trips/${t.id}`);
-      if (found && method === "GET") return Response.json(found);
-      if (found && method === "PATCH") {
-        Object.assign(found, body);
-        return Response.json(found);
-      }
-      return Response.json({ error: "not found" }, { status: 404 });
-    }),
-  );
-  return { sent };
+  const api = memoryTripApi({
+    me: { email: "olivia@example.com", isConductor },
+    trips: trips.map((trip) => ({
+      trip,
+      notes: { you: { id: "t0", canWrite: true } },
+      checklist: { you: { id: "t0", canWrite: true, canManageGroupItems: false }, mine: [], shared: [] },
+      derived: { balance: { totalShares: 0, totalRepaid: 0, conductorShares: 0, conductorRepaid: 0, balance: 0, howToPay: "", repayments: [] } },
+    })),
+  });
+  renderHome(api);
+  return api;
 }
 
 /** Waits for a Trip to open: its name in the header, and nothing left loading. */
@@ -103,15 +65,10 @@ function fill(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 
-beforeEach(() => {
-  localStorage.clear();
-  signedIn();
-});
 afterEach(() => vi.unstubAllGlobals());
 
 test("a Conductor with no Trips creates one and lands on it", async () => {
-  const { sent } = fakeApi();
-  render(<App />);
+  const api = fakeApi();
 
   expect(await screen.findByText("No Trips yet.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Create a Trip" }));
@@ -124,19 +81,20 @@ test("a Conductor with no Trips creates one and lands on it", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Create Trip" }));
 
   expect(await screen.findByRole("heading", { name: "Europe 2027" })).toBeInTheDocument();
-  expect(sent.find((c) => c.method === "POST")?.body).toEqual({
+  const [created] = await api.trips();
+  expect(api.records(created.id).trip).toMatchObject({
     name: "Europe 2027",
     startDate: "2027-06-01",
     endDate: "2027-06-15",
     currency: "USD",
     howToPay: "Venmo @olivia",
-    conductorName: "Olivia",
+    roster: [{ name: "Olivia" }],
   });
 });
 
 test("the API's reason is shown when a Trip can't be created", async () => {
-  fakeApi();
-  render(<App />);
+  const api = fakeApi();
+  api.fail("createTrip", new Refused("name is required"));
   fireEvent.click(await screen.findByRole("button", { name: "Create a Trip" }));
   fill("Start date", "2027-06-01");
   fill("End date", "2027-06-15");
@@ -145,11 +103,11 @@ test("the API's reason is shown when a Trip can't be created", async () => {
   fireEvent.submit(screen.getByRole("button", { name: "Create Trip" }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("name is required");
+  expect(await api.trips()).toEqual([]);
 });
 
 test("someone who isn't a Conductor can't start creating a Trip", async () => {
   fakeApi({ isConductor: false });
-  render(<App />);
 
   expect(await screen.findByText("No Trips yet.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Create a Trip" })).not.toBeInTheDocument();
@@ -157,7 +115,6 @@ test("someone who isn't a Conductor can't start creating a Trip", async () => {
 
 test("opens on the most recent Trip and shows its details and roster", async () => {
   fakeApi({ trips: [trip("japan", "Japan 2028"), trip("europe", "Europe 2027")] });
-  render(<App />);
 
   await tripOpened("Japan 2028");
   await openTab("Trip");
@@ -171,7 +128,6 @@ test("opens on the most recent Trip and shows its details and roster", async () 
 
 test("the Trip switcher appears only for someone on more than one Trip, and switches", async () => {
   fakeApi({ trips: [trip("japan", "Japan 2028"), trip("europe", "Europe 2027")] });
-  render(<App />);
 
   fireEvent.change(await screen.findByLabelText("Trip"), { target: { value: "europe" } });
 
@@ -180,15 +136,13 @@ test("the Trip switcher appears only for someone on more than one Trip, and swit
 
 test("no Trip switcher for someone on one Trip", async () => {
   fakeApi({ trips: [trip("europe", "Europe 2027")] });
-  render(<App />);
 
   await tripOpened("Europe 2027");
   expect(screen.queryByLabelText("Trip")).not.toBeInTheDocument();
 });
 
 test("the Conductor edits a Trip's details, but not its currency", async () => {
-  const { sent } = fakeApi({ trips: [trip("europe", "Europe 2027")] });
-  render(<App />);
+  const api = fakeApi({ trips: [trip("europe", "Europe 2027")] });
   await openTab("Trip");
   fireEvent.click(await screen.findByRole("button", { name: "Edit Trip" }));
 
@@ -199,21 +153,14 @@ test("the Conductor edits a Trip's details, but not its currency", async () => {
 
   expect(await screen.findByRole("heading", { name: "Europe 2027 (final)" })).toBeInTheDocument();
   expect(screen.getByText("Zelle olivia@example.com")).toBeInTheDocument();
-  expect(sent.find((c) => c.method === "PATCH")).toEqual({
-    method: "PATCH",
-    url: "/api/trips/europe",
-    body: {
-      name: "Europe 2027 (final)",
-      startDate: "2027-06-01",
-      endDate: "2027-06-15",
-      howToPay: "Zelle olivia@example.com",
-    },
+  expect(api.records("europe").trip).toEqual({
+    ...trip("europe", "Europe 2027 (final)"),
+    howToPay: "Zelle olivia@example.com",
   });
 });
 
 test("a Traveler who isn't the Conductor sees no way to edit the Trip", async () => {
   fakeApi({ trips: [trip("europe", "Europe 2027", { viewer: { isConductor: false } })], isConductor: false });
-  render(<App />);
 
   await tripOpened("Europe 2027");
   // On any tab, shown or not.
@@ -224,7 +171,6 @@ test("a Traveler who isn't the Conductor sees no way to edit the Trip", async ()
 
 test("a Traveler has no Trip tab, so no roster and no way to change it", async () => {
   fakeApi({ trips: [trip("europe", "Europe 2027", { viewer: { isConductor: false } })], isConductor: false });
-  render(<App />);
 
   await tripOpened("Europe 2027");
   const tabs = screen.getByRole("navigation", { name: "Screens" });

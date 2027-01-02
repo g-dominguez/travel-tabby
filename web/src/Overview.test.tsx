@@ -1,11 +1,10 @@
 // Home and the Dashboard overview (ADR 0008, issue 88): the first screen answers "where are we
 // and what's next", with the money just below. The date rules themselves are in today.test.ts.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { App } from "./App";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { memoryTripApi } from "./test/memoryTripApi";
+import { renderTrip } from "./test/renderTrip";
 import { openTab } from "./testing";
-
-const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
 
 const LISBON = { id: "lisbon", name: "Lisbon", arrivalDate: "2027-06-01", departureDate: "2027-06-05", groupDetails: {} };
 const PORTO = {
@@ -21,10 +20,8 @@ const PLANS = [
   { id: "train", title: "Train to Porto", date: "2027-06-05", time: "09:00", travel: true },
 ];
 
-/** Signed in to Europe 2027 (June 1 to 15), as its Conductor or as Theo, a Traveler. Stands in for our API. */
+/** Europe 2027 (June 1 to 15), as its Conductor or as Theo, a Traveler, on the in-memory client. */
 function fakeApi({ isConductor }: { isConductor: boolean }) {
-  const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
-  localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
   const trip = {
     id: "europe",
     name: "Europe 2027",
@@ -32,47 +29,28 @@ function fakeApi({ isConductor }: { isConductor: boolean }) {
     endDate: "2027-06-15",
     currency: "USD",
     howToPay: "Venmo @olivia",
-    roster: [{ name: "Olivia" }, { name: "Theo" }],
+    roster: [{ id: "olivia", name: "Olivia" }, { id: "theo", name: "Theo" }],
     viewer: { isConductor },
     ...(isConductor && {
       travelers: [
-        { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true, signIn: "signedIn" },
-        { id: "theo", name: "Theo", email: "theo@example.com", isConductor: false, active: true, signIn: "signedIn" },
+        { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true, signIn: "signedIn" as const },
+        { id: "theo", name: "Theo", email: "theo@example.com", isConductor: false, active: true, signIn: "signedIn" as const },
       ],
     }),
   };
-  let stops = [LISBON, PORTO];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === "/config.json") return Response.json(CONFIG);
-      const deleting = init?.method === "DELETE" && url.match(/^\/api\/trips\/europe\/stops\/(\w+)$/);
-      if (deleting) {
-        stops = stops.filter((s) => s.id !== deleting[1]);
-        return Response.json({ deleted: deleting[1] });
-      }
-      if (/^\/api\/trips\/europe\/stops\/\w+\/deleting$/.test(url)) return Response.json({ personalNotes: 0 });
-      if (url === "/api/me") return Response.json({ email: "someone@example.com", isConductor });
-      if (url === "/api/trips") return Response.json({ trips: [trip] });
-      if (url === "/api/trips/europe") return Response.json(trip);
-      if (url === "/api/trips/europe/stops") return Response.json({ stops });
-      if (url === "/api/trips/europe/plans") return Response.json({ plans: PLANS });
-      if (url === "/api/trips/europe/expenses") return Response.json({ expenses: [], byCategory: [] });
-      if (url === "/api/trips/europe/repayments") return Response.json({ repayments: [] });
-      if (url === "/api/trips/europe/forwarding") return Response.json({ address: null });
-      if (url === "/api/trips/europe/notes") return Response.json({ you: { id: "me", canWrite: true }, notes: [] });
-      if (url === "/api/trips/europe/checklist")
-        return Response.json({ you: { id: "me", canWrite: true, canManageGroupItems: isConductor }, mine: [], shared: [], groupItems: [] });
-      if (url === "/api/trips/europe/balance")
-        return Response.json({ totalShares: 100_00, totalRepaid: 0, balance: 100_00, howToPay: "", repayments: [] });
-      if (url === "/api/trips/europe/dashboard")
-        return Response.json({
-          totals: { totalCharged: 0, conductorShares: 0, owedByOthers: 0, received: 0, outstanding: 0 },
-          travelers: [],
-        });
-      return Response.json({ error: "not found" }, { status: 404 });
-    }),
-  );
+  const api = memoryTripApi({
+    trips: [
+      {
+        trip,
+        stops: [LISBON, PORTO],
+        plans: PLANS,
+        notes: { you: { id: "me", canWrite: true } },
+        checklist: { you: { id: "me", canWrite: true, canManageGroupItems: isConductor }, mine: [], shared: [] },
+        derived: { balance: { totalShares: 100_00, totalRepaid: 0, conductorShares: 0, conductorRepaid: 0, balance: 100_00, howToPay: "", repayments: [] } },
+      },
+    ],
+  });
+  renderTrip(api);
 }
 
 /** Sets the date on the phone: a local time, as the phone's clock shows it. */
@@ -87,7 +65,6 @@ async function tabNames() {
   return within(tabs).getAllByRole("button").map((b) => b.textContent);
 }
 
-beforeEach(() => localStorage.clear());
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -96,7 +73,6 @@ afterEach(() => {
 test("a Traveler's tabs are Home, Itinerary and Expenses, opening on Home, with their Balance on Expenses", async () => {
   today(2027, 5, 20);
   fakeApi({ isConductor: false });
-  render(<App />);
 
   expect(await tabNames()).toEqual(["Home", "Itinerary", "Expenses"]);
   const home = await screen.findByRole("region", { name: "Home" });
@@ -107,7 +83,6 @@ test("a Traveler's tabs are Home, Itinerary and Expenses, opening on Home, with 
 test("the Conductor's tabs are Home, Itinerary, Expenses, Repayments and Trip", async () => {
   today(2027, 5, 20);
   fakeApi({ isConductor: true });
-  render(<App />);
 
   expect(await tabNames()).toEqual(["Home", "Itinerary", "Expenses", "Repayments", "Trip"]);
 });
@@ -121,7 +96,6 @@ function stopNames(home: HTMLElement) {
 test("before the Trip, Home shows the party cats, then its dates, a countdown and the Stops, then the notes and Checklist", async () => {
   today(2027, 5, 20);
   fakeApi({ isConductor: false });
-  render(<App />);
 
   const home = await screen.findByRole("region", { name: "Home" });
   const overview = await within(home).findByRole("region", { name: "Overview" });
@@ -140,7 +114,6 @@ test("before the Trip, Home shows the party cats, then its dates, a countdown an
 test("during the Trip, Home opens with Today: the current Stop and today's Plans, with the Stops below", async () => {
   today(2027, 6, 3);
   fakeApi({ isConductor: false });
-  render(<App />);
 
   const home = await screen.findByRole("region", { name: "Home" });
   const todaySection = await within(home).findByRole("region", { name: "Today" });
@@ -156,7 +129,6 @@ test("during the Trip, Home opens with Today: the current Stop and today's Plans
 test("on a shared travel day, Today's Stop is the one being arrived at, with the Travel among today's Plans", async () => {
   today(2027, 6, 5);
   fakeApi({ isConductor: false });
-  render(<App />);
 
   const todaySection = await screen.findByRole("region", { name: "Today" });
   expect(within(todaySection).getByRole("button", { name: /Porto/ })).toBeVisible();
@@ -166,7 +138,6 @@ test("on a shared travel day, Today's Stop is the one being arrived at, with the
 test("tapping a Stop on Home opens its Stop page on the Itinerary tab", async () => {
   today(2027, 6, 3);
   fakeApi({ isConductor: false });
-  render(<App />);
 
   const todaySection = await screen.findByRole("region", { name: "Today" });
   fireEvent.click(within(todaySection).getByRole("button", { name: /Lisbon/ }));
@@ -186,7 +157,6 @@ test("tapping a Stop on Home opens its Stop page on the Itinerary tab", async ()
 test("after the Trip, Home shows its dates and Stops, with no countdown or Today", async () => {
   today(2027, 6, 16);
   fakeApi({ isConductor: false });
-  render(<App />);
 
   const overview = await screen.findByRole("region", { name: "Overview" });
   expect(overview).toHaveTextContent("Jun 1 – Jun 15, 2027");
@@ -198,7 +168,6 @@ test("after the Trip, Home shows its dates and Stops, with no countdown or Today
 test("the Conductor's Home is a Traveler's: the party cats, the same overview, the notes and Checklist; the money is on Expenses", async () => {
   today(2027, 6, 3);
   fakeApi({ isConductor: true });
-  render(<App />);
 
   const home = await screen.findByRole("region", { name: "Home" });
   expect(home.firstElementChild?.tagName).toBe("IMG");
@@ -228,7 +197,6 @@ test("after the Conductor changes the itinerary, Home's overview shows the chang
   today(2027, 5, 20);
   fakeApi({ isConductor: true });
   vi.stubGlobal("confirm", vi.fn(() => true));
-  render(<App />);
   const overview = await screen.findByRole("region", { name: "Overview" });
   await within(overview).findByRole("list", { name: "Stops" });
 

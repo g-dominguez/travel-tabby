@@ -1,17 +1,15 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { App } from "./App";
+import { memoryTripApi } from "./test/memoryTripApi";
+import { renderTrip } from "./test/renderTrip";
 import { openTab } from "./testing";
+import { NotFound } from "./tripApi";
 
 /*
  * The Notes timeline on the Trip, on everyone's Home (ADR 0009, ADR 0010): everyone's Shared
  * Personal Notes and your own Private ones, oldest first, grouped by day. Anyone can add any number.
  * What anyone may see or do is the API's decision; the screen shows what it's told.
  */
-
-const CONFIG = { region: "us-east-1", userPoolId: "us-east-1_test", userPoolClientId: "client-1" };
-const TRIP_ID = "europe";
-const NOTES = `/api/trips/${TRIP_ID}/notes`;
 
 type Note = {
   id: string;
@@ -34,77 +32,46 @@ function others(id: string, authorName: string, text: string, writtenAt: string 
   return { id, authorId: authorName.toLowerCase(), authorName, text, shared: true, writtenAt, canEdit: false, canDelete };
 }
 
-function signedIn() {
-  const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
-  localStorage.setItem("travel-tabby.tokens", JSON.stringify({ idToken: `h.${payload}.s`, refreshToken: "r" }));
-}
-
-/** Stands in for our API as Theo (or Olivia, the Conductor), with the notes it would keep. */
+/** One Trip as Theo (or Olivia, the Conductor), with the Trip's notes the API would keep, on the in-memory client. */
 function fakeApi({
   isConductor = false,
   canWrite = true,
   notes = [] as Note[],
-  /** How the API answers a DELETE, if not with success. */
-  deleteAnswer = null as Response | null,
-  /** Held open until the test lets it go, to see the screen while a save is on its way. */
-  saveHeld = null as Promise<void> | null,
+  /** What the API answers a delete with, if not success. */
+  deleteFails = null as Error | null,
 } = {}) {
   const you = isConductor ? "olivia" : "theo";
-  const sent: { method: string; url: string; body: unknown }[] = [];
   const trip = {
-    id: TRIP_ID,
+    id: "europe",
     name: "Europe 2027",
     startDate: "2027-06-01",
     endDate: "2027-06-15",
     currency: "USD",
     howToPay: "Venmo @olivia",
-    roster: [{ name: "Olivia" }, { name: "Theo" }, { name: "Max" }],
+    roster: [{ id: "olivia", name: "Olivia" }, { id: "theo", name: "Theo" }, { id: "max", name: "Max" }],
     viewer: { isConductor },
     ...(isConductor && {
       travelers: [
-        { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true, signIn: "signedIn" },
-        { id: "theo", name: "Theo", email: "theo@example.com", isConductor: false, active: true, signIn: "signedIn" },
+        { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true, signIn: "signedIn" as const },
+        { id: "theo", name: "Theo", email: "theo@example.com", isConductor: false, active: true, signIn: "signedIn" as const },
       ],
     }),
   };
-  let added = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init: RequestInit = {}) => {
-      const method = init.method ?? "GET";
-      if (url === "/config.json") return Response.json(CONFIG);
-      const body = init.body ? JSON.parse(init.body as string) : undefined;
-      sent.push({ method, url, body });
-      if (url === "/api/me") return Response.json({ email: `${you}@example.com`, isConductor });
-      if (url === "/api/trips") return Response.json({ trips: [trip] });
-      if (url === `/api/trips/${TRIP_ID}`) return Response.json(trip);
-      if (url === NOTES && method === "GET") return Response.json({ you: { id: you, canWrite }, notes });
-      if (url === NOTES && method === "POST") {
-        added += 1;
-        const note = { ...theos(`new-${added}`, body.text, `2027-06-0${added + 2}T09:00:00Z`), shared: body.shared };
-        notes = [...notes, note];
-        return Response.json(note, { status: 201 });
-      }
-      if (url.startsWith(`${NOTES}/`) && method === "PUT") {
-        if (saveHeld) await saveHeld;
-        const note = { ...notes.find((n) => url.endsWith(`/${n.id}`))!, ...body };
-        notes = notes.map((n) => (n.id === note.id ? note : n));
-        return Response.json(note);
-      }
-      if (url.startsWith(`${NOTES}/`) && method === "DELETE") {
-        if (deleteAnswer) return deleteAnswer;
-        notes = notes.filter((n) => !url.endsWith(`/${n.id}`));
-        return Response.json(null);
-      }
-      if (url === `/api/trips/${TRIP_ID}/checklist`) return Response.json({ you: { id: you, canWrite, canManageGroupItems: false }, mine: [], shared: [], groupItems: [] });
-      if (url.endsWith("/forwarding")) return Response.json({ address: null, receivesEmail: true });
-      // Home's Overview, above the notes.
-      if (url === `/api/trips/${TRIP_ID}/stops`) return Response.json({ stops: [] });
-      if (url === `/api/trips/${TRIP_ID}/plans`) return Response.json({ plans: [] });
-      return Response.json({ error: "not found" }, { status: 404 });
-    }),
-  );
-  return { sent };
+  const api = memoryTripApi({
+    trips: [
+      {
+        trip,
+        notes: { you: { id: you, canWrite }, on: { trip: notes } },
+        checklist: { you: { id: you, canWrite, canManageGroupItems: false }, mine: [], shared: [] },
+        derived: { balance: { totalShares: 0, totalRepaid: 0, conductorShares: 0, conductorRepaid: 0, balance: 0, howToPay: "", repayments: [] } },
+      },
+    ],
+  });
+  if (deleteFails) api.fail("notes.delete", deleteFails);
+  renderTrip(api);
+  /** The Trip's notes as the fake now holds them. */
+  const stored = () => api.records("europe").notes.on.trip;
+  return { api, stored };
 }
 
 function notesSection() {
@@ -123,8 +90,6 @@ function note(text: string) {
 const originalTimeZone = process.env.TZ;
 
 beforeEach(() => {
-  localStorage.clear();
-  signedIn();
   // Far from UTC, so a note written late on the 1st in UTC is on the 2nd here: days and times are the reader's own.
   process.env.TZ = "Pacific/Auckland";
 });
@@ -143,7 +108,6 @@ test("notes show oldest first, grouped by the reader's own day, each with its au
       theos("c", "Seat 14C", "2027-06-03T01:15:00Z", true),
     ],
   });
-  render(<App />);
   await openTab("Home");
 
   const section = await notesSection();
@@ -168,7 +132,6 @@ test("notes show oldest first, grouped by the reader's own day, each with its au
 
 test("a note's first line is its title, in bold", async () => {
   fakeApi({ notes: [theos("a", "Eurostar tickets\nCoach 7, seats 41 and 42", "2027-06-01T09:00:00Z")] });
-  render(<App />);
   await openTab("Home");
   await notesSection();
 
@@ -179,7 +142,6 @@ test("a note's first line is its title, in bold", async () => {
 test("a long note folds, with Show more", async () => {
   const rest = "Leaves St Pancras at 8:31 and gets to Paris at 11:47. ".repeat(6).trim();
   fakeApi({ notes: [theos("a", `Eurostar tickets\n${rest}`, "2027-06-01T09:00:00Z")] });
-  render(<App />);
   await openTab("Home");
   await notesSection();
 
@@ -193,7 +155,6 @@ test("a long note folds, with Show more", async () => {
 test("only the 5 most recent notes show, until the earlier ones are asked for", async () => {
   const seven = Array.from({ length: 7 }, (_, i) => others(`n${i}`, "Max", `Note number ${i + 1}`, `2027-06-01T0${i}:00:00Z`));
   fakeApi({ notes: seven });
-  render(<App />);
   await openTab("Home");
   await notesSection();
 
@@ -212,7 +173,6 @@ test("only the 5 most recent notes show, until the earlier ones are asked for", 
 
 test("your own Private notes are marked as only yours", async () => {
   fakeApi({ notes: [theos("a", "My passport number", "2027-06-01T09:00:00Z"), theos("b", "Meet at 8", "2027-06-01T10:00:00Z", true)] });
-  render(<App />);
   await openTab("Home");
   await notesSection();
 
@@ -221,8 +181,7 @@ test("your own Private notes are marked as only yours", async () => {
 });
 
 test("adding a note puts it at the bottom, Private unless shared with the Trip", async () => {
-  const { sent } = fakeApi({ notes: [others("a", "Max", "I'll bring the adapters", "2027-06-01T09:00:00Z")] });
-  render(<App />);
+  const { stored } = fakeApi({ notes: [others("a", "Max", "I'll bring the adapters", "2027-06-01T09:00:00Z")] });
   await openTab("Home");
   const section = await notesSection();
 
@@ -233,13 +192,12 @@ test("adding a note puts it at the bottom, Private unless shared with the Trip",
 
   await waitFor(async () => expect((await shownNotes()).at(-1)).toHaveTextContent("Booking ref ABC123"));
   expect(note("Booking ref ABC123")).toHaveTextContent("Private, only you");
-  expect(sent).toContainEqual({ method: "POST", url: NOTES, body: { text: "Booking ref ABC123", shared: false } });
+  expect(stored().at(-1)).toMatchObject({ text: "Booking ref ABC123", shared: false, authorId: "theo" });
   expect(within(section).getByRole("textbox", { name: "Add a note" })).toHaveValue("");
 });
 
 test("a note added with Share it with the Trip ticked is Shared", async () => {
-  const { sent } = fakeApi();
-  render(<App />);
+  const { stored } = fakeApi();
   await openTab("Home");
   const section = await notesSection();
 
@@ -247,14 +205,14 @@ test("a note added with Share it with the Trip ticked is Shared", async () => {
   fireEvent.click(within(section).getByRole("checkbox", { name: "Share it with the Trip" }));
   fireEvent.click(within(section).getByRole("button", { name: "Add" }));
 
-  await waitFor(() => expect(sent).toContainEqual({ method: "POST", url: NOTES, body: { text: "Meet at the lobby at 8", shared: true } }));
+  await waitFor(() => expect(stored()).toEqual([expect.objectContaining({ text: "Meet at the lobby at 8", shared: true })]));
+  await screen.findByText("Meet at the lobby at 8");
   expect(note("Meet at the lobby at 8")).not.toHaveTextContent("Private");
   expect(within(section).getByRole("checkbox", { name: "Share it with the Trip" })).not.toBeChecked();
 });
 
 test("there's nothing to add until something is typed", async () => {
   fakeApi();
-  render(<App />);
   await openTab("Home");
   const section = await notesSection();
 
@@ -264,10 +222,9 @@ test("there's nothing to add until something is typed", async () => {
 });
 
 test("editing a note keeps its place", async () => {
-  const { sent } = fakeApi({
+  const { stored } = fakeApi({
     notes: [theos("a", "Hotel ref ABC123", "2027-06-01T09:00:00Z"), others("b", "Max", "I'll bring the adapters", "2027-06-01T10:00:00Z")],
   });
-  render(<App />);
   await openTab("Home");
   await notesSection();
 
@@ -279,28 +236,26 @@ test("editing a note keeps its place", async () => {
 
   await waitFor(async () => expect((await shownNotes())[0]).toHaveTextContent("Hotel ref ABC124"));
   expect((await shownNotes())[1]).toHaveTextContent("I'll bring the adapters");
-  expect(sent).toContainEqual({ method: "PUT", url: `${NOTES}/a`, body: { text: "Hotel ref ABC124", shared: false } });
+  expect(stored()[0]).toEqual(theos("a", "Hotel ref ABC124", "2027-06-01T09:00:00Z"));
 });
 
 test("you switch your own note between Private and Shared", async () => {
-  const { sent } = fakeApi({ notes: [theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z")] });
-  render(<App />);
+  const { stored } = fakeApi({ notes: [theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z")] });
   await openTab("Home");
   await notesSection();
 
   fireEvent.click(within(note("Meet at the lobby at 8")).getByRole("button", { name: "Share it" }));
 
   await waitFor(() => expect(note("Meet at the lobby at 8")).not.toHaveTextContent("Private"));
-  expect(sent).toContainEqual({ method: "PUT", url: `${NOTES}/a`, body: { text: "Meet at the lobby at 8", shared: true } });
+  expect(stored()[0].shared).toBe(true);
   fireEvent.click(within(note("Meet at the lobby at 8")).getByRole("button", { name: "Make it private" }));
   await waitFor(() => expect(note("Meet at the lobby at 8")).toHaveTextContent("Private, only you"));
+  expect(stored()[0].shared).toBe(false);
 });
 
 test("while a note is switching between Private and Shared, it can't be edited", async () => {
-  let letGo = () => {};
-  const saveHeld = new Promise<void>((resolve) => (letGo = resolve));
-  fakeApi({ notes: [theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z")], saveHeld });
-  render(<App />);
+  const { api } = fakeApi({ notes: [theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z")] });
+  const letGo = api.hold("notes.edit");
   await openTab("Home");
   await notesSection();
 
@@ -312,10 +267,9 @@ test("while a note is switching between Private and Shared, it can't be edited",
 });
 
 test("you delete one of your own notes after saying you're sure, and the others stay", async () => {
-  const { sent } = fakeApi({ notes: [theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z"), theos("b", "Bring the adapter", "2027-06-01T10:00:00Z")] });
+  const { stored } = fakeApi({ notes: [theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z"), theos("b", "Bring the adapter", "2027-06-01T10:00:00Z")] });
   const confirm = vi.fn(() => true);
   vi.stubGlobal("confirm", confirm);
-  render(<App />);
   await openTab("Home");
   await notesSection();
 
@@ -324,26 +278,24 @@ test("you delete one of your own notes after saying you're sure, and the others 
   expect(confirm).toHaveBeenCalledWith("Delete your note “Meet at the lobby at 8”?");
   await waitFor(() => expect(screen.queryByText("Meet at the lobby at 8")).not.toBeInTheDocument());
   expect(screen.getByText("Bring the adapter")).toBeInTheDocument();
-  expect(sent).toContainEqual({ method: "DELETE", url: `${NOTES}/a`, body: undefined });
+  expect(stored().map((n) => n.id)).toEqual(["b"]);
 });
 
-test("saying no keeps the note, and nothing is sent", async () => {
-  const { sent } = fakeApi({ notes: [theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z")] });
+test("saying no keeps the note", async () => {
+  const { stored } = fakeApi({ notes: [theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z")] });
   vi.stubGlobal("confirm", vi.fn(() => false));
-  render(<App />);
   await openTab("Home");
   await notesSection();
 
   fireEvent.click(within(note("Meet at the lobby at 8")).getByRole("button", { name: "Delete" }));
 
   expect(screen.getByText("Meet at the lobby at 8")).toBeInTheDocument();
-  expect(sent.some((r) => r.method === "DELETE")).toBe(false);
+  expect(stored().map((n) => n.id)).toEqual(["a"]);
 });
 
 test("deleting a note that's already gone takes it off the timeline", async () => {
-  fakeApi({ notes: [theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z")], deleteAnswer: Response.json({ error: "not found" }, { status: 404 }) });
+  fakeApi({ notes: [theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z")], deleteFails: new NotFound("already gone") });
   vi.stubGlobal("confirm", vi.fn(() => true));
-  render(<App />);
   await openTab("Home");
   await notesSection();
 
@@ -354,9 +306,8 @@ test("deleting a note that's already gone takes it off the timeline", async () =
 });
 
 test("a delete that fails says so, and keeps the note", async () => {
-  fakeApi({ notes: [theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z")], deleteAnswer: Response.json({ error: "boom" }, { status: 500 }) });
+  fakeApi({ notes: [theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z")], deleteFails: new Error("boom") });
   vi.stubGlobal("confirm", vi.fn(() => true));
-  render(<App />);
   await openTab("Home");
   await notesSection();
 
@@ -368,7 +319,6 @@ test("a delete that fails says so, and keeps the note", async () => {
 
 test("someone else's notes have no Edit, Share or Delete", async () => {
   fakeApi({ notes: [others("a", "Max", "I'll bring the adapters", "2027-06-01T09:00:00Z")] });
-  render(<App />);
   await openTab("Home");
   await notesSection();
 
@@ -376,9 +326,8 @@ test("someone else's notes have no Edit, Share or Delete", async () => {
 });
 
 test("the Conductor can delete someone else's Shared note, but never edit it", async () => {
-  const { sent } = fakeApi({ isConductor: true, notes: [others("a", "Max", "I'll bring the adapters", "2027-06-01T09:00:00Z", true)] });
+  const { stored } = fakeApi({ isConductor: true, notes: [others("a", "Max", "I'll bring the adapters", "2027-06-01T09:00:00Z", true)] });
   vi.stubGlobal("confirm", vi.fn(() => true));
-  render(<App />);
   await openTab("Home");
   await notesSection();
 
@@ -386,7 +335,7 @@ test("the Conductor can delete someone else's Shared note, but never edit it", a
   fireEvent.click(within(note("I'll bring the adapters")).getByRole("button", { name: "Delete Max's note" }));
 
   await waitFor(() => expect(screen.queryByText("I'll bring the adapters")).not.toBeInTheDocument());
-  expect(sent).toContainEqual({ method: "DELETE", url: `${NOTES}/a`, body: undefined });
+  expect(stored()).toEqual([]);
 });
 
 test("in a preview or once deactivated, notes are read-only and there's nothing to add", async () => {
@@ -394,7 +343,6 @@ test("in a preview or once deactivated, notes are read-only and there's nothing 
     canWrite: false,
     notes: [{ ...theos("a", "Meet at the lobby at 8", "2027-06-01T09:00:00Z", true), canEdit: false, canDelete: false }],
   });
-  render(<App />);
   await openTab("Home");
   const section = await notesSection();
 
@@ -405,7 +353,6 @@ test("in a preview or once deactivated, notes are read-only and there's nothing 
 
 test("with no notes yet, the timeline says so", async () => {
   fakeApi({ canWrite: false });
-  render(<App />);
   await openTab("Home");
 
   expect(await notesSection()).toHaveTextContent("No notes on the Trip yet.");

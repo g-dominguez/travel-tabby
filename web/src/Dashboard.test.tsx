@@ -27,7 +27,7 @@ function trip(isConductor: boolean): Trip {
       { id: "theo", name: "Theo" },
       { id: "uma", name: "Uma" },
     ],
-    viewer: { isConductor },
+    viewer: { isConductor, travelerId: isConductor ? "olivia" : "theo", canWrite: true },
   };
 }
 
@@ -69,12 +69,11 @@ test("the Conductor sees a row per other Traveler, with whether they've signed i
 });
 
 test("a Traveler gets no dashboard and never asks for one", async () => {
-  const balance = { totalShares: 0, totalRepaid: 0, conductorShares: 0, conductorRepaid: 0, balance: 0, howToPay: "", repayments: [] };
-  const api = memoryTripApi({ trips: [{ trip: trip(false), derived: { balance } }] });
+  const api = memoryTripApi({ trips: [{ trip: trip(false), derived: { lines: [{ travelerId: "olivia", name: "Olivia", balance: 0 }] } }] });
   renderTrip(api);
 
-  // The Balance is on the Expenses tab, hidden until it's opened.
-  await screen.findByRole("region", { name: "My Balance", hidden: true });
+  // Their lines are on the Expenses tab, hidden until it's opened.
+  await screen.findByRole("region", { name: "Who owes whom", hidden: true });
   // On any tab, shown or not.
   expect(screen.queryByRole("region", { name: "Dashboard", hidden: true })).not.toBeInTheDocument();
   expect(api.calls.map((c) => c.name)).not.toContain("dashboard");

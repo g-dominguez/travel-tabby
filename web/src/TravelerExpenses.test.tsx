@@ -13,6 +13,8 @@ const HOTEL: TravelerExpense = {
   category: "Lodging",
   total: 300_00,
   myShare: 100_00,
+  shares: [{ travelerId: "theo", name: "Theo", amount: 100_00 }],
+  paidBy: { travelerId: "olivia", name: "Olivia" },
   bookingRef: "https://example.com/booking/123",
   lastUpdated: "2027-01-10T12:00:00+00:00",
 };
@@ -24,6 +26,8 @@ const TRAIN: TravelerExpense = {
   category: "Trains",
   total: 81_00,
   myShare: 40_50,
+  shares: [{ travelerId: "theo", name: "Theo", amount: 40_50 }],
+  paidBy: { travelerId: "olivia", name: "Olivia" },
   bookingRef: "PNR 7XK2Q",
   lastUpdated: "2027-01-05T08:00:00+00:00",
 };
@@ -40,7 +44,7 @@ const TRIP: Trip = {
     { id: "max", name: "Max" },
     { id: "theo", name: "Theo" },
   ],
-  viewer: { isConductor: false },
+  viewer: { isConductor: false, travelerId: "theo", canWrite: true },
 };
 
 const BALANCE = { totalShares: 0, totalRepaid: 0, conductorShares: 0, conductorRepaid: 0, balance: 0, howToPay: "", repayments: [] };
@@ -58,13 +62,14 @@ function fakeApi({
 
 /** Theo's Expenses tab on its own. */
 function showExpenses(api = fakeApi()) {
-  render(<MyExpenses api={tripFor(api, "europe")} onSignedOut={() => {}} />);
+  render(<MyExpenses api={tripFor(api, "europe")} you="theo" onSignedOut={() => {}} />);
 }
 
-/** Opens the Expenses tab, once the Trip has loaded. */
+/** Opens the Expenses tab, once the Trip has loaded, then its Expenses view (it opens on People). */
 async function openExpenses() {
   const tabs = await screen.findByRole("navigation", { name: "Screens" });
   fireEvent.click(within(tabs).getByRole("button", { name: "Expenses" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Expenses" }));
 }
 
 test("a Traveler sees each Expense they're in with its total, their Share, booking link and last update", async () => {
@@ -79,8 +84,7 @@ test("a Traveler sees each Expense they're in with its total, their Share, booki
   expect(hotel).toHaveTextContent(/Updated/);
   expect(screen.getByRole("listitem", { name: "Train to Porto" })).toHaveTextContent("Your Share 40.50");
 
-  // Nothing for managing Expenses: that's the Conductor's job.
-  expect(screen.queryByRole("button", { name: "Add an Expense" })).not.toBeInTheDocument();
+  // Olivia paid both: only an Expense's Payer edits or deletes it (ADR 0012).
   expect(screen.queryByRole("button", { name: /Edit|Delete/ })).not.toBeInTheDocument();
 });
 

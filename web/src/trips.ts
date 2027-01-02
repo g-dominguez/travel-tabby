@@ -8,7 +8,9 @@ export type Trip = TripSummary & {
   /** Names of the Trip's active Travelers: what everyone on the Trip sees. */
   /** Active Travelers, Conductor first. The ID is what an Expense's split or a Repayment names them by. */
   roster: { id: string; name: string }[];
-  viewer: { isConductor: boolean };
+  /** Who's looking (in a preview, the Traveler previewed), and whether they can write anything of their own:
+   * not once deactivated, and never in a preview. Screens offer no write buttons when they can't. */
+  viewer: { isConductor: boolean; travelerId: string; canWrite: boolean };
   /** Only for the Conductor: everyone's details, deactivated Travelers included. */
   travelers?: RosterTraveler[];
 };

@@ -54,7 +54,7 @@ def test_allow_listed_person_creates_a_trip_and_is_its_conductor(api: Api):
         "currency": "USD",
         "howToPay": "Venmo @owner",
         "roster": [{"id": conductor_id, "name": "Olivia"}],
-        "viewer": {"isConductor": True},
+        "viewer": {"isConductor": True, "travelerId": conductor_id, "canWrite": True},
         "travelers": [{"id": conductor_id, "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True, "signIn": "signedIn"}],
     }
 
@@ -130,7 +130,7 @@ def test_conductor_edits_name_dates_and_how_to_pay(api: Api):
         "currency": "USD",
         "howToPay": "Zelle owner@example.com",
         "roster": [{"id": conductor_id, "name": "Olivia"}],
-        "viewer": {"isConductor": True},
+        "viewer": {"isConductor": True, "travelerId": conductor_id, "canWrite": True},
         "travelers": [{"id": conductor_id, "name": "Olivia", "email": "owner@example.com", "isConductor": True, "active": True, "signIn": "signedIn"}],
     }
     assert response.body == api("GET", f"/api/trips/{trip_id}", claims=OWNER).body
@@ -146,7 +146,7 @@ def test_a_traveler_sees_the_trip_but_cant_edit_it(api: Api, accounts):
     assert seen.status == 200
     assert [t["id"] for t in api("GET", "/api/trips", claims=TRAVELER).body["trips"]] == [trip_id]
     assert [t["name"] for t in seen.body["roster"]] == ["Olivia", "Theo"]
-    assert seen.body["viewer"] == {"isConductor": False}
+    assert seen.body["viewer"]["isConductor"] is False
     assert edit.status == 403
     assert edit.body == {"error": "only the Conductor can do that"}
     assert api("GET", f"/api/trips/{trip_id}", claims=OWNER).body["name"] == "Europe 2027"
@@ -227,3 +227,30 @@ def test_a_body_that_isnt_a_json_object_is_rejected(api: Api):
 
     assert response.status == 400
     assert response.body == {"error": "the request body must be a JSON object"}
+
+
+def _theo_on_the_trip(api: Api) -> tuple[str, str]:
+    """A Trip Olivia conducts, with Theo (TRAVELER) on it: its ID and Theo's."""
+    trip_id = api("POST", "/api/trips", claims=OWNER, body=EUROPE).body["id"]
+    trip = api("POST", f"/api/trips/{trip_id}/travelers", claims=OWNER, body={"name": "Theo", "email": TRAVELER["email"]}).body
+    theo = next(t["id"] for t in trip["travelers"] if t["name"] == "Theo")
+    return trip_id, theo
+
+
+def test_a_traveler_is_told_who_they_are_on_the_trip_and_that_they_can_write(api: Api, accounts):
+    trip_id, theo = _theo_on_the_trip(api)
+
+    seen = api("GET", f"/api/trips/{trip_id}", claims=TRAVELER)
+
+    assert seen.body["viewer"] == {"isConductor": False, "travelerId": theo, "canWrite": True}
+
+
+def test_a_deactivated_traveler_is_told_they_can_no_longer_write(api: Api, accounts):
+    trip_id, theo = _theo_on_the_trip(api)
+    api("GET", f"/api/trips/{trip_id}", claims=TRAVELER)  # Theo signs in while active
+    assert api("PATCH", f"/api/trips/{trip_id}/travelers/{theo}", claims=OWNER, body={"active": False}).status == 200
+
+    seen = api("GET", f"/api/trips/{trip_id}", claims=TRAVELER)
+
+    assert seen.status == 200
+    assert seen.body["viewer"] == {"isConductor": False, "travelerId": theo, "canWrite": False}

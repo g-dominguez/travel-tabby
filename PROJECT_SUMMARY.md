@@ -4,7 +4,7 @@
 
 ## What it is
 
-Travel Tabby is a simple travel app for a group trip. The **Conductor** plans the Trip as a series of **Stops** and **Plans**, and everyone on the Trip reads it: where the group is staying, the address and Wi-Fi, what's on each day. It grew out of tracking pre-trip expenses, which is still at its core. On the money side, the Conductor books things up front, logs each **Expense** and how it's split into **Shares**, and records **Repayments** as **Travelers** pay them back. Each Traveler signs in and sees their own **Balance**: what they owe, what they've repaid, and what's left.
+Travel Tabby is a simple travel app for a group trip. The **Conductor** plans the Trip as a series of **Stops** and **Plans**, and everyone on the Trip reads it: where the group is staying, the address and Wi-Fi, what's on each day. It grew out of tracking pre-trip expenses, which is still at its core. On the money side, the Conductor books things up front, logs each **Expense** and how it's split into **Shares**, and records **Repayments** as **Travelers** pay them back. Travelers can log what they pay too. Each Traveler signs in and sees their own **Balance** with each person: who they owe, and who owes them.
 
 It replaces two linked Google Sheets: a private one the Conductor maintains and a group-facing one showing each booking and the per-person cost. The itinerary is meant to replace the group's use of Wanderlog, which holds the same information but which the group found convoluted and slow to learn. Simplicity is the point.
 
@@ -23,7 +23,7 @@ Release A adds the **itinerary**: Stops, their Group Details, and Plans, all wri
 
 Release B lets **Travelers write their own things**: Personal Notes on the Trip, each Stop and each Plan, and a Checklist, each item Private or Shared. It's the first time a Traveler writes data, and the first time a Trip holds something the Conductor can't see. The money rules still don't change: Travelers never add Expenses or Repayments. See [ADR 0009](docs/adr/0009-travelers-write-personal-notes-and-checklists.md).
 
-**Travelers log what they pay** (planned, spike #144): any Traveler logs an Expense they paid, before or during the Trip, and picks who it's split with. Each Expense has a **Payer**, a Balance is worked out for each pair of people, and Repayments go between any two Travelers. Everyone sees only the Expenses they're part of. It stays a simple, checkable split, not a Splitwise clone: no debt simplification, one currency, and no reminders. See [ADR 0012](docs/adr/0012-travelers-log-what-they-pay-during-the-trip.md). Until it ships, the rest of this summary describes today's app, and each build ticket updates it as it lands.
+**Travelers log what they pay** (spike #144; the screens landed in #155, the demo and smoke tests follow in #156): any Traveler logs an Expense they paid, before or during the Trip, and picks who it's split with. Each Expense has a **Payer**, a Balance is worked out for each pair of people, and Repayments go between any two Travelers. Everyone sees only the Expenses they're part of. It stays a simple, checkable split, not a Splitwise clone: no debt simplification, one currency, and no reminders. See [ADR 0012](docs/adr/0012-travelers-log-what-they-pay-during-the-trip.md). Each build ticket updates the rest of this summary as it lands.
 
 The app is generic and reusable: each **Trip** is its own named space with its own Travelers, Expenses and Repayments. One Traveler can be on many Trips; each Trip has exactly one Conductor.
 
@@ -88,15 +88,16 @@ Nobody, the Conductor included, sees a Balance or Repayment between two other pe
 
 **Traveler**
 - Sign in (invite-only)
-- **Home:** the Trip's dates, a countdown, the Stops, and their Balance card. Once the Trip starts, Home opens with **Today**: the current Stop and today's Plans (by the phone's date).
-- **My Balance** (on Home): total Shares, total repaid, Balance with the Conductor, Repayment history (and, when the Conductor owes them for something they paid, what's owed to them and repaid to them, so it always adds up), and the Conductor's "How to pay me" text
-- **Expenses:** each Expense they have a Share in, with its total and their Share; a by-Category breakdown of their own Shares
+- **Home:** the Trip's dates, a countdown and the Stops, then the Trip's Notes timeline and their Checklist. Once the Trip starts, Home opens with **Today**: the current Stop and today's Plans (by the phone's date). The money is on the Expenses tab, not Home.
+- **People** (on Expenses): one card per person they owe or who owes them ("You owe Sam 28.00", "Priya owes you 12.00"), with no overall total, and everyone they're settled up with on one line. Tapping a card opens that person's page: the line, the Expenses and Repayments between the two, then **Record a Repayment from Priya** (filled in with what she owes, and editable) when she owes them, the Conductor's "How to pay me" text when they owe the Conductor, or a note that the other person records it once paid.
+- **Expenses** (on Expenses): each Expense they paid or have a Share in, marked "You paid" or "Paid by Sam", with its total and their Share; on one they paid, every Share and their private note. A by-Category breakdown of their own Shares.
+- **Add an Expense they paid**, in three steps: amount, what it was for and Category; who it's for, split evenly or by custom amounts, with what each owes as the API works it out (the Payer can leave themselves out); then the date and a private note. Only its Payer edits or deletes an Expense.
 - **Roster:** names of the Trip's Travelers
 - Lands on their most recent Trip; a small Trip switcher appears only when they're on more than one
 
-Deactivated Travelers can still sign in to see their own Balance and Repayments.
+Deactivated Travelers can still sign in to see their own lines, Expenses and Repayments, but get no buttons to add or change anything, as in a preview. A preview also notes that some of the Traveler's Expenses aren't shown: it shows only the ones the Conductor paid or is in.
 
-**Categories** (fixed): Lodging, Flights, Trains, Activities, Other.
+**Categories** (fixed): Lodging, Flights, Trains, Activities, Food, Other.
 
 ## Domain model
 
@@ -122,8 +123,10 @@ Deactivated Travelers can still sign in to see their own Balance and Repayments.
 
 Chosen in #32 from three prototypes (kept on the `32-prototype-look-and-feel` branch): the **"Boarding pass"** direction with **"Midnight party"** colours. Playful in its picture and its cat, calm where the money is.
 
-- **Layout:** app-like, with a bottom tab bar instead of one long scroll. Everyone gets **Home**, **Itinerary** and **Expenses** tabs, the Conductor included, since they're on the Trip too. Home holds the party cats, the Overview (dates with a countdown, or Today, and the Stops), the Trip's Notes timeline and their Checklist (where the Conductor also adds Group Items). Expenses opens with the money: a Traveler's Balance ticket, How to pay and their Repayments, or the Conductor's Dashboard; then the Expenses. The Conductor also gets **Repayments** and **Trip**, their admin: the roster, How to pay, email forwarding, Edit Trip, Preview as Traveler and the Trip switcher. Travelers don't see the roster (#116). A Stop page shows its Lodging (Group Details), then its Cost, then its Plans, with Personal Notes at the bottom. A preview shows the Traveler's tabs, with the preview banner always visible. A dark header holds the cat logo, the Trip's name and dates, and who's signed in.
-- **Balance:** a ticket card. The amount is large on top, then a perforated line, then a stub with Shares and Repaid.
+- **Layout:** app-like, with a bottom tab bar instead of one long scroll. Everyone gets **Home**, **Itinerary** and **Expenses** tabs, the Conductor included, since they're on the Trip too. Home holds the party cats, the Overview (dates with a countdown, or Today, and the Stops), the Trip's Notes timeline and their Checklist (where the Conductor also adds Group Items). A Traveler's Expenses tab opens on a **People | Expenses** switch (chosen in #155 from three prototypes, kept on the `155-expenses-tab-prototype` branch), with **+ Add an Expense you paid** under both. The Conductor's opens with their Dashboard, then the Expenses. The Conductor also gets **Repayments** and **Trip**, their admin: the roster, How to pay, email forwarding, Edit Trip, Preview as Traveler and the Trip switcher. Travelers don't see the roster (#116). A Stop page shows its Lodging (Group Details), then its Cost, then its Plans, with Personal Notes at the bottom. A preview shows the Traveler's tabs, with the preview banner always visible. A dark header holds the cat logo, the Trip's name and dates, and who's signed in.
+- **People:** a two-column grid of cards, each with the person's initial, "You owe Sam" or "Priya owes you", and the amount large (pink when it's owed to you). A person's page repeats the line large on top. Amounts are always positive: the words say which way the money goes.
+- **Tickets:** the Conductor's Dashboard totals are a ticket card. The amount is large on top, then a perforated line, then a stub with the figures behind it.
+- **Add an Expense:** one step at a time, with Back and "Step 2 of 3", and the amount typed large.
 - **Expenses:** Category chips filter the list. With "All", the list is grouped by Category, each heading with its subtotal.
 - **Colours:** set once as theme colours in `index.css`, never written into a screen.
 
@@ -166,7 +169,7 @@ Every visitor signs in as the same two demo users, so what one visitor writes, t
 1. **Unit tests** on the money logic: even splits, leftover cents, pair Balances.
 2. **API tests** proving a Traveler can't read another Traveler's Shares, Repayments or Balance, or an Expense they have no Share in.
 3. **Access tests for Traveler writes** (Release B): every write route against every combination of author, Conductor, other Traveler, deactivated Traveler and preview, for both Private and Shared items, and that a Private item never reaches anyone but its author.
-4. **A few Playwright end-to-end tests** on the main paths: the Conductor adds an Expense; a Traveler sees their Balance; a Traveler sees the itinerary; a Traveler writes two notes on a Plan, edits and shares one, ticks a Group Item and shares a Checklist item; the Conductor sees the Shared note, item and tick but not the Private note; then the Traveler deletes the Shared note.
+4. **A few Playwright end-to-end tests** on the main paths: the Conductor adds an Expense and records a Repayment; a Traveler sees their line with the Conductor move by exactly that much; a Traveler sees the itinerary; a Traveler writes two notes on a Plan, edits and shares one, ticks a Group Item and shares a Checklist item; the Conductor sees the Shared note, item and tick but not the Private note; then the Traveler deletes the Shared note.
 
 ## Estimated cost
 

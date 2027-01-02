@@ -1278,7 +1278,9 @@ def _trip_view(viewer: Viewer) -> dict:
         "howToPay": trip.how_to_pay,
         # With IDs, so anyone can split an Expense with, or record a Repayment from, anyone active (ADR 0012).
         "roster": [{"id": t.id, "name": t.name} for t in sorted(trip.travelers, key=roster.roster_order) if t.active],
-        "viewer": {"isConductor": viewer.is_conductor},
+        # Who the viewer is (in a preview, the Traveler previewed), and whether they can write anything of
+        # their own: the screens offer no write buttons when they can't (access.can_write).
+        "viewer": {"isConductor": viewer.is_conductor, "travelerId": viewer.traveler.id, "canWrite": access.can_write(viewer)},
     }
     details = access.roster_detail_for(viewer)
     if details is not None:

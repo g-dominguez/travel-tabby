@@ -30,7 +30,7 @@ function fakeApi({ isConductor }: { isConductor: boolean }) {
     currency: "USD",
     howToPay: "Venmo @olivia",
     roster: [{ id: "olivia", name: "Olivia" }, { id: "theo", name: "Theo" }],
-    viewer: { isConductor },
+    viewer: { isConductor, travelerId: isConductor ? "olivia" : "theo", canWrite: true },
     ...(isConductor && {
       travelers: [
         { id: "olivia", name: "Olivia", email: "olivia@example.com", isConductor: true, active: true, signIn: "signedIn" as const },
@@ -46,7 +46,7 @@ function fakeApi({ isConductor }: { isConductor: boolean }) {
         plans: PLANS,
         notes: { you: { id: "me", canWrite: true } },
         checklist: { you: { id: "me", canWrite: true, canManageGroupItems: isConductor }, mine: [], shared: [] },
-        derived: { balance: { totalShares: 100_00, totalRepaid: 0, conductorShares: 0, conductorRepaid: 0, balance: 100_00, howToPay: "", repayments: [] } },
+        derived: { lines: [{ travelerId: "olivia", name: "Olivia", balance: 100_00 }] },
       },
     ],
   });
@@ -76,8 +76,8 @@ test("a Traveler's tabs are Home, Itinerary and Expenses, opening on Home, with 
 
   expect(await tabNames()).toEqual(["Home", "Itinerary", "Expenses"]);
   const home = await screen.findByRole("region", { name: "Home" });
-  expect(within(home).queryByRole("region", { name: "My Balance" })).not.toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "My Balance", hidden: true })).not.toBeVisible();
+  expect(within(home).queryByRole("region", { name: "Who owes whom" })).not.toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Who owes whom", hidden: true })).not.toBeVisible();
 });
 
 test("the Conductor's tabs are Home, Itinerary, Expenses, Repayments and Trip", async () => {

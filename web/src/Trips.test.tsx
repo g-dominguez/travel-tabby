@@ -13,7 +13,7 @@ type Trip = {
   currency: string;
   howToPay: string;
   roster: { id: string; name: string }[];
-  viewer: { isConductor: boolean };
+  viewer: { isConductor: boolean; travelerId: string; canWrite: boolean };
   travelers?: RosterTraveler[];
 };
 
@@ -35,7 +35,7 @@ function trip(id: string, name: string, overrides: Partial<Trip> = {}): Trip {
     currency: "USD",
     howToPay: "Venmo @olivia",
     roster: [{ id: "t0", name: "Olivia" }, { id: "t1", name: "Theo" }],
-    viewer: { isConductor: true },
+    viewer: { isConductor: true, travelerId: "olivia", canWrite: true },
     ...overrides,
   };
 }
@@ -160,7 +160,7 @@ test("the Conductor edits a Trip's details, but not its currency", async () => {
 });
 
 test("a Traveler who isn't the Conductor sees no way to edit the Trip", async () => {
-  fakeApi({ trips: [trip("europe", "Europe 2027", { viewer: { isConductor: false } })], isConductor: false });
+  fakeApi({ trips: [trip("europe", "Europe 2027", { viewer: { isConductor: false, travelerId: "theo", canWrite: true } })], isConductor: false });
 
   await tripOpened("Europe 2027");
   // On any tab, shown or not.
@@ -170,7 +170,7 @@ test("a Traveler who isn't the Conductor sees no way to edit the Trip", async ()
 // The Conductor's roster (adding, renaming, deactivating and deleting Travelers) is tested in Roster.test.tsx.
 
 test("a Traveler has no Trip tab, so no roster and no way to change it", async () => {
-  fakeApi({ trips: [trip("europe", "Europe 2027", { viewer: { isConductor: false } })], isConductor: false });
+  fakeApi({ trips: [trip("europe", "Europe 2027", { viewer: { isConductor: false, travelerId: "theo", canWrite: true } })], isConductor: false });
 
   await tripOpened("Europe 2027");
   const tabs = screen.getByRole("navigation", { name: "Screens" });

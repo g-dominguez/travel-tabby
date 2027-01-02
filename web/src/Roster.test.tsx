@@ -25,7 +25,7 @@ function managed(travelers: Partial<RosterTraveler>[]): Trip {
     currency: "USD",
     howToPay: "Venmo @olivia",
     roster: full.filter((t) => t.active).map(({ id, name }) => ({ id, name })),
-    viewer: { isConductor: true },
+    viewer: { isConductor: true, travelerId: "olivia", canWrite: true },
     travelers: full,
   };
 }

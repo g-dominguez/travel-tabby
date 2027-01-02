@@ -70,7 +70,7 @@ function fakeApi({
     currency: "USD",
     howToPay: "",
     roster: travelers.filter((t) => t.active).map((t) => ({ id: t.id, name: t.name })),
-    viewer: { isConductor: true },
+    viewer: { isConductor: true, travelerId: "olivia", canWrite: true },
     travelers: travelers.map((t) => ({ ...t, signIn: "signedIn" as const })),
   };
   const api = memoryTripApi({ trips: [{ trip, repayments, derived: { dashboard: dashboard(travelers, figures) } }] });

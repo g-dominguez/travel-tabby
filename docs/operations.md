@@ -80,7 +80,7 @@ aws cognito-idp admin-create-user --region us-east-1 --user-pool-id <UserPoolId>
 
 ## Smoke tests
 
-A few [Playwright](https://playwright.dev/) tests (`web/e2e/`) drive the deployed demo in a real browser on a phone-sized screen: the demo Conductor adds Expenses and records a Repayment, then the demo Traveler checks their Balance and Expenses. Another test has the demo Traveler write a Private note, tick a Group Item and share a Checklist item, then checks the Conductor sees only what was shared. They sign in with the "Try as" buttons, name everything they add "Smoke test …" or "End-to-end …" and delete it afterwards, so they're safe to run any time. CI runs them after every deploy. To run them yourself (AWS credentials let it look up the demo's address; or set `DEMO_URL`):
+A few [Playwright](https://playwright.dev/) tests (`web/e2e/`) drive the deployed demo in a real browser on a phone-sized screen: the demo Conductor adds Expenses and records a Repayment, then the demo Traveler checks their line with the Conductor and their Expenses. Another test has the demo Traveler write a Private note, tick a Group Item and share a Checklist item, then checks the Conductor sees only what was shared. They sign in with the "Try as" buttons, name everything they add "Smoke test …" or "End-to-end …" and delete it afterwards, so they're safe to run any time. CI runs them after every deploy. To run them yourself (AWS credentials let it look up the demo's address; or set `DEMO_URL`):
 
 ```sh
 npx --workspace web playwright install chromium   # once
